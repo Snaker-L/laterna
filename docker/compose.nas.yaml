@@ -1,0 +1,24 @@
+# Ergänzung für den eigenen Docker-Stack: NAS-Freigabe per SMB oder NFS als Docker-Volume.
+# Stack-Variablen (in Portainer unter Environment variables anlegen, nicht hier eintragen):
+#   NAS_HOST=192.168.1.20   NAS_USER=<nur-lese-benutzer>   NAS_PASSWORD=<passwort>
+#
+# 1) Beim Service "laterna" ergänzen:
+#    volumes:
+#      - nas_multimedia:/nas/Multimedia:ro
+#    environment:
+#      - LATERNA_LIBRARIES=Filme:movie:/nas/Multimedia/Laterna/Filme;Serien:tv:/nas/Multimedia/Laterna/Serien
+#
+# 2) Auf oberster Ebene des Stacks ergänzen (neben "networks:"):
+volumes:
+  nas_multimedia:
+    driver: local
+    driver_opts:
+      # --- Variante A: SMB (getestet, funktioniert mit einem NAS-Benutzer, der Lesezugriff auf "Multimedia" hat)
+      type: cifs
+      device: //${NAS_HOST}/Multimedia
+      o: username=${NAS_USER},password=${NAS_PASSWORD},ro,vers=3.0,iocharset=utf8,uid=${PUID},gid=${PGID}
+      # --- Variante B: NFS (ohne Passwort; vorher auf dem NAS unter Freigabeordner > Multimedia > NFS-Hostzugriff
+      #     die IP des Docker-Hosts mit Lesezugriff freigeben, NFSv3 reicht)
+      # type: nfs
+      # device: :/Multimedia
+      # o: addr=${NAS_HOST},ro,nfsvers=3,soft

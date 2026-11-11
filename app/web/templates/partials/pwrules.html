@@ -1,0 +1,5 @@
+{# Live password strength + requirement checklist, driven by /static/auth.js #}
+<div class="pwrules" data-for="{{ field or 'password' }}">
+  <div class="pwtitle">Passwort-Anforderungen</div>
+  <ul>{% for r in password_rules %}<li data-rule="{{ loop.index0 }}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>{{ r }}</li>{% endfor %}</ul>
+</div>

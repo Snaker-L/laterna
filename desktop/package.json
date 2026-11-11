@@ -1,0 +1,38 @@
+{
+  "name": "laterna-desktop",
+  "productName": "Laterna",
+  "version": "1.0.7",
+  "description": "Laterna als eigenständige Desktop-App",
+  "author": "Laterna",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "38.2.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "app.laterna.desktop",
+    "productName": "Laterna",
+    "artifactName": "Laterna-${version}-${os}-${arch}.${ext}",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "package.json"],
+    "asar": true,
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Laterna",
+      "artifactName": "Laterna-Setup-${version}.${ext}",
+      "language": "1031"
+    },
+    "mac": { "target": [{ "target": "dir", "arch": ["x64", "arm64"] }], "icon": "build/icon.png", "category": "public.app-category.entertainment", "identity": null },
+    "linux": { "target": [{ "target": "AppImage", "arch": ["x64"] }], "icon": "build/icon.png", "category": "AudioVideo", "synopsis": "Laterna Mediaserver" }
+  }
+}

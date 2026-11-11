@@ -1,0 +1,35 @@
+# Eigenständiger Stack für beliebige Docker-Hosts: Pfade unten anpassen, dann "docker compose up -d".
+# Update: "docker compose pull && docker compose up -d" - die Daten in ./config bleiben erhalten.
+services:
+  laterna:
+    image: ghcr.io/snaker-l/laterna:latest
+    # selbst bauen statt fertigem Image (im geklonten Repository):
+    # build:
+    #   context: ..
+    #   dockerfile: docker/Dockerfile
+    container_name: laterna
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Vienna
+      - LATERNA_LIBRARIES=Filme:movie:/data/movies;Serien:tv:/data/tv
+      - LATERNA_TMDB_API_KEY=
+      - LATERNA_HWACCEL=auto
+      # zeigt unter Einstellungen › Allgemein an, wenn eine neue Version erschienen ist
+      - LATERNA_UPDATE_REPO=Snaker-L/laterna
+    volumes:
+      - ./config:/config
+      - ./transcode:/transcode
+      - /pfad/zu/filmen:/data/movies:ro
+      - /pfad/zu/serien:/data/tv:ro
+    ports:
+      - 8096:8096
+    # Netzwerkfreigaben (SMB/NFS) aus der Oberfläche einbinden: Mount-Rechte für den Container
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor=unconfined
+    # devices:
+    #   - /dev/dri:/dev/dri
+    restart: unless-stopped

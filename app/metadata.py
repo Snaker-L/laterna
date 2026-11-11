@@ -1,0 +1,1160 @@
+"""Metadata provider: TMDB (optional API key) with image cache; graceful without key."""
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import httpx
+
+from . import config, db
+
+log = logging.getLogger("laterna.metadata")
+TMDB = "https://api.themoviedb.org/3"
+IMG = "https://image.tmdb.org/t/p"
+
+
+def api_key() -> str:
+    return (db.get_setting("tmdb_api_key") or config.TMDB_API_KEY or "").strip()
+
+
+def _is_bearer(key: str) -> bool:
+    """TMDB offers two credentials: the short v3 'API-Schlüssel' (32 hex chars, ?api_key=) and the long
+    'API-Lesezugriffstoken' (a JWT starting with eyJ, sent as Authorization: Bearer). Both work for v3."""
+    return key.startswith("eyJ") or len(key) > 64
+
+
+def tmdb_params(**params) -> dict:
+    key = api_key()
+    if key and not _is_bearer(key):
+        params["api_key"] = key
+    return params
+
+
+def tmdb_headers() -> dict:
+    key = api_key()
+    h = {"Accept": "application/json"}
+    if key and _is_bearer(key):
+        h["Authorization"] = "Bearer " + key
+    return h
+
+
+_local = threading.local()  # per-thread language override (library setting) while a library/item is refreshed
+
+
+def language() -> str:
+    return getattr(_local, "lang", None) or db.get_setting("metadata_language") or config.METADATA_LANGUAGE
+
+
+KEEP_REGION = {"pt-BR", "zh-TW", "zh-CN", "zh-HK", "es-MX", "fr-CA"}
+
+
+def tmdb_language() -> str:
+    """TMDB rarely has regional translations (de-AT, de-CH): it then answers in English. The plain language
+    code ("de") returns the main German translation. Region-specific variants that differ a lot are kept."""
+    lang = language()
+    return lang if lang in KEEP_REGION or "-" not in lang else lang.split("-")[0]
+
+
+def _library_language(lib_id: int | None) -> str | None:
+    row = db.q1("SELECT language, options FROM libraries WHERE id = ?", (lib_id,)) if lib_id else None
+    try:
+        _local.country = (json.loads((row or {}).get("options") or "{}").get("rating_country") or "").upper() or None
+    except ValueError:
+        _local.country = None
+    return (row or {}).get("language") or None
+
+
+def rating_country() -> str:
+    """Country whose age ratings are used: library setting, else the region of the metadata language (de-AT -> AT)."""
+    lang = language()
+    return getattr(_local, "country", None) or (lang.split("-")[1].upper() if "-" in lang else "DE")
+
+
+JOBS_DE = {  # TMDB job -> German label (order = importance)
+    "Director": "Regie", "Creator": "Idee", "Screenplay": "Drehbuch", "Writer": "Drehbuch", "Teleplay": "Drehbuch", "Story": "Geschichte",
+    "Novel": "Romanvorlage", "Characters": "Figuren", "Executive Producer": "Geschäftsführender Produzent", "Producer": "Produzent",
+    "Co-Executive Producer": "Ko-Geschäftsführender Produzent", "Co-Producer": "Koproduzent", "Associate Producer": "Produktionspartner",
+    "Supervising Producer": "Leitender Produzent", "Original Music Composer": "Komponist", "Music": "Musik", "Director of Photography": "Kamera",
+    "Editor": "Schnitt", "Casting": "Casting", "Production Design": "Szenenbild", "Art Direction": "Art Direction",
+    "Costume Design": "Kostümbild", "Makeup Artist": "Maske", "Visual Effects Supervisor": "Visuelle Effekte", "Stunt Coordinator": "Stunts",
+    "Sound Designer": "Sounddesign", "Supervising Sound Editor": "Tonschnitt", "Sound Assistant": "Tonassistenz",
+}
+_JOB_ORDER = {j: i for i, j in enumerate(JOBS_DE)}
+# series: like Plex, creators and producers first, episode directors/writers only a few
+_TV_ORDER = {j: i for i, j in enumerate(["Creator", "Executive Producer", "Co-Executive Producer", "Producer", "Supervising Producer", "Co-Producer",
+                                          "Associate Producer", "Original Music Composer", "Music", "Director", "Screenplay", "Writer", "Teleplay"])}
+_TV_ORDER.update({j: 100 + i for i, j in enumerate(JOBS_DE) if j not in _TV_ORDER})
+
+
+def _job(c: dict) -> str:
+    return c.get("job") or ((c.get("jobs") or [{}])[0].get("job") or "")
+
+
+def _job_rank(job: str) -> int:
+    return _JOB_ORDER.get(job, 999)
+
+
+def _extra(d: dict, kind: str) -> str:
+    """Cast & crew, trailer, tagline, studio, vote count - shown on the detail page."""
+    credits = d.get("aggregate_credits") if kind == "tv" else d.get("credits")
+    cast = []
+    for c in (credits or {}).get("cast", [])[:40]:
+        role = c.get("character") or ", ".join(r.get("character", "") for r in (c.get("roles") or [])[:1])
+        cast.append({"name": c.get("name"), "role": role, "photo": f"https://image.tmdb.org/t/p/w185{c['profile_path']}" if c.get("profile_path") else None,
+                     "id": c.get("id")})
+    crew = []
+    order = _TV_ORDER if kind == "tv" else _JOB_ORDER
+    caps = {"Regie": 2, "Drehbuch": 3} if kind == "tv" else {"Drehbuch": 4, "Produzent": 4}
+    per_role: dict[str, int] = {}
+    for c in sorted((credits or {}).get("crew", []), key=lambda c: (order.get(_job(c), 999), -(c.get("popularity") or 0))):
+        job = _job(c)
+        de = JOBS_DE.get(job)
+        if not de or any(x["name"] == c.get("name") for x in crew) or per_role.get(de, 0) >= caps.get(de, 99):
+            continue
+        per_role[de] = per_role.get(de, 0) + 1
+        crew.append({"name": c.get("name"), "role": de, "photo": f"https://image.tmdb.org/t/p/w185{c['profile_path']}" if c.get("profile_path") else None, "id": c.get("id")})
+        if len(crew) >= 24:
+            break
+    for c in d.get("created_by", [])[:3]:
+        if not any(x["name"] == c.get("name") for x in crew):
+            crew.insert(0, {"name": c.get("name"), "role": "Idee", "photo": f"https://image.tmdb.org/t/p/w185{c['profile_path']}" if c.get("profile_path") else None, "id": c.get("id")})
+    vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("type") in ("Trailer", "Teaser")]
+    vids.sort(key=lambda v: (v.get("type") != "Trailer", not v.get("official")))
+    return json.dumps({"cast": cast, "crew": crew, "trailer_youtube": vids[0]["key"] if vids else None, "tagline": d.get("tagline") or None,
+                       **_labels(d), "vote_count": d.get("vote_count"), "runtime": d.get("runtime"), "status": d.get("status")})
+
+
+def _labels(d: dict) -> dict:
+    """Studio (first production company) and, for shows, the network (broadcaster/streaming service) with their TMDB logo
+    paths - the home rows "Sender" and "Studios" are built from these. A show without production companies keeps the
+    network as its studio (as before)."""
+    comps = d.get("production_companies") or []
+    nets = d.get("networks") or []
+    first = comps[0] if comps else (nets[0] if nets else {})
+    return {"studio": first.get("name"), "studio_id": first.get("id"), "studio_logo": first.get("logo_path"),
+            "network": nets[0].get("name") if nets else None, "network_id": nets[0].get("id") if nets else None,
+            "network_logo": nets[0].get("logo_path") if nets else None}
+
+
+VIDEO_TYPES_DE = {"Trailer": "Trailer", "Teaser": "Teaser", "Featurette": "Featurette", "Behind the Scenes": "Hinter den Kulissen",
+                  "Clip": "Ausschnitt", "Bloopers": "Pannen"}
+RELATED_MAX_AGE = 14 * 86400
+RELATED_VERSION = 2  # bump to refetch everything after changing what is stored
+
+
+def related(item: dict) -> dict:
+    """Detail page tabs "Empfehlungen" and "Extras": TMDB collection, recommendations, similar titles and all YouTube
+    videos (German and English). Fetched on first view and cached in items.extra["rel"] for two weeks."""
+    try:
+        extra = json.loads(item.get("extra") or "{}")
+    except ValueError:
+        extra = {}
+    rel = extra.get("rel")
+    if rel and rel.get("v") == RELATED_VERSION and time.time() - rel.get("at", 0) < RELATED_MAX_AGE:
+        return rel
+    kind = "movie" if item["type"] == "movie" else "tv" if item["type"] == "show" else None
+    if not kind or not item.get("tmdb_id") or not api_key():
+        return rel or {}
+    with _client() as client:
+        d = _get(client, f"/{kind}/{item['tmdb_id']}", append_to_response="videos,recommendations,similar,keywords",
+                 include_video_language=f"{tmdb_language().split('-')[0]},en,null")
+        if not d:
+            return rel or {}
+        col = []
+        if kind == "movie" and d.get("belongs_to_collection"):
+            c = _get(client, f"/collection/{d['belongs_to_collection']['id']}")
+            col = [p["id"] for p in sorted((c or {}).get("parts", []), key=lambda p: p.get("release_date") or "9999")]
+    # "Extras": only the official trailers - no fan uploads, featurettes or clips
+    vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("type") == "Trailer" and v.get("official")]
+    order = list(VIDEO_TYPES_DE)
+    vids.sort(key=lambda v: (order.index(v["type"]), v.get("iso_639_1") != tmdb_language().split("-")[0], not v.get("official")))  # German first
+    rel = {"v": RELATED_VERSION, "at": int(time.time()), "kind": kind, "collection": col,
+           "recs": [r["id"] for r in (d.get("recommendations") or {}).get("results", [])][:40],
+           "similar": [r["id"] for r in (d.get("similar") or {}).get("results", [])][:40],
+           "kw": [k["id"] for k in (d.get("keywords") or {}).get("keywords" if kind == "movie" else "results", [])][:60],
+           "videos": [{"key": v["key"], "name": v.get("name") or v["type"], "type": VIDEO_TYPES_DE[v["type"]],
+                       "lang": v.get("iso_639_1")} for v in vids[:24]]}
+    extra["rel"] = rel
+    db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(extra), item["id"]))
+    return rel
+
+
+def related_backfill() -> None:
+    """Fetch the TMDB keywords/recommendations of every film and show once (the recommendations compare all titles
+    with each other, so they need the data of the whole library, not only of the titles opened so far)."""
+    if not api_key():
+        return
+    rows = db.q("SELECT * FROM items WHERE type IN ('movie','show') AND missing = 0 AND tmdb_id IS NOT NULL "
+                "AND (extra IS NULL OR json_extract(extra, '$.rel.v') IS NOT ?)", (RELATED_VERSION,))
+    for it in rows:
+        try:
+            related(it)
+        except Exception as e:  # one broken title must not stop the rest
+            log.warning("Empfehlungsdaten %s: %s", it["title"], e)
+        time.sleep(0.3)
+    if rows:
+        log.info("Empfehlungsdaten für %d Titel geladen", len(rows))
+
+
+def logo_backfill() -> None:
+    """Home rows "Sender"/"Studios": fetch studio and network (name + TMDB logo) once for every film and show that was
+    refreshed before these fields existed (json_type = NULL -> key missing). New titles get them with their metadata."""
+    if not api_key():
+        return
+    rows = db.q("SELECT id, type, title, tmdb_id, extra FROM items WHERE type IN ('movie','show') AND missing = 0 AND tmdb_id IS NOT NULL "
+                "AND (json_type(extra, '$.studio_logo') IS NULL OR (type = 'show' AND json_type(extra, '$.network_logo') IS NULL))")
+    if not rows:
+        return
+    done = 0
+    with _client() as client:
+        for it in rows:
+            d = _get(client, f"/{'tv' if it['type'] == 'show' else 'movie'}/{it['tmdb_id']}")
+            if d is None:
+                continue
+            cur = db.q1("SELECT extra FROM items WHERE id = ?", (it["id"],))  # re-read: related() may have written meanwhile
+            extra = json.loads((cur or it)["extra"] or "{}")
+            extra.update(_labels(d))
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(extra), it["id"]))
+            done += 1
+            time.sleep(0.3)
+    log.info("Studio-/Sender-Logos für %d von %d Titeln geladen", done, len(rows))
+
+
+def _pick_title_logo(images: dict | None) -> str:
+    """The title logo (lettering of the title on a transparent ground, used by the streaming layouts instead of the title
+    as text): German first, then English, then one without language; the best rated of those. "" = TMDB has none."""
+    logos = (images or {}).get("logos") or []
+    for lang in ("de", "en", None):
+        cand = [x for x in logos if x.get("iso_639_1") == lang and x.get("file_path")]
+        if cand:
+            cand.sort(key=lambda x: (x.get("file_path", "").endswith(".svg"), -(x.get("vote_average") or 0), -(x.get("width") or 0)))
+            return cand[0]["file_path"]
+    return ""
+
+
+def title_logos(item_ids: list[int] | None = None, limit: int | None = None) -> int:
+    """Fetch the TMDB title logo (extra.title_logo, a TMDB path or "" if there is none) for films and shows that do not
+    have the key yet; item_ids = only these (home banner), else everything (backfill after the start)."""
+    if not api_key():
+        return 0
+    where = "type IN ('movie','show') AND missing = 0 AND tmdb_id IS NOT NULL AND json_type(extra, '$.title_logo') IS NULL"
+    params: tuple = ()
+    if item_ids:
+        where += f" AND id IN ({','.join('?' * len(item_ids))})"
+        params = tuple(item_ids)
+    rows = db.q(f"SELECT id, type, tmdb_id FROM items WHERE {where}" + (f" LIMIT {int(limit)}" if limit else ""), params)
+    done = 0
+    with _client() as client:
+        for it in rows:
+            kind = "tv" if it["type"] == "show" else "movie"
+            try:
+                r = client.get(f"{TMDB}/{kind}/{it['tmdb_id']}/images", params=tmdb_params(include_image_language="de,en,null"))
+                if r.status_code == 404:
+                    imgs = {}
+                elif r.status_code != 200:
+                    continue
+                else:
+                    imgs = r.json()
+            except httpx.HTTPError:
+                continue
+            cur = db.q1("SELECT extra FROM items WHERE id = ?", (it["id"],))
+            extra = json.loads((cur or {}).get("extra") or "{}")
+            extra["title_logo"] = _pick_title_logo(imgs)
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(extra), it["id"]))
+            done += 1
+            if not item_ids:
+                time.sleep(0.25)
+    return done
+
+
+def title_logo_backfill() -> None:
+    n = title_logos()
+    if n:
+        log.info("Titel-Logos für %d Titel geladen", n)
+
+
+_logo_busy: set[int] = set()
+
+
+def title_logos_async(item_ids: list[int]) -> None:
+    """Banner titles without a logo yet: load them in the background (the next page load shows them)."""
+    ids = [i for i in item_ids if i not in _logo_busy]
+    if not ids:
+        return
+    _logo_busy.update(ids)
+
+    def run():
+        try:
+            title_logos(ids)
+        finally:
+            _logo_busy.difference_update(ids)
+    threading.Thread(target=run, daemon=True, name="laterna-titlelogo").start()
+
+
+def title_logo_url(path: str | None, size: str = "w500") -> str | None:
+    return f"{IMG}/{size}{path}" if path else None
+
+
+def _movie_certification(d: dict) -> str | None:
+    by_country = {r.get("iso_3166_1"): r.get("release_dates", []) for r in (d.get("release_dates") or {}).get("results", [])}
+    for country in (rating_country(), "DE", "US"):
+        cert = next((x["certification"] for x in by_country.get(country, []) if x.get("certification")), None)
+        if cert:
+            return cert if country == rating_country() else f"{cert} ({country})"
+    return None
+
+
+def _show_certification(d: dict) -> str | None:
+    by_country = {r.get("iso_3166_1"): r.get("rating") for r in (d.get("content_ratings") or {}).get("results", [])}
+    for country in (rating_country(), "DE", "US"):
+        if by_country.get(country):
+            return by_country[country] if country == rating_country() else f"{by_country[country]} ({country})"
+    return None
+
+
+def image_path(item_id: int, kind: str) -> Path:
+    return config.METADATA_DIR / str(item_id) / f"{kind}.jpg"
+
+
+def store_image(item_id: int, kind: str, data: bytes) -> None:
+    p = image_path(item_id, kind)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    # has_<kind> doubles as image version: a new value changes the image URL, so browsers drop their cached copy
+    db.ex(f"UPDATE items SET has_{kind} = ? WHERE id = ?", (max(2, int(time.time()) % 1_000_000_000), item_id))
+
+
+def delete_images(item_id: int) -> None:
+    shutil.rmtree(config.METADATA_DIR / str(item_id), ignore_errors=True)
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(timeout=20, headers=tmdb_headers())
+
+
+def _get(client: httpx.Client, path: str, lang: str | None = None, **params) -> dict | None:
+    params = tmdb_params(**params, language=lang or tmdb_language())
+    try:
+        r = client.get(f"{TMDB}{path}", params=params)
+        if r.status_code == 200:
+            return r.json()
+        log.warning("TMDB %s -> %s", path, r.status_code)
+    except httpx.HTTPError as e:
+        log.warning("TMDB Fehler: %s", e)
+    return None
+
+
+def _download(client: httpx.Client, item_id: int, kind: str, tmdb_path: str | None, size: str) -> None:
+    if not tmdb_path:
+        return
+    try:
+        r = client.get(f"{IMG}/{size}{tmdb_path}")
+        if r.status_code == 200:
+            store_image(item_id, kind, r.content)
+    except httpx.HTTPError as e:
+        log.warning("Bild-Download fehlgeschlagen: %s", e)
+
+
+def _download_url(client: httpx.Client | None, item_id: int, kind: str, url: str) -> None:
+    """Image from a full URL (TheTVDB stills that Sonarr reports). Own request without the TMDB client's headers:
+    the TMDB key must not go to another server."""
+    try:
+        r = httpx.get(url, timeout=20, follow_redirects=True)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
+            store_image(item_id, kind, r.content)
+    except httpx.HTTPError as e:
+        log.warning("Bild-Download fehlgeschlagen: %s", e)
+
+
+def _apply(item_id: int, **fields) -> None:
+    fields = {k: v for k, v in fields.items() if v is not None}
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    db.ex(f"UPDATE items SET {sets}, metadata_fetched = 1, updated_at = ? WHERE id = ?", (*fields.values(), db.now(), item_id))
+    if "content_rating" in fields:
+        from .ratings import refresh_item
+        refresh_item(item_id)
+
+
+ABBREV = {"dr": "doctor", "mr": "mister", "mrs": "missus", "st": "saint", "vs": "versus", "&": "and", "und": "and"}
+
+
+def _norm(t: str) -> list[str]:
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    words = re.findall(r"[a-z0-9&]+", t)
+    return [ABBREV.get(w, w) for w in words if w not in ("the", "a", "an", "der", "die", "das")]
+
+
+def _similarity(query: str, cand: str) -> float:
+    from difflib import SequenceMatcher
+    q, c = _norm(query), _norm(cand)
+    if not q or not c:
+        return 0.0
+    if "".join(q) == "".join(c):
+        return 1.0  # only spaces/punctuation differ: "Dragon Ball" = "Dragonball", "Spider-Man" = "Spiderman"
+    if len(c) > len(q) and c[:len(q)] == q and len("".join(q)) >= 6:
+        return 0.85  # TMDB adds a subtitle: "The Continental" -> "The Continental: From the World of John Wick"
+    seq = SequenceMatcher(None, " ".join(q), " ".join(c)).ratio()
+    overlap = len(set(q) & set(c)) / max(len(set(q)), len(set(c)))
+    return 0.6 * seq + 0.4 * overlap
+
+
+def _ranked(results: list[dict], query: str, year: int | None, kind: str) -> list[tuple[float, dict]]:
+    """All candidates with their name score, best first: title similarity to the folder name, year, popularity."""
+    out = []
+    for i, r in enumerate(results[:20]):
+        names = ([r.get("title"), r.get("original_title")] if kind == "movie" else [r.get("name"), r.get("original_name")]) + [r.get("_en")]
+        sim = max(_similarity(query, n) for n in names if n) if any(names) else 0
+        date = r.get("release_date" if kind == "movie" else "first_air_date") or ""
+        score = sim
+        if year:  # the year in the folder name ("The Continental (2023)") is a strong hint
+            score += (0.15 if abs(int(date[:4]) - year) <= 1 else -0.15) if date[:4].isdigit() else -0.1
+        score += min(0.08, (r.get("popularity") or 0) / 500)  # well-known titles win ties
+        score -= i * 0.005  # TMDB's own order as last tie-breaker
+        out.append((score, r))
+    out.sort(key=lambda x: -x[0])
+    return out
+
+
+def _best(results: list[dict], query: str, year: int | None, kind: str) -> dict | None:
+    """Pick the candidate whose title fits the folder name best (instead of blindly the first hit).
+    Titles that barely match are rejected, so a wrong poster is less likely than none."""
+    ranked = _ranked(results, query, year, kind)
+    return ranked[0][1] if ranked and ranked[0][0] >= 0.5 else None
+
+
+# ---- what is in the folder decides between candidates with similar names (works without Sonarr/Radarr):
+# "Teenage Mutant Ninja Turtles" exists 1987 and 2012 - the file "S01E01 - Turtle Tracks" is only in the 1987 one;
+# "Dragon Ball" with seasons 5 and 6 can't be "Dragon Ball DAIMA" with one season of 20 episodes;
+# "The Thing" of 109 minutes is the 1982 film, not the one of 2011 (103 minutes).
+AMBIGUOUS = 0.3  # candidates within this distance of the best name score get checked against the folder content
+GENERIC_EP_RE = re.compile(r"^(episode|folge|ep|teil|part)\s*\d+$", re.IGNORECASE)
+
+
+UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+PART_WORDS = {"part", "teil", "pt"}
+NUM_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "eins": "1", "zwei": "2", "drei": "3", "vier": "4"}
+
+
+def _ep_key(t: str) -> str:
+    """Episode title for comparing: file names write "Ausser Kontrolle", "Part One", TMDB "Außer Kontrolle", "(1)"."""
+    words = _norm((t or "").lower().translate(UMLAUTS))
+    return " ".join(NUM_WORDS.get(w, w) for w in words if w not in PART_WORDS)
+
+
+def _show_evidence(show: dict) -> dict:
+    """Seasons (highest episode number each) and a sample of episode titles from the file names of a show."""
+    from .scanner import parse_episode  # noqa: PLC0415
+    rows = db.q("""SELECT e.path, s.season_number sn FROM items e JOIN items s ON e.parent_id = s.id
+                   WHERE s.parent_id = ? AND e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL
+                   ORDER BY s.season_number, e.episode_number""", (show["id"],))
+    seasons: dict[int, int] = {}
+    titles = []
+    for r in rows:
+        _, ep, t = parse_episode(os.path.basename(r["path"]))
+        seasons[r["sn"]] = max(seasons.get(r["sn"], 0), ep or 0)
+        key = _ep_key(t or "")
+        if key and len(key) >= 4 and not GENERIC_EP_RE.match(key):
+            titles.append(key)
+    if len(titles) > 12:
+        step = len(titles) / 12
+        titles = [titles[int(i * step)] for i in range(12)]
+    return {"seasons": seasons, "titles": titles}
+
+
+def _title_found(local: str, names: set[str]) -> bool:
+    """Episode title from a file name ("turtle tracks dvd": quality words may remain) against TMDB's names."""
+    from difflib import SequenceMatcher
+    for n in names:
+        if len(n) >= 4 and (n == local or f" {n} " in f" {local} " or SequenceMatcher(None, n, local).ratio() >= 0.85):
+            return True
+    return False
+
+
+def _tv_fit(client: httpx.Client, cid: int, ev: dict) -> float:
+    d = _get(client, f"/tv/{cid}")
+    if not d:
+        return -1.0
+    counts = {x.get("season_number"): x.get("episode_count") or 0 for x in d.get("seasons") or []}
+    regular = sorted(n for n in counts if n and n > 0)
+    single_long = len(regular) == 1 and counts[regular[0]] >= 40  # anime: TMDB one season, TVDB arcs (S1-S5)
+    local = [n for n in ev["seasons"] if n and n > 0]
+    fit = 0.0
+    if local and not single_long:
+        missing = [n for n in local if n not in counts]
+        fit -= 0.3 * len(missing) / len(local)
+        short = [n for n in local if n in counts and ev["seasons"][n] > counts[n] + 2]
+        fit -= 0.1 * len(short) / len(local)
+    if ev["titles"]:
+        names: set[str] = set()
+        wanted = {n for n in local if n in counts} or ({regular[0]} if regular else set())
+        if single_long:
+            wanted = {regular[0]}
+        for n in sorted(wanted)[:3]:
+            for lang in (None, "en-US"):  # file names are German or English (Sonarr: TVDB's English titles)
+                sd = _get(client, f"/tv/{cid}/season/{n}", lang=lang) or {}
+                names.update(k for k in (_ep_key(e.get("name") or "") for e in sd.get("episodes") or []) if k and not GENERIC_EP_RE.match(k))
+        if names:
+            hits = sum(1 for t in ev["titles"] if _title_found(t, names))
+            fit += 0.6 * hits / len(ev["titles"])
+    return fit
+
+
+def _movie_fit(client: httpx.Client, cid: int, item: dict) -> float:
+    d = _get(client, f"/movie/{cid}")
+    if not d:
+        return -1.0
+    rt, dur = d.get("runtime"), (item.get("duration") or 0) / 60
+    if not rt or dur < 5:
+        return 0.0
+    diff = abs(rt - dur)
+    return 0.15 if diff <= max(6, rt * 0.06) else (-0.15 if diff > 20 else 0.0)  # PAL speed-up: ~4 % shorter
+
+
+def _verify(client: httpx.Client, kind: str, ranked: list[tuple[float, dict]], item: dict | None) -> dict | None:
+    """Best candidate after checking the close ones against what is in the folder."""
+    if not ranked or ranked[0][0] < 0.5:
+        return None
+    close = [(sc, r) for sc, r in ranked if sc >= 0.5 and sc >= ranked[0][0] - AMBIGUOUS][:5]
+    if not item or len(close) < 2:
+        return ranked[0][1]
+    ev = _show_evidence(item) if kind == "tv" else None
+    if kind == "tv" and not ev["seasons"]:
+        return ranked[0][1]
+    scored = []
+    for sc, r in close:
+        fit = _tv_fit(client, r["id"], ev) if kind == "tv" else _movie_fit(client, r["id"], item)
+        scored.append((sc + fit, r))
+    scored.sort(key=lambda x: -x[0])
+    if scored[0][1]["id"] != ranked[0][1]["id"]:
+        log.info("TMDB: „%s“ nach Ordnerinhalt %s (%s) statt %s (%s)", item.get("title"), scored[0][1].get("name") or scored[0][1].get("title"),
+                 scored[0][1]["id"], ranked[0][1].get("name") or ranked[0][1].get("title"), ranked[0][1]["id"])
+    return scored[0][1]
+
+
+def _search(client: httpx.Client, kind: str, title: str, year: int | None, item: dict | None = None) -> int | None:
+    """item: the show/film in the library - its files decide between candidates with similar names."""
+    path, yk = ("/search/movie", "year") if kind == "movie" else ("/search/tv", "first_air_date_year")
+    queries = [title]
+    expanded = " ".join(_norm(title))
+    if expanded and expanded != title.lower():
+        queries.append(expanded)  # "Dr Who" -> "doctor who"
+    results: dict[int, dict] = {}
+    for q in queries:
+        for extra in ({yk: year} if year else {}, {}):
+            res = _get(client, path, query=q, **extra)
+            for r in (res or {}).get("results", []):
+                results.setdefault(r["id"], r)
+    if not tmdb_language().lower().startswith("en"):
+        # folders mostly carry the English title ("Once Upon a Time. Space", "Pippi Longstocking"), TMDB answers in
+        # German ("Es war einmal… der Weltraum") and the original - compare with the English title as well, always:
+        # a wrong German near-match ("Once Upon a Time in Space") must not hide the right one
+        for q in queries:
+            for extra in ({yk: year} if year else {}, {}):
+                for r in (_get(client, path, lang="en-US", query=q, **extra) or {}).get("results", []):
+                    results.setdefault(r["id"], r)["_en"] = r.get("title" if kind == "movie" else "name")
+    hit = _verify(client, kind, _ranked(list(results.values()), title, year, kind), item)
+    if not hit:
+        log.info("TMDB: kein passender Treffer für „%s“ (%s), bitte manuell zuordnen", title, year or "ohne Jahr")
+    return hit["id"] if hit else None
+
+
+def _readable_title(client: httpx.Client, d: dict, kind: str) -> str | None:
+    """TMDB falls back to the original title when there is no translation - "아기상어 올리와 윌리엄" for Baby Shark's
+    Big Show!. Then the English title reads better (German and English originals stay as they are)."""
+    key, okey = ("title", "original_title") if kind == "movie" else ("name", "original_name")
+    name = d.get(key)
+    if not name or name != d.get(okey) or (d.get("original_language") or "") in ("de", "en") or tmdb_language().lower().startswith("en"):
+        return name
+    en = _get(client, f"/{kind}/{d['id']}", lang="en-US")
+    return (en or {}).get(key) or name
+
+
+_hint_dead: set[int] = set()  # TMDB-IDs from names/Sonarr/Radarr that TMDB does not know (deleted entries) - ask once per run
+
+
+def _name_ids(item: dict) -> dict[str, str]:
+    """IDs in the folder name (show folder / film folder) and, for films, in the file name."""
+    from . import arr, scanner  # noqa: PLC0415
+    ids = scanner.name_ids(arr.folder_of(item) or "")
+    if item.get("type") == "movie" and item.get("path"):
+        ids = {**scanner.name_ids(os.path.basename(item["path"])), **ids}
+    return ids
+
+
+def _hint_id(client: httpx.Client, item: dict, kind: str) -> tuple[int | None, str]:
+    """The TMDB-ID that is known for sure, before any title search: an ID in the folder name ({tmdb-…}, {tvdb-…},
+    {imdb-…} as Plex/Jellyfin use them), else Sonarr's/Radarr's. Manually identified titles: none (the stored one wins)."""
+    from . import arr  # noqa: PLC0415
+    if item.get("tmdb_manual"):
+        return None, ""
+    ids = _name_ids(item)
+    if ids.get("tmdb", "").isdigit():
+        return int(ids["tmdb"]), "Ordnername"
+    for src, key in (("tvdb", "tvdb_id"), ("imdb", "imdb_id")):
+        if ids.get(src):
+            found = _get(client, f"/find/{ids[src]}", external_source=key) or {}
+            hits = found.get("tv_results" if kind == "tv" else "movie_results") or []
+            if hits:
+                return int(hits[0]["id"]), f"Ordnername ({src})"
+            log.info("%s: TMDB kennt %s %s aus dem Ordnernamen nicht", item["title"], src.upper(), ids[src])
+    aid = arr.tmdb_for(item)
+    return (aid, "Sonarr" if kind == "tv" else "Radarr") if aid else (None, "")
+
+
+def _hint_details(client: httpx.Client, item: dict, kind: str, append: str) -> dict | None:
+    """TMDB details for the ID from _hint_id (None = no such ID / TMDB does not know it).
+    If it differs from the stored one, the artwork of the wrong title is dropped so the right one is fetched."""
+    hid, src = _hint_id(client, item, kind)
+    if not hid or hid in _hint_dead:
+        return None
+    d = _get(client, f"/{kind}/{hid}", append_to_response=append)
+    if not d:
+        _hint_dead.add(hid)
+        log.info("%s: TMDB kennt die ID %s (%s) nicht, suche nach Titel", item["title"], hid, src)
+        return None
+    if item.get("tmdb_id") and item["tmdb_id"] != hid:
+        log.info("%s: TMDB-ID %s laut %s statt %s", item["title"], hid, src, item["tmdb_id"])
+        db.ex("UPDATE items SET has_poster = 0, has_backdrop = 0 WHERE id = ?", (item["id"],))
+        delete_images(item["id"])
+        item["has_poster"] = item["has_backdrop"] = 0
+        if kind == "tv":
+            _reset_children_artwork(item["id"])
+    return d
+
+
+def _fetch_whisparr(item: dict, w: dict) -> bool:
+    """A film in a folder Whisparr manages: TMDB does not know these titles - title, text and pictures come from
+    Whisparr. Always age 18, so profiles with an age limit never see them."""
+    imgs = {i.get("coverType"): i.get("remoteUrl") or i.get("url") for i in w.get("images") or []}
+    genres = w.get("genres") or []
+    _apply(item["id"], title=w.get("title") or item["title"], overview=w.get("overview") or None, year=w.get("year") or item.get("year"),
+           content_rating="18 (DE)", genres=", ".join(genres) or None,
+           extra=json.dumps({"cast": [], "crew": [], "studio": w.get("studio") or None, "runtime": w.get("runtime") or None, "source": "whisparr"}))
+    from .scanner import sort_key  # noqa: PLC0415
+    db.ex("UPDATE items SET sort_title = ? WHERE id = ?", (sort_key(w.get("title") or item["title"]), item["id"]))
+    for kind, cover in (("poster", "poster"), ("backdrop", "fanart")):
+        url = imgs.get(cover)
+        if url and url.startswith("http") and not item.get("has_" + kind):
+            _download_url(None, item["id"], kind, url)
+    return True
+
+
+def fetch_movie(client: httpx.Client, item: dict) -> bool:
+    from . import arr  # noqa: PLC0415
+    w = None if item.get("tmdb_manual") else arr.whisparr_movie(item)
+    if w:
+        return _fetch_whisparr(item, w)
+    append = "external_ids,release_dates,credits,videos"
+    d = _hint_details(client, item, "movie", append)
+    if d is None:
+        tmdb_id = item.get("tmdb_id")
+        if not tmdb_id:
+            tmdb_id = _search(client, "movie", item["title"], item.get("year"), item)
+            if not tmdb_id:
+                return False
+        d = _get(client, f"/movie/{tmdb_id}", append_to_response=append)
+    if not d:
+        return False
+    _apply(item["id"], title=_readable_title(client, d, "movie") or item["title"], overview=d.get("overview"), content_rating=_movie_certification(d), extra=_extra(d, "movie"),
+           year=int(d["release_date"][:4]) if d.get("release_date") else item.get("year"),
+           tmdb_id=d["id"], imdb_id=d.get("imdb_id"), rating=d.get("vote_average"),
+           genres=", ".join(g["name"] for g in d.get("genres", [])) or None)
+    from .scanner import sort_key  # local import to avoid cycle
+    db.ex("UPDATE items SET sort_title = ? WHERE id = ?", (sort_key(d.get("title") or item["title"]), item["id"]))
+    if not item.get("has_poster"):
+        _download(client, item["id"], "poster", d.get("poster_path"), "w500")
+    if not item.get("has_backdrop"):
+        _download(client, item["id"], "backdrop", d.get("backdrop_path"), "w1280")
+    return True
+
+
+def fetch_show(client: httpx.Client, show: dict) -> bool:
+    append = "external_ids,content_ratings,aggregate_credits,videos"
+    d = _hint_details(client, show, "tv", append)
+    if d is None:
+        tmdb_id = show.get("tmdb_id")
+        if not tmdb_id:
+            tmdb_id = _search(client, "tv", show["title"], show.get("year"), show)
+            if not tmdb_id:
+                return False
+        d = _get(client, f"/tv/{tmdb_id}", append_to_response=append)
+    if not d:
+        return False
+    tmdb_id = d["id"]
+    _apply(show["id"], title=_readable_title(client, d, "tv") or show["title"], overview=d.get("overview"), content_rating=_show_certification(d), extra=_extra(d, "tv"),
+           year=int(d["first_air_date"][:4]) if d.get("first_air_date") else show.get("year"),
+           tmdb_id=d["id"], imdb_id=(d.get("external_ids") or {}).get("imdb_id"), rating=d.get("vote_average"),
+           genres=", ".join(g["name"] for g in d.get("genres", [])) or None)
+    if not show.get("has_poster"):
+        _download(client, show["id"], "poster", d.get("poster_path"), "w500")
+    if not show.get("has_backdrop"):
+        _download(client, show["id"], "backdrop", d.get("backdrop_path"), "w1280")
+    lib_seasons = db.q("SELECT * FROM items WHERE parent_id = ? AND type = 'season' ORDER BY season_number", (show["id"],))
+    # TVDB/Sonarr split long anime into arc seasons (Dragon Ball Super: S1-S5), TMDB keeps ONE season with 131 episodes.
+    # Then seasons 2+ do not exist at TMDB: map the library's episodes by their running number instead (S02E01 -> 16 ...).
+    tm_seasons = {x.get("season_number"): x for x in d.get("seasons") or []}
+    absolute = (len([n for n in tm_seasons if n and n > 0]) == 1 and (tm_seasons.get(1) or {}).get("episode_count", 0) >= 40
+                and any(x["season_number"] > 1 and x["season_number"] not in tm_seasons for x in lib_seasons))
+    offsets: dict[int, int] = {}
+    sd1 = None
+    if absolute:
+        acc = 0
+        for x in lib_seasons:
+            if x["season_number"] < 1:
+                continue
+            offsets[x["season_number"]] = acc
+            mx = db.q1("SELECT MAX(episode_number) m FROM items WHERE parent_id = ? AND type = 'episode'", (x["id"],))
+            acc += mx["m"] or 0
+        sd1 = _get(client, f"/tv/{tmdb_id}/season/1")
+        log.info("%s: TMDB kennt nur eine lange Staffel, Mediathek hat %d - Folgen werden fortlaufend zugeordnet", show["title"], len(offsets))
+    plan = _episode_plan(client, show, d, lib_seasons, absolute, offsets, sd1)
+    for season, sd, running in plan["seasons"]:
+        num = season["season_number"]
+        # Staffelnamen einheitlich wie Plex ("Staffel 3"), nicht TMDBs Eigennamen ("Teil 4")
+        _apply(season["id"], title=f"Staffel {num}" if num else "Specials", overview=None if running else sd.get("overview"))
+        if not season.get("has_poster"):  # mapped seasons have no own poster at TMDB: use the one long season's or the show's
+            _download(client, season["id"], "poster", sd.get("poster_path") or (d.get("poster_path") if running else None), "w500")
+    if plan["sonarr"]:
+        log.info("%s: %d Folgen kennt TMDB nicht, Daten von TheTVDB über Sonarr", show["title"], plan["sonarr"])
+    if plan["by_title"]:
+        log.info("%s: %d Folgen über den Titel im Dateinamen zugeordnet (Nummerierung TVDB/TMDB verschieden)", show["title"], plan["by_title"])
+    for ep, e, name in plan["episodes"]:
+        _apply(ep["id"], title=name, overview=e.get("overview"), rating=e.get("vote_average"),
+               year=int(e["air_date"][:4]) if e.get("air_date") else None)
+        if str(e.get("id", "")).startswith("sonarr:") and ep.get("_remap"):
+            # _apply skips empty fields: the text/rating of the wrongly mapped TMDB episode must go
+            db.ex("UPDATE items SET rating = NULL" + ("" if e.get("overview") else ", overview = NULL") + " WHERE id = ?", (ep["id"],))
+        try:
+            ex = json.loads(ep.get("extra") or "{}") or {}
+        except ValueError:
+            ex = {}
+        # the still belongs to the TMDB episode: fetch it again when the file now maps to another one
+        # (first run of the title mapping: only for files it moved, not for every episode of the show)
+        moved = ex.get("tmdb_ep") != e.get("id") and (ex.get("tmdb_ep") is not None or ep.get("_remap"))
+        if not ep.get("has_backdrop") or moved:
+            if moved:
+                delete_images(ep["id"])
+                db.ex("UPDATE items SET has_backdrop = 0 WHERE id = ?", (ep["id"],))
+            if e.get("still_url"):
+                _download_url(client, ep["id"], "backdrop", e["still_url"])
+            else:
+                _download(client, ep["id"], "backdrop", e.get("still_path"), "w780")
+        if ex.get("tmdb_ep") != e.get("id"):
+            ex["tmdb_ep"] = e.get("id")
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), ep["id"]))
+    db.ex("""UPDATE items SET metadata_fetched = 1 WHERE parent_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'season')""", (show["id"],))
+    return True
+
+
+DOUBLE_SPLIT_RE = re.compile(r"\s*/\s*")
+SEGMENT_RE = re.compile(r"\s*[/|]\s*")  # "Pups Make a Splash / Pups Fall Festival": two stories in one TMDB episode
+FILE_QUALITY_RE = re.compile(r"(\s+(dvd|sdtv|hdtv|webdl|webrip|web|bluray|remux|rawhd|proper|repack|\d{3,4}p))+$")
+
+
+def _file_title(path: str | None) -> str:
+    """Normalized episode title from a file name ("Paw Patrol - S01E01 - Pups Make a Splash WEBDL-720p.mkv"), "" if none."""
+    from .scanner import parse_episode  # noqa: PLC0415
+    if not path:
+        return ""
+    _, _, t = parse_episode(os.path.basename(path))
+    k = FILE_QUALITY_RE.sub("", _ep_key(t or ""))
+    return k if len(k) >= 4 and not GENERIC_EP_RE.match(k) else ""
+
+
+def _title_match(local: str, name: str) -> bool:
+    from difflib import SequenceMatcher
+    n = _ep_key(name)
+    if len(n) < 4 or GENERIC_EP_RE.match(n):
+        return False
+    return n == local or f" {n} " in f" {local} " or SequenceMatcher(None, n, local).ratio() >= 0.88
+
+
+class _TitleIndex:
+    """All episodes of a show at TMDB (German + English names, stories of split episodes separately), to find the
+    episode a file means by its title when TVDB's numbering (Sonarr's file names) differs from TMDB's."""
+
+    def __init__(self, client: httpx.Client, tmdb_id: int, d: dict, season_cache: dict):
+        self.en_by_id: dict[int, str] = {}
+        self.entries: list[tuple[str, dict, int, int, list[str]]] = []  # key, TMDB episode (de), segment, n segments, de segments
+        for x in d.get("seasons") or []:
+            n = x.get("season_number")
+            de = season_cache.get(n) or _get(client, f"/tv/{tmdb_id}/season/{n}") or {}
+            season_cache[n] = de
+            en = _get(client, f"/tv/{tmdb_id}/season/{n}", lang="en-US") or {}
+            en_names = {e["id"]: e.get("name") or "" for e in en.get("episodes") or []}
+            for e in de.get("episodes") or []:
+                self.en_by_id[e["id"]] = en_names.get(e["id"], "")
+                segs_de = [p for p in SEGMENT_RE.split(e.get("name") or "") if p]
+                segs_en = [p for p in SEGMENT_RE.split(en_names.get(e["id"], "")) if p]
+                for segs in (segs_en, segs_de):
+                    for i, seg in enumerate(segs):
+                        k = _ep_key(seg)
+                        if len(k) >= 4 and not GENERIC_EP_RE.match(k):
+                            self.entries.append((k, e, i, len(segs), segs_de))
+        self.exact: dict[str, list] = {}
+        for ent in self.entries:
+            self.exact.setdefault(ent[0], []).append(ent)
+
+    def matches(self, local: str, e: dict) -> bool:
+        """Does the TMDB episode e (number mapping) carry the file's title (German or English, or one of its stories)?"""
+        names = [e.get("name") or "", self.en_by_id.get(e.get("id"), "")]
+        return any(_title_match(local, seg) for nm in names for seg in [nm, *SEGMENT_RE.split(nm)] if seg)
+
+    def find(self, local: str, season: int, number: int) -> tuple[dict, str] | None:
+        from difflib import SequenceMatcher
+        hits = self.exact.get(local)
+        if not hits:
+            hits = [ent for ent in self.entries if f" {ent[0]} " in f" {local} " and len(ent[0]) >= 8]
+        if not hits:
+            best = max(((SequenceMatcher(None, ent[0], local).ratio(), ent) for ent in self.entries), default=(0, None), key=lambda x: x[0])
+            hits = [best[1]] if best[0] >= 0.9 else []
+        if not hits:
+            return None
+        ids = {h[1]["id"] for h in hits}
+        if len(ids) > 1:  # the same title more than once ("Pilot"): same season, then the nearest number
+            hits.sort(key=lambda h: (h[1].get("season_number") != season, abs((h[1].get("episode_number") or 0) - number)))
+        k, e, i, n, segs_de = hits[0]
+        name = (segs_de[i] if len(segs_de) == n else e.get("name")) if n > 1 else e.get("name")
+        return e, name or e.get("name") or ""
+
+
+def _same_day(a: str | None, b: str | None) -> bool:
+    """Air dates of TMDB and TheTVDB within a day (time zones: Japan/US premieres are a day apart now and then)."""
+    from datetime import date
+    try:
+        return bool(a and b) and abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days) <= 1
+    except ValueError:
+        return False
+
+
+def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, absolute: bool, offsets: dict, sd1: dict | None) -> dict:
+    """Which TMDB episode belongs to which file: by number (TMDB = TVDB for most shows; double episodes split, long
+    anime seasons counted through), and where the file name has a title that the numbered episode does not carry,
+    by that title (Paw Patrol: TVDB counts every 11-minute story, TMDB two per episode; classic Doctor Who; DVD orders)."""
+    tmdb_id = d["id"]
+    cache: dict = {}
+    if sd1 is not None:
+        cache[1] = sd1
+    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0}
+    index: _TitleIndex | None = None
+    from . import arr  # noqa: PLC0415
+    try:
+        tvdb = arr.sonarr_episodes(show)  # TheTVDB's titles via Sonarr: second key, and the last resort
+    except Exception:  # noqa: BLE001
+        log.exception("Sonarr-Folgen für %s nicht abrufbar", show.get("title"))
+        tvdb = {}
+    for season in lib_seasons:
+        num = season["season_number"]
+        running = absolute and num >= 1
+        if running:
+            sd = sd1
+        else:
+            sd = cache.get(num) or _get(client, f"/tv/{tmdb_id}/season/{num}")
+            cache[num] = sd
+        rows = [dict(r) for r in db.q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'", (season["id"],))]
+        titles = {r["id"]: _file_title(r.get("path")) for r in rows}
+        if sd:
+            out["seasons"].append((season, sd, running))
+        off = offsets.get(num, 0) if running else 0
+        episodes: dict = {}
+        ends: dict = {}
+        if sd:
+            ends = {r["episode_number"]: _episode_end(r) for r in rows}
+            local = set()
+            for n, end in ends.items():  # a double-episode file counts for every number it holds
+                local.update(range(n, (end or n) + 1))
+            tmdb_eps = {e["episode_number"]: e for e in sd.get("episodes", [])}
+            episodes = tmdb_eps if running else _align_episodes(tmdb_eps, local)
+        for ep in rows:
+            e = episodes.get(ep["episode_number"] + off)
+            name = None
+            if e:
+                name = e.get("name") or ep["title"]
+                end = ends.get(ep["episode_number"])
+                if end:  # "S09E23-E24": title of both parts, "A / B"
+                    names = [(episodes.get(k + off) or {}).get("name") for k in range(ep["episode_number"], end + 1)]
+                    names = [x for x in names if x]
+                    if len(names) > 1:
+                        name = " / ".join(names)
+            t = titles.get(ep["id"])
+            sv = tvdb.get((num, ep["episode_number"]))
+            st = FILE_QUALITY_RE.sub("", _ep_key(sv["title"])) if sv and sv.get("title") else ""
+            if st and (len(st) < 4 or GENERIC_EP_RE.match(st)):
+                st = ""
+            keys = [k for k in (t, st) if k]  # file name title (often German), TheTVDB's title from Sonarr (English)
+            if keys:
+                if index is None:
+                    index = _TitleIndex(client, tmdb_id, d, cache)
+                out["checked"] += 1
+                if e and any(index.matches(k, e) for k in keys):
+                    out["ok"] += 1
+                    out["num_ok"] += 1
+                else:
+                    alt = next((a for a in (index.find(k, num, ep["episode_number"]) for k in keys) if a), None)
+                    if alt:
+                        if not e or alt[0]["id"] != e.get("id") or alt[1] != name:
+                            ep["_remap"] = not e or alt[0]["id"] != e.get("id")
+                            out["by_title"] += 1
+                        e, name = alt
+                        out["ok"] += 1
+                    elif e and _same_day(e.get("air_date"), sv.get("air_date") if sv else None):
+                        # titles differ in every language (other translation, "Part 1" vs. own names) but TMDB's
+                        # episode with this number aired the same day: it is the same one - keep TMDB's (German) data
+                        out["by_date"] += 1
+                        out["ok"] += 1
+                    elif sv and sv.get("title"):
+                        # TMDB has no such episode (other cut, other order, missing): TheTVDB's data via Sonarr -
+                        # mostly English, but it belongs to this file
+                        if not e or e.get("id") != sv["id"]:
+                            ep["_remap"] = True
+                        e = {"id": sv["id"], "name": sv["title"], "overview": sv["overview"], "air_date": sv["air_date"],
+                             "still_url": sv["still_url"], "vote_average": None}
+                        name = sv["title"]
+                        out["sonarr"] += 1
+                        out["ok"] += 1
+            if e:
+                out["episodes"].append((ep, e, name or e.get("name") or ep["title"]))
+    return out
+
+
+PART1_RE = re.compile(r"(?:\(1\)|\bteil 1\b|\bpart 1\b|\bpart one\b)\s*$", re.IGNORECASE)
+
+
+def _episode_end(row: dict) -> int | None:
+    try:
+        v = (json.loads(row.get("extra") or "{}") or {}).get("episode_end")
+        return int(v) if v else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _align_episodes(episodes: dict[int, dict], local: set) -> dict[int, dict]:
+    """TMDB merges two-part episodes into one, TVDB/Sonarr count them separately - and not only at the season's end
+    (Friends S6: E15/16 "The One That Could Have Been" AND E24/25 "The Proposal"). When the library has more numbers than
+    TMDB, split the TMDB episodes that look like double episodes (twice the usual runtime, "A / B", "... (1)") in order,
+    so every later title moves to the right number. Falls back to splitting at the end when nothing qualifies."""
+    nums = sorted(n for n in episodes if n)
+    extra = (max(local) if local else 0) - (max(nums) if nums else 0)
+    if extra <= 0 or not nums:
+        return _split_double_episodes(episodes, local)
+    runtimes = sorted(e.get("runtime") or 0 for e in episodes.values() if e.get("runtime"))
+    median = runtimes[len(runtimes) // 2] if runtimes else 0
+    scored = []
+    for n in nums:
+        e = episodes[n]
+        name = (e.get("name") or "").strip()
+        score = 0.0
+        if median and e.get("runtime") and e["runtime"] >= 1.5 * median:
+            score += e["runtime"] / median
+        if len([p for p in DOUBLE_SPLIT_RE.split(name) if p]) == 2 or PART1_RE.search(name):
+            score += 2
+        if score:
+            scored.append((score, n))
+    splits = {n for _, n in sorted(scored, reverse=True)[:extra]}
+    if not splits:
+        return _split_double_episodes(episodes, local)
+    out: dict[int, dict] = {}
+    k = 1
+    for n in nums:
+        e = episodes[n]
+        if n in splits:
+            name = (e.get("name") or "").strip()
+            parts = [p for p in DOUBLE_SPLIT_RE.split(name) if p]
+            if len(parts) == 2:
+                first, second = parts
+            else:
+                base = re.sub(r"\s*\(1\)\s*$", "", name)
+                first, second = f"{base} (1)", f"{base} (2)"
+            out[k] = {**e, "name": first, "episode_number": k}
+            out[k + 1] = {**e, "name": second, "episode_number": k + 1}
+            k += 2
+        else:
+            out[k] = {**e, "episode_number": k}
+            k += 1
+    if len(splits) < extra:  # still short: the old end-of-season rule for the rest
+        out = _split_double_episodes(out, local)
+    return out
+
+
+def _split_double_episodes(episodes: dict[int, dict], local: set) -> dict[int, dict]:
+    """TMDB often lists a two-part episode as ONE episode ("Endlich Hochzeit? (1) / Endlich Hochzeit? (2)"),
+    TVDB/Sonarr as two files (E23 + E24). If episode N exists locally but not at TMDB while N-1 does, split N-1:
+    'A / B' -> A + B, otherwise 'Title' -> 'Title (1)' + 'Title (2)'. Overview/still are shared."""
+    out = dict(episodes)
+    for n in sorted(x for x in local if x and x not in episodes):
+        prev = out.get(n - 1)
+        if not prev or (n - 1) not in local or (n - 1) not in episodes:
+            continue
+        name = (prev.get("name") or "").strip()
+        parts = [p for p in DOUBLE_SPLIT_RE.split(name) if p] if name else []
+        if len(parts) == 2:
+            first, second = parts
+        elif name:
+            base = re.sub(r"\s*\(1\)\s*$", "", name)
+            first, second = f"{base} (1)", f"{base} (2)"
+        else:
+            continue
+        out[n - 1] = {**prev, "name": first}
+        out[n] = {**prev, "name": second, "episode_number": n}
+    return out
+
+
+def refresh_item(item_id: int, force: bool = False) -> bool:
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or not api_key():
+        return False
+    if force:
+        db.ex("UPDATE items SET metadata_fetched = 0, tmdb_id = NULL, tmdb_manual = 0, has_poster = 0, has_backdrop = 0 WHERE id = ?", (item_id,))
+        delete_images(item_id)
+        if item["type"] == "show":
+            _reset_children_artwork(item_id)
+        item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if item["type"] not in ("movie", "show", "season", "episode"):
+        return False
+    _local.lang = _library_language(item["library_id"])
+    try:
+        return _refresh_item(item)
+    finally:
+        _local.lang = None
+
+
+def _refresh_item(item: dict) -> bool:
+    with _client() as client:
+        if item["type"] == "movie":
+            return fetch_movie(client, item)
+        if item["type"] == "show":
+            return fetch_show(client, item)
+        if item["type"] in ("season", "episode"):
+            show_id = item["parent_id"]
+            if item["type"] == "episode":
+                season = db.q1("SELECT parent_id FROM items WHERE id = ?", (item["parent_id"],))
+                show_id = season["parent_id"] if season else None
+            show = db.q1("SELECT * FROM items WHERE id = ?", (show_id,)) if show_id else None
+            return fetch_show(client, show) if show else False
+    return False
+
+
+def refresh_library(lib_id: int, force: bool = False, only_ids: list[int] | None = None) -> int:
+    """only_ids: just these movies/shows (rescan of a single folder) instead of every title still lacking metadata."""
+    if not api_key():
+        log.info("Kein TMDB API-Key, Metadaten werden übersprungen")
+        return 0
+    _local.lang = _library_language(lib_id)
+    try:
+        return _refresh_library(lib_id, force, only_ids)
+    finally:
+        _local.lang = None
+
+
+def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None) -> int:
+    cond = "" if force else """ AND (metadata_fetched = 0 OR (type = 'show' AND EXISTS (SELECT 1 FROM items e JOIN items se ON se.id = e.parent_id
+                                   WHERE se.parent_id = items.id AND e.metadata_fetched = 0 AND e.missing = 0)))"""  # new episodes of known shows
+    if only_ids is not None:
+        if not only_ids:
+            return 0
+        cond += f" AND id IN ({','.join(str(int(i)) for i in only_ids)})"
+    done = 0
+    with _client() as client:
+        for item in db.q(f"SELECT * FROM items WHERE library_id = ? AND type IN ('movie','show') AND missing = 0{cond}", (lib_id,)):
+            try:
+                ok = fetch_movie(client, item) if item["type"] == "movie" else fetch_show(client, item)
+                done += int(ok)
+                if not ok:
+                    db.ex("UPDATE items SET metadata_fetched = 1 WHERE id = ?", (item["id"],))  # avoid retry loop
+            except Exception:  # noqa: BLE001
+                log.exception("Metadaten für %s fehlgeschlagen", item["title"])
+    return done
+
+
+def search_candidates(item_id: int, query: str | None = None) -> list[dict]:
+    """Manual identification: list TMDB candidates for an item."""
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or not api_key():
+        return []
+    kind = "movie" if item["type"] == "movie" else "tv"
+    with _client() as client:
+        res = _get(client, f"/search/{kind}", query=query or item["title"])
+    out = []
+    for r in (res or {}).get("results", [])[:15]:
+        out.append({
+            "tmdb_id": r["id"], "title": r.get("title") or r.get("name"),
+            "year": (r.get("release_date") or r.get("first_air_date") or "")[:4],
+            "overview": (r.get("overview") or "")[:200],
+            "poster": f"{IMG}/w185{r['poster_path']}" if r.get("poster_path") else None,
+        })
+    return out
+
+
+def _reset_children_artwork(show_id: int) -> None:
+    """A show that is re-identified or force-refreshed: its season posters and episode stills came from the old TMDB
+    entry as well, so they must be fetched again (fetch_show only downloads artwork that is missing)."""
+    for season in db.q("SELECT id FROM items WHERE parent_id = ? AND type = 'season'", (show_id,)):
+        db.ex("UPDATE items SET has_poster = 0, has_backdrop = 0 WHERE id = ? OR (parent_id = ? AND type = 'episode')", (season["id"], season["id"]))
+        delete_images(season["id"])
+        for ep in db.q("SELECT id FROM items WHERE parent_id = ? AND type = 'episode'", (season["id"],)):
+            delete_images(ep["id"])
+
+
+def identify(item_id: int, tmdb_id: int) -> bool:
+    item = db.q1("SELECT type FROM items WHERE id = ?", (item_id,))
+    # tmdb_manual: the admin's choice wins over Sonarr/Radarr from now on
+    db.ex("UPDATE items SET tmdb_id = ?, tmdb_manual = 1, metadata_fetched = 0, has_poster = 0, has_backdrop = 0 WHERE id = ?", (tmdb_id, item_id))
+    delete_images(item_id)
+    if item and item["type"] == "show":
+        _reset_children_artwork(item_id)
+    return refresh_item(item_id)
+
+
+def hint_check() -> int:
+    """Shows/films whose stored TMDB-ID differs from the one in the folder name or from Sonarr/Radarr (wrongly matched
+    by title before, renamed, or changed in Sonarr/Radarr later) get the metadata of the right title.
+    Manually identified ones are left alone."""
+    from . import arr  # noqa: PLC0415
+    if not api_key():
+        return 0
+    arr.invalidate()
+    fixed = 0
+    with _client() as client:
+        for item in db.q("SELECT * FROM items WHERE type IN ('show','movie') AND missing = 0 AND tmdb_manual = 0"):
+            kind = "tv" if item["type"] == "show" else "movie"
+            try:
+                hid, _ = _hint_id(client, item, kind)
+                if not hid or hid == item["tmdb_id"] or hid in _hint_dead:
+                    continue
+                _local.lang = _library_language(item["library_id"])
+                ok = fetch_show(client, item) if kind == "tv" else fetch_movie(client, item)
+                if ok:
+                    fixed += 1
+                    title_logos([item["id"]])  # fetch_* rewrote extra: logo and recommendations of the new title
+                    related(db.q1("SELECT * FROM items WHERE id = ?", (item["id"],)))
+            except Exception:  # noqa: BLE001
+                log.exception("ID-Abgleich für %s fehlgeschlagen", item["title"])
+            finally:
+                _local.lang = None
+    if fixed:
+        log.info("ID-Abgleich (Ordnername/Sonarr/Radarr): %d Titel neu zugeordnet", fixed)
+    return fixed
+
+
+def arr_loop() -> None:
+    """ID comparison (folder names, Sonarr/Radarr) shortly after the start and then every 6 hours."""
+    time.sleep(120)
+    while True:
+        try:
+            hint_check()
+        except Exception:  # noqa: BLE001
+            log.exception("Sonarr/Radarr-Abgleich fehlgeschlagen")
+        try:
+            from . import audiobooks  # noqa: PLC0415
+            audiobooks.backfill()
+        except Exception:  # noqa: BLE001
+            log.exception("Listenarr-Abgleich fehlgeschlagen")
+        time.sleep(6 * 3600)

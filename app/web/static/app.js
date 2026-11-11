@@ -1,0 +1,2364 @@
+/* Laterna web UI: small page router fetching the JSON API. */
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch("/api" + path, {headers: {"Content-Type": "application/json"}, ...opts,
+    body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body});
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("401"); }
+  if (!r.ok) { let msg = r.statusText; try { msg = (await r.json()).detail || msg; } catch {} throw new Error(msg); }
+  return r.status === 204 ? null : r.json();
+}
+
+function fmtDur(sec) {
+  if (!sec) return "";
+  const m = Math.round(sec / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+}
+function fmtBytes(b) { if (!b) return ""; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + " " + u[i]; }
+function fmtDate(ts) { return ts ? new Date(ts * 1000).toLocaleString("de-AT") : "–"; }
+const typeIcon = t => ({movie: "🎬", show: "📺", season: "📺", episode: "▶", artist: "🎤", album: "💿", track: "♪", folder: "📁", photo: "🖼", video: "🎞"})[t] || "🎞";
+const LIB_TYPES = {movie: "Filme", tv: "Serien", music: "Musik", photo: "Fotos", other: "Andere Videos"};
+// age rating as shown everywhere: a bare number is a German/Austrian rating -> "FSK 16"; "16 (US)" stays as it is
+const fskLabel = cr => String(cr || "").replace(/^(\d+(?:–\d+)?)(?: \((?:DE|AT)\))?$/, "FSK $1");
+const fskOf = it => it.rating_range || it.content_rating;  // shows: the span of their seasons, if they differ
+const libIcon = t => ({movie: "🎬", tv: "📺", music: "🎵", photo: "📷", other: "🎞"})[t] || "🎞";
+const LIBICONS = [["movie","Film"],["tv","Serie"],["music","Musik"],["photo","Foto"],["other","Video"],["comic","Comic"],["anime","Anime"],["book","Buch"],["kids","Kinder"],["game","Spiele"],["globe","Doku"],["theater","Theater"],["horror","Horror"],["heart","Favoriten"],["flame","Action"],["star","Highlights"],["upload","Upload"]];
+// line icons in the style of the library dialog
+const svg = (d, cls = "") => `<svg class="ico-svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  movie: svg('<rect x="3" y="3" width="18" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h4M3 16.5h4M17 7.5h4M17 12h4M17 16.5h4" stroke="currentColor" stroke-width="1.5"/>'),
+  tv: svg('<rect x="2.5" y="4" width="19" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 20.5h8M12 17v3.5" stroke="currentColor" stroke-width="1.5"/>'),
+  music: svg('<path d="M9 18V5.5l11-2V16" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="17.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 9l11-2" stroke="currentColor" stroke-width="1.5"/>'),
+  photo: svg('<path d="M3 8h4l1.5-2.5h7L17 8h4v11H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
+  other: svg('<rect x="2.5" y="6" width="13" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  star: svg('<path d="M12 3l2.5 5.5 6 .5-4.5 4 1.4 5.9L12 15.8 6.6 18.9 8 13 3.5 9l6-.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  heart: svg('<path d="M12 20s-7-4.3-9-8.3C1.3 8.3 3.4 5 6.6 5 8.8 5 10.5 6.6 12 8.6 13.5 6.6 15.2 5 17.4 5c3.2 0 5.3 3.3 3.6 6.7C19 15.7 12 20 12 20z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  book: svg('<path d="M5 4h11a2 2 0 012 2v14H7a2 2 0 00-2 2z M18 18H7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  anime: svg('<path d="M12 3l1.6 4.8L18 9.5l-4.4 1.7L12 16l-1.6-4.8L6 9.5l4.4-1.7z M18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'),
+  rocket: svg('<path d="M14 4c3 0 6 3 6 6a9 9 0 01-5 6l-3-3a9 9 0 013-9z M8 14l-3 1-1 5 5-1 1-3 M13 9.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  game: svg('<path d="M8 10v4M6 12h4M15 11h.01M18 13h.01M7 7h10a4 4 0 014 4l.5 4a2.5 2.5 0 01-4.6 1.5L15 15H9l-1.9 2.5A2.5 2.5 0 012.5 16L3 11a4 4 0 014-4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  globe: svg('<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 12h18M12 3c2.8 2.5 2.8 15.5 0 18M12 3c-2.8 2.5-2.8 15.5 0 18" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
+  flame: svg('<path d="M12 3c2.5 3.5 5 5.5 5 9a5 5 0 01-10 0c0-1.8.8-3 1.5-3.8 0 1.3.7 2.3 1.5 2.3.8 0 1-1 .8-2.5C11 6.5 11 4.8 12 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  mask: svg('<path d="M4 7c0-1 .8-2 2-2h12c1.2 0 2 1 2 2 0 6-3.5 11-8 11S4 13 4 7z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8.5 10h.01M15.5 10h.01M9.5 13.5c1.2 1 3.8 1 5 0" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
+  comic: svg('<path d="M4 5h16a1 1 0 011 1v8a1 1 0 01-1 1h-7l-4 3.5V15H4a1 1 0 01-1-1V6a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  kids: svg('<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 10.5h.01M15 10.5h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8.8 14.3c1 1.2 5.4 1.2 6.4 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'),
+  theater: svg('<path d="M4 6c0-.8.6-1.4 1.4-1.4h7c.8 0 1.4.6 1.4 1.4 0 5-2.8 9-5 9S4 11 4 6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 8.5h.01M11 8.5h.01M7.6 11.5c.9.8 2.9.8 3.8 0" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M14 8c.3-.5 1-1 2.4-1C19 7 21 9 20 12c-.6 1.8-2 3-3.3 3.4" fill="none" stroke="currentColor" stroke-width="1.4"/>'),
+  horror: svg('<path d="M6 19.5V11a6 6 0 1112 0v8.5l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 10.5h.01M14 10.5h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+  upload: svg('<path d="M12 15V4M8 8l4-4 4 4M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'),
+  list: svg('<path d="M4 6h16M6 10h12M4 14h16M6 18h12" stroke="currentColor" stroke-width="2"/>'),
+  folder: svg('<path d="M3 6.5h6l2 2h10v10.5H3z" fill="currentColor" opacity=".9"/>'),
+  folderadd: svg('<path d="M3 6.5h6l2 2h7v10.5H3z" fill="currentColor"/><circle cx="19" cy="6" r="3.2" fill="currentColor"/><path d="M19 4.3v3.4M17.3 6h3.4" stroke="#3a3d42" stroke-width="1.3"/>'),
+  gear: svg('<path fill="currentColor" d="M19.4 13a7.6 7.6 0 000-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 00-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 00-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 000 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 001.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 001.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" transform="translate(-1 0)"/>'),
+  pencil: svg('<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" fill="currentColor"/>'),
+  plus: svg('<path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2.5"/>'),
+  bookmark: svg('<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
+  play: svg('<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>'),
+  check: svg('<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 12.3l3 3 6-6.3" fill="none" stroke="currentColor" stroke-width="1.8"/>'),
+  // "Downloads": offline (struck-through cloud) + download arrow
+  offline: svg('<g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 9.5a3.2 3.2 0 0 1 .3-6.2 4.3 4.3 0 0 1 8.2 1.1 2.6 2.6 0 0 1 .7 5.1" stroke="#c9b8ff"/><path d="M12 10v8M8.5 14.5L12 18l3.5-3.5M5 21h14" stroke="#5aa2ff"/><path d="M4 2.5l16 9" stroke="#ff6b6b"/></g>', "ico-color"),
+  download: svg('<path d="M12 3v12M7.5 10.5L12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>'),
+  share: svg('<path d="M12 3v12M7.5 7.5L12 3l4.5 4.5M5 12v8h14v-8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'),
+  trailer: svg('<path d="M4 9.5h16v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3.6 9.3 3 6.9a1.4 1.4 0 0 1 1-1.7l12.6-3.2a1.4 1.4 0 0 1 1.7 1l.6 2.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7.4 4.6l2.4 3.4M11.8 3.5l2.4 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M10.3 12.3v5l4.2-2.5z" fill="currentColor"/>'),
+  reel: svg('<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="7.5" r="1.8" fill="currentColor"/><circle cx="12" cy="16.5" r="1.8" fill="currentColor"/><circle cx="7.5" cy="12" r="1.8" fill="currentColor"/><circle cx="16.5" cy="12" r="1.8" fill="currentColor"/>'),
+  dots: svg('<circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/>'),
+};
+
+// Poster image with fallbacks: poster -> frame grab (generated by the server) -> placeholder with title.
+function artwork(item, wide = false) {
+  const primary = wide ? (item.backdrop_url || item.thumb_url) : (item.poster_url || item.thumb_url);
+  const ph = `<div class="ph"><span><b>${typeIcon(item.type)}</b>${esc(item.title)}</span></div>`;
+  if (!primary) return ph;
+  return `<img src="${primary}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',innerHTML:this.dataset.ph}))" data-ph="${esc(`<span><b>${typeIcon(item.type)}</b>${esc(item.title)}</span>`)}">`;
+}
+
+// audio-language flags on posters (inline SVG: the Samsung TV font has no emoji flags)
+var FLAG_H = {de: ["#000", "#d00", "#ffce00"], ru: ["#fff", "#0039a6", "#d52b1e"], nl: ["#ae1c28", "#fff", "#21468b"], hu: ["#ce2939", "#fff", "#477050"],
+  pl: ["#fff", "#dc143c"], uk: ["#0057b7", "#ffd700"], es: ["#aa151b", "#f1bf00", "#f1bf00", "#aa151b"], th: ["#a51931", "#f4f5f8", "#2d2a4a", "#2d2a4a", "#f4f5f8", "#a51931"],
+  hi: ["#f93", "#fff", "#128807"], te: ["#f93", "#fff", "#128807"], ta: ["#f93", "#fff", "#128807"]};
+var FLAG_V = {fr: ["#002395", "#fff", "#ed2939"], it: ["#009246", "#fff", "#ce2b37"]};
+var FLAG_X = {sv: ["#006aa7", "#fecc00"], da: ["#c8102e", "#fff"], no: ["#ba0c2f", "#fff", "#00205b"], fi: ["#fff", "#002f6c"]};
+function flagSvg(c) {
+  var b = '<svg class="flag" viewBox="0 0 30 20" aria-label="' + c + '">', e = "</svg>", s = "", i, w;
+  if (FLAG_H[c]) { w = 20 / FLAG_H[c].length; for (i = 0; i < FLAG_H[c].length; i++) s += '<rect y="' + i * w + '" width="30" height="' + (w + .1) + '" fill="' + FLAG_H[c][i] + '"/>'; if (c === "hi" || c === "te" || c === "ta") s += '<circle cx="15" cy="10" r="2.2" fill="#008"/>'; return b + s + e; }
+  if (FLAG_V[c]) { for (i = 0; i < 3; i++) s += '<rect x="' + i * 10 + '" width="10.1" height="20" fill="' + FLAG_V[c][i] + '"/>'; return b + s + e; }
+  if (FLAG_X[c]) { var f = FLAG_X[c]; s = '<rect width="30" height="20" fill="' + f[0] + '"/><rect x="8" width="5" height="20" fill="' + f[1] + '"/><rect y="7.5" width="30" height="5" fill="' + f[1] + '"/>';
+    if (f[2]) s += '<rect x="9.5" width="2" height="20" fill="' + f[2] + '"/><rect y="9" width="30" height="2" fill="' + f[2] + '"/>'; return b + s + e; }
+  if (c === "en") return b + '<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.5"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.5"/>' + e;
+  if (c === "ja") return b + '<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/>' + e;
+  if (c === "ko") return b + '<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="5.5" fill="#cd2e3a"/><path d="M9.5 10a5.5 5.5 0 0 0 11 0z" fill="#0047a0"/>' + e;
+  if (c === "zh") return b + '<rect width="30" height="20" fill="#de2910"/><circle cx="6" cy="6" r="3" fill="#ffde00"/>' + e;
+  if (c === "tr") return b + '<rect width="30" height="20" fill="#e30a17"/><circle cx="12" cy="10" r="5" fill="#fff"/><circle cx="13.3" cy="10" r="4" fill="#e30a17"/><circle cx="18.5" cy="10" r="1.6" fill="#fff"/>' + e;
+  if (c === "pt") return b + '<rect width="30" height="20" fill="#f00"/><rect width="12" height="20" fill="#060"/><circle cx="12" cy="10" r="3.5" fill="#ff0"/>' + e;
+  if (c === "cs") return b + '<rect width="30" height="10" fill="#fff"/><rect y="10" width="30" height="10" fill="#d7141a"/><path d="M0 0L15 10L0 20z" fill="#11457e"/>' + e;
+  if (c === "el") { for (i = 0; i < 9; i++) s += '<rect y="' + i * 20 / 9 + '" width="30" height="' + (20 / 9 + .1) + '" fill="' + (i % 2 ? "#fff" : "#0d5eaf") + '"/>'; return b + s + '<rect width="11.1" height="11.1" fill="#0d5eaf"/><path d="M5.55 0V11.1M0 5.55H11.1" stroke="#fff" stroke-width="2.2"/>' + e; }
+  if (c === "he") return b + '<rect width="30" height="20" fill="#fff"/><rect y="2.5" width="30" height="2.5" fill="#0038b8"/><rect y="15" width="30" height="2.5" fill="#0038b8"/><path d="M15 6.5l3 5.2h-6zM15 13.5l-3-5.2h6z" fill="none" stroke="#0038b8" stroke-width="1"/>' + e;
+  if (c === "ar") return b + '<rect width="30" height="20" fill="#006c35"/><rect x="7" y="11" width="16" height="1.5" fill="#fff"/>' + e;
+  return b + '<rect width="30" height="20" fill="#555"/><text x="15" y="14" font-size="10" text-anchor="middle" fill="#fff" font-family="sans-serif">' + String(c).toUpperCase() + "</text>" + e;
+}
+var LANG_NAMES = {de: "Deutsch", en: "Englisch", ja: "Japanisch", fr: "Französisch", es: "Spanisch", it: "Italienisch", pl: "Polnisch", hu: "Ungarisch",
+  pt: "Portugiesisch", cs: "Tschechisch", ru: "Russisch", zh: "Chinesisch", tr: "Türkisch", nl: "Niederländisch", ko: "Koreanisch", sv: "Schwedisch",
+  da: "Dänisch", no: "Norwegisch", fi: "Finnisch", el: "Griechisch", ar: "Arabisch", he: "Hebräisch", th: "Thai", hi: "Hindi", te: "Telugu", ta: "Tamil", uk: "Ukrainisch"};
+function langsLine(langs) {
+  var l = String(langs || "").split(",").filter(function (x) { return x; }), h = [];
+  for (var i = 0; i < l.length; i++) h.push('<span class="lang">' + flagSvg(l[i]) + (LANG_NAMES[l[i]] || l[i].toUpperCase()) + "</span>");
+  return h.join("");
+}
+// ISO 639-2 (as in the file) -> two letters, for the audio/subtitle rows
+var LANG3 = {ger: "de", deu: "de", eng: "en", jpn: "ja", fre: "fr", fra: "fr", spa: "es", ita: "it", pol: "pl", hun: "hu", por: "pt", cze: "cs", ces: "cs",
+  rus: "ru", chi: "zh", zho: "zh", tur: "tr", dut: "nl", nld: "nl", kor: "ko", swe: "sv", dan: "da", nor: "no", nob: "no", fin: "fi", gre: "el", ell: "el",
+  ara: "ar", heb: "he", tha: "th", hin: "hi", tel: "te", tam: "ta", ukr: "uk"};
+function lang2(code) { code = String(code || "").toLowerCase(); return LANG3[code] || (LANG_NAMES[code] ? code : ""); }
+// detail page: all languages, more than 5 as a grid of 5 per row
+function langsBlock(langs, streams) {
+  var l = String(langs || "").split(",").filter(function (x) { return x; }), tracks = {};
+  (streams || []).forEach(function (s) { var c = s.type === "audio" && lang2(s.language); if (c) tracks[c] = (tracks[c] || 0) + 1; });
+  var chip = function (c) { return '<span class="langchip">' + flagSvg(c) + "<span>" + (LANG_NAMES[c] || c.toUpperCase()) + "</span>" +
+    (tracks[c] > 1 ? '<span class="cnt" title="' + tracks[c] + ' Tonspuren">' + tracks[c] + "×</span>" : "") + "</span>"; };
+  return '<span class="langchips' + (l.length > 5 ? " langgrid" : "") + '">' + l.map(chip).join("") + "</span>";
+}
+// audio tracks grouped by format: "Dolby TrueHD Atmos 7.1 · 4× 🇩🇪🇬🇧🇫🇷🇮🇹", "Dolby Digital 5.1 · 14× …"
+function audioFormat(s) {
+  var c = String(s.codec || "").toLowerCase(), p = String(s.profile || ""), title = String(s.title || "");
+  var name = {truehd: "Dolby TrueHD", ac3: "Dolby Digital", eac3: "Dolby Digital Plus", dts: /MA/i.test(p) ? "DTS-HD MA" : /HRA|HR/i.test(p) ? "DTS-HD HRA" : "DTS",
+    aac: "AAC", flac: "FLAC", opus: "Opus", mp3: "MP3", pcm_s16le: "PCM", pcm_s24le: "PCM", vorbis: "Vorbis"}[c] || c.toUpperCase();
+  if (/atmos/i.test(title) || /atmos/i.test(p)) name += " Atmos";
+  var lay = String(s.channel_layout || ""), ch = s.channels;
+  var chs = /^7\.1/.test(lay) ? "7.1" : /^5\.1/.test(lay) ? "5.1" : /stereo/.test(lay) || ch === 2 ? "2.0" : /mono/.test(lay) || ch === 1 ? "1.0" : ch ? ch + "ch" : "";
+  return name + (chs ? " " + chs : "");
+}
+function audioLine(streams) {
+  var groups = [], by = {};
+  (streams || []).filter(function (s) { return s.type === "audio"; }).forEach(function (s) {
+    var f = audioFormat(s);
+    if (!by[f]) { by[f] = {f: f, n: 0, langs: []}; groups.push(by[f]); }
+    by[f].n++;
+    var c = lang2(s.language); if (c && by[f].langs.indexOf(c) < 0) by[f].langs.push(c);
+  });
+  return '<span class="audiofmts">' + groups.map(function (g) {
+    var fl = g.langs.map(function (c) { return '<span title="' + (LANG_NAMES[c] || c) + '">' + flagSvg(c) + "</span>"; }).join("");
+    return '<span class="audiofmt"><b>' + esc(g.f) + "</b>" + (fl ? '<span class="fl">' + fl + "</span>" : "") + "</span>";
+  }).join("") + "</span>";
+}
+// shows/seasons: formats over all episodes, counted in episodes ("Dolby Digital 5.1 · 236 Folgen")
+// shows/seasons: resolutions over all episodes, most common first ("4K / 1080p (hevc)")
+// resolution class by width first: widescreen films are stored without black bars (3840x1600 is 4K, 1920x800 is 1080p)
+function resLabel(w, h) {
+  w = w || 0; h = h || 0;
+  if (w >= 3200 || h >= 2000) return "4K Ultra HD";
+  if (w >= 1800 || h >= 1000) return "Full HD";
+  if (w >= 1200 || h >= 700) return "HD";
+  return "SD";
+}
+function episodeVideo(eps) {
+  // per resolution with its codec(s), most common first: "4K (hevc) / 1080p (h264)"
+  var label = resLabel, res = {}, order = [];
+  eps.forEach(function (e) {
+    var r = label(e.width, e.height);
+    if (!res[r]) { res[r] = {n: 0, codecs: {}}; order.push(r); }
+    res[r].n++; if (e.video_codec) res[r].codecs[e.video_codec] = (res[r].codecs[e.video_codec] || 0) + 1;
+  });
+  order.sort(function (a, b) { return res[b].n - res[a].n; });
+  return order.map(function (r) {
+    var c = Object.keys(res[r].codecs).sort(function (a, b) { return res[r].codecs[b] - res[r].codecs[a]; });
+    return '<span title="' + esc(c.join(", ")) + '">' + esc(r) + "</span>";  // codec only as hover hint
+  }).join(" / ");
+}
+function audioLineEpisodes(eps) {
+  var groups = [], by = {};
+  (eps || []).forEach(function (tracks) {
+    var seen = {};
+    tracks.forEach(function (s) {
+      var f = audioFormat(s);
+      if (!by[f]) { by[f] = {f: f, n: 0, langs: []}; groups.push(by[f]); }
+      if (!seen[f]) { by[f].n++; seen[f] = 1; }
+      var c = lang2(s.language); if (c && by[f].langs.indexOf(c) < 0) by[f].langs.push(c);
+    });
+  });
+  groups.sort(function (a, b) { return b.n - a.n; });
+  return '<span class="audiofmts">' + groups.map(function (g) {
+    var fl = g.langs.map(function (c) { return '<span title="' + (LANG_NAMES[c] || c) + '">' + flagSvg(c) + "</span>"; }).join("");
+    return '<span class="audiofmt"><b>' + esc(g.f) + '</b>' + (fl ? '<span class="fl">' + fl + "</span>" : "") + "</span>";
+  }).join("") + "</span>";
+}
+function subsLine(streams) {
+  var seen = [], h = [];
+  (streams || []).filter(function (s) { return s.type === "subtitle"; }).forEach(function (s) {
+    var c = lang2(s.language), key = c || s.language || "?";
+    if (seen.indexOf(key) >= 0) return; seen.push(key);
+    h.push(c ? '<span class="langchip">' + flagSvg(c) + "<span>" + LANG_NAMES[c] + "</span></span>" : '<span class="langchip"><span>' + esc(s.language || "unbekannt") + "</span></span>");
+  });
+  return '<span class="langchips">' + h.join("") + "</span>";
+}
+function flagsHtml(langs) {
+  var l = String(langs || "").split(",").filter(function (x) { return x; });
+  if (!l.length) return "";
+  var h = "";
+  for (var i = 0; i < Math.min(3, l.length); i++) h += flagSvg(l[i]);
+  if (l.length > 3) h += '<span class="flagmore">+' + (l.length - 3) + "</span>";
+  return '<div class="flags" title="Tonspuren: ' + l.join(", ").toUpperCase() + '">' + h + "</div>";
+}
+
+// Detailseite: Dreieck + was fehlt (Staffeln/Folgen bzw. Alben/Titel); lange Listen aufklappbar
+function missingBlock(d) {
+  if (!d) return "";
+  const icon = incompleteHtml(d).replace('class="incomplete"', 'class="incomplete inline"');
+  const lines = (d.missing || []).map(esc);
+  if (d.more) lines.push(`… und ${d.more} weitere`);
+  return `<div class="dlangs dmissing"><span class="muted noc">${icon}</span><div>
+    <b>Unvollständig</b> – ${d.have} von ${d.want} ${esc(d.unit)}${lines.length ? ` · fehlt: ${lines.join(" · ")}` : ""}</div></div>`;
+}
+
+// gelbes Warndreieck: laut Sonarr/Lidarr fehlen Folgen bzw. Titel
+function incompleteHtml(x) {
+  const t = `Unvollständig: ${x.have} von ${x.want} ${x.unit} vorhanden`;
+  return `<div class="incomplete" title="${t}" aria-label="${t}"><svg viewBox="0 0 24 22" aria-hidden="true"><path d="M12 1.5 23 20.5H1z" fill="#f5c518" stroke="#000" stroke-opacity=".55" stroke-width="1.2" stroke-linejoin="round"/><rect x="10.8" y="7.5" width="2.4" height="7.2" rx="1.1" fill="#111"/><circle cx="12" cy="17.4" r="1.35" fill="#111"/></svg></div>`;
+}
+
+function card(item, opts = {}) {
+  const wide = opts.wide || item.type === "episode" || item.type === "video";
+  const square = ["artist", "album", "photo", "folder", "track"].includes(item.type);
+  const playable = ["episode", "movie", "video"].includes(item.type);
+  let link = playable && (opts.play || item.type === "video") ? `/play/${item.id}` : `/item/${item.id}`;
+  if (item.type === "track") link = `/item/${item.parent_id}`;
+  if (item.type === "photo") link = `#photo-${item.id}`;
+  const p = item.progress;
+  const pct = p && !p.watched && item.duration ? Math.min(100, p.position / item.duration * 100) : 0;
+  const sub = item.type === "episode"
+    ? `${item.show ? esc(item.show.title) + " · " : ""}S${item.season_number} E${item.episode_number}`
+    : item.type === "album" ? [item.artist ? esc(item.artist.title) : null, item.year].filter(Boolean).join(" · ")
+    : item.type === "artist" ? "Künstler" : item.type === "folder" ? "Ordner" : item.type === "track" ? "Titel" : item.type === "photo" ? ""
+    : item.csub_override ? esc(item.csub_override)
+    : item.type === "video" ? fmtDur(item.duration)
+    : item.type === "show" && item.season_count ? `${item.season_count} Staffel${item.season_count === 1 ? "" : "n"}`
+    : [item.year, item.type === "show" ? "Serie" : null, item.rating ? "★ " + item.rating.toFixed(1) : null].filter(Boolean).join(" · ");
+  return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
+    <div class="poster">${artwork(item, wide)}
+      ${playable ? `<div class="play"><i>▶</i></div>` : ""}
+      ${p && p.watched ? `<div class="watched">✓</div>` : ""}
+      ${fskOf(item) && ["movie", "show", "season"].includes(item.type) ? `<div class="fskc">${esc(fskLabel(fskOf(item)))}</div>` : ""}
+      ${["movie", "show", "season", "episode", "video"].includes(item.type) ? flagsHtml(item.audio_langs) : ""}
+      ${item.unwatched_count ? `<div class="ubadge">${item.unwatched_count}</div>` : (["show", "season"].includes(item.type) && item.episode_count ? `<div class="watched">✓</div>` : "")}
+      ${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
+      ${item.incomplete ? incompleteHtml(item.incomplete) : ""}
+    </div>
+    <div class="ctitle" title="${esc(item.title)}">${esc(item.title)}</div>
+    <div class="csub">${sub || "&nbsp;"}</div></a>`;
+}
+
+function section(title, items, opts = {}) {
+  if (!items || !items.length) return "";
+  // Netflix layout: films and series in the rows as landscape tiles with their backdrop (like the original), grids stay posters
+  const landscape = document.body.dataset.skin === "netflix";
+  return `<h2>${esc(title)}${opts.more ? `<a class="more" href="${opts.more}">Alle anzeigen ›</a>` : ""}</h2><div class="hscroll">${items.map(i => card(i, landscape && ["movie", "show", "season"].includes(i.type) ? {...opts, wide: true} : opts)).join("")}</div>`;
+}
+
+// home rows "Sender"/"Studios": one tile per network or studio (logo from TMDB, name as fallback), links to /sender|/studio?name=
+function tileRow(title, tiles, path, noun) {
+  if (!tiles || !tiles.length) return "";
+  return `<h2 class="th">${esc(title)}</h2><div class="hscroll netrow">${tiles.map(n => `<a class="nettile ${n.logo ? "" : "nologo"}" href="${path}?name=${encodeURIComponent(n.name)}" title="${esc(n.name)} · ${n.count} ${noun}${n.count === 1 ? "" : (noun === "Titel" ? "" : "n")}">
+    ${n.logo ? `<img src="${n.logo}" alt="${esc(n.name)}" loading="lazy">` : ""}<span class="nname">${esc(n.name)}</span><span class="ncount">${n.count}</span></a>`).join("")}</div>`;
+}
+// all titles of one network or studio (tile on the home page)
+async function labelPage(app, kind, emptyText) {
+  const name = new URLSearchParams(location.search).get("name") || "";
+  const items = await api(`/${kind}?name=` + encodeURIComponent(name));
+  document.title = name + " – " + document.title;
+  app.innerHTML = `<div class="toolbar"><h1>${esc(name)}</h1><span class="muted">${items.length} Titel</span></div>`
+    + (items.length ? `<div class="grid">${items.map(i => card(i)).join("")}</div>` : `<div class="empty"><b>📡</b>${emptyText}</div>`);
+}
+function bindNetworkRow(app) {  // broken/missing logo -> show the name instead
+  app.querySelectorAll(".nettile img").forEach(im => im.addEventListener("error", () => im.closest(".nettile").classList.add("nologo")));
+}
+
+function heroBanner(items) {
+  if (!items || !items.length) return "";
+  const fresh = Date.now() / 1000 - 14 * 86400;  // "Neu" for titles added in the last two weeks
+  const slides = items.map((it, i) => {
+    const facts = [fskOf(it) ? `<span class="fsk">${esc(fskLabel(fskOf(it)))}</span>` : "", it.year,
+      esc((it.genres || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 3).join(", ")), it.rating ? "★ " + it.rating.toFixed(1) : ""].filter(Boolean).join(" · ");
+    return `<div class="slide ${i ? "" : "on"}" data-i="${i}" style="background-image:url('${it.backdrop_url || it.thumb_url}');--poster:url('${it.poster_url || it.backdrop_url || it.thumb_url}')">
+    <div class="text"><div class="kicker">${it.added_at > fresh ? `<span class="tag">Neu</span>` : ""}${it.type === "show" ? "Serie" : "Film"}</div><h1>${esc(it.title)}</h1>
+    <div class="facts">${facts}</div><p>${esc(it.overview || "")}</p>
+    <div class="row"><a href="${it.type === "movie" ? "/play/" + it.id : "/item/" + it.id}"><button class="primary">▶ ${it.type === "movie" ? "Abspielen" : "Ansehen"}</button></a><a href="/item/${it.id}"><button>Details</button></a></div></div></div>`;
+  }).join("");
+  const nav = items.length > 1 ? `<button class="arrow l" data-d="-1" aria-label="Zurück">‹</button><button class="arrow r" data-d="1" aria-label="Weiter">›</button>
+    <div class="dots">${items.map((_, i) => `<i class="${i ? "" : "on"}" data-i="${i}"></i>`).join("")}</div>` : "";
+  return `<div class="herobox" id="hero">${slides}${nav}</div>`;
+}
+// Joyn layout: the colours of the page come from the artwork shown in the banner (a blurred copy behind the page)
+function heroAmbient(slide) { if (slide) document.documentElement.style.setProperty("--heroimg", slide.style.backgroundImage || "none"); }
+function bindHero() {
+  const h = $("#hero"); if (!h) return;
+  const slides = h.querySelectorAll(".slide"), dots = h.querySelectorAll(".dots i");
+  heroAmbient(slides[0]);
+  if (slides.length < 2) return;
+  let cur = 0, timer;
+  const show = i => { cur = (i + slides.length) % slides.length; slides.forEach((s, j) => s.classList.toggle("on", j === cur)); dots.forEach((d, j) => d.classList.toggle("on", j === cur)); heroAmbient(slides[cur]); };
+  const start = () => { clearInterval(timer); timer = setInterval(() => show(cur + 1), 8000); };
+  dots.forEach(d => d.onclick = () => { show(+d.dataset.i); start(); });
+  h.querySelectorAll(".arrow").forEach(a => a.onclick = () => { show(cur + +a.dataset.d); start(); });
+  // keyboard: ← / → page through the banner while it is on the page (desktop app, TV browsers, keyboards)
+  document.addEventListener("keydown", e => {
+    if (!document.body.contains(h) || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "ArrowLeft") { show(cur - 1); start(); } else if (e.key === "ArrowRight") { show(cur + 1); start(); }
+  });
+  // swipe left/right on touch screens; vertical movement keeps scrolling the page
+  let x0 = null, y0 = 0;
+  h.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, {passive: true});
+  h.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) { show(cur + (dx < 0 ? 1 : -1)); start(); }
+  }, {passive: true});
+  start();
+}
+
+async function loadNav() {
+  const nav = $("#navlibs");
+  const mb = $("#menubtn");
+  if (mb) mb.onclick = e => { e.stopPropagation(); document.body.classList.toggle("menuopen"); };
+  const tl = $("#tablibs");  // phone tab bar: "Mediatheken" opens the drawer with the library list
+  if (tl) tl.onclick = e => { e.preventDefault(); e.stopPropagation(); document.body.classList.toggle("menuopen"); };
+  // tap next to the open menu (or on one of its links) closes it again
+  document.addEventListener("click", e => {
+    if (!document.body.classList.contains("menuopen")) return;
+    const side = document.getElementById("sidebar");
+    if (!side || !side.contains(e.target) || e.target.closest("a")) document.body.classList.remove("menuopen");
+  });
+  window.addEventListener("popstate", () => document.body.classList.remove("menuopen"));
+  const sb = $("#sidebar");
+  if (sb) sb.addEventListener("click", e => { if (!e.target.closest("a")) { e.stopPropagation(); document.body.classList.toggle("menuopen"); } });
+  if (!nav) return;
+  try {
+    const libs = await api("/libraries");
+    const hidden = (LATERNA.prefs && LATERNA.prefs.hidden_nav) || [];
+    nav.innerHTML = libs.filter(l => !hidden.includes("lib:" + l.id)).map(l => `<a href="/library/${l.id}" class="${LATERNA.page === "library" && LATERNA.pageId === l.id ? "active" : ""}"><span class="ico">${l.icon && ICON[l.icon] ? ICON[l.icon] : libIcon(l.type)}</span>${esc(l.name)}</a>`).join("")
+      || `<span class="muted" style="padding:.4em .8em;display:block;font-size:.85rem">Noch keine</span>`;
+  } catch {}
+  // downloads from before per-profile downloads: they go to the profile signed in now (online only, once)
+  try { if (canOffline() && LaternaAndroid.claimUnowned && LATERNA.user) LaternaAndroid.claimUnowned(LATERNA.user.id); } catch (e) {}
+  const dlCount = () => { try { return (JSON.parse(LaternaAndroid.offlineList()).items || []).filter(dlVisible).length; } catch (e) { return 0; } };
+  if (canOffline() && (dlCount() || LATERNA.page === "downloads")) {  // phone/tablet app, only with something downloaded (or loading)
+    // own entry under Start/Suche/Merkliste (not below the libraries: there it scrolled out of sight on tablets)
+    const a = document.createElement("a"); a.href = "/downloads"; a.className = "navdl"; a.innerHTML = `<span class="ico">${ICON.offline}</span>Downloads`;
+    const after = $('.sidenav a[href="/watchlist"]') || $('.sidenav a[href="/search"]');
+    if (after) after.insertAdjacentElement("afterend", a); else nav.appendChild(a);
+    if (LATERNA.page === "downloads") {
+      document.querySelectorAll(".sidenav a.active,.sidefoot a.active").forEach(x => x.classList.remove("active"));
+      a.classList.add("active");
+    }
+  }
+}
+
+const pages = {
+
+  // Downloads of the phone/tablet app ("Offline verfügbar"), inside the normal interface: the list lives in the app
+  // (LaternaAndroid.offlineList), posters come from the app too (https://appassets.laterna/dlposter/<id>).
+  async downloads(app) {
+    if (!canOffline()) {
+      app.innerHTML = `<div class="empty"><b>${ICON.offline}</b>Downloads gibt es in der Laterna-App für Handy und Tablet.</div>`;
+      return;
+    }
+    const A = window.LaternaAndroid;
+    const offline = (() => { try { return A.isOffline(); } catch (e) { return false; } })();
+    const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round((b || 0) / 1e6) + " MB";
+    const mins = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? `${h} Std. ${m} Min.` : `${m} Min.`; };
+    let data = {items: []}, last = "", selecting = false, view = null;
+    const sel = new Set();
+    const posterImg = e => `<img src="https://appassets.laterna/dlposter/${e.id}" alt="" onerror="this.outerHTML='<div class=ph>🎬</div>'">`;
+    const stateOf = e => e.state === "done" ? {done: true} : e.state === "error" ? {err: e.error || "Fehler"}
+      : e.state === "preparing" ? {pct: e.server_state === "running" ? e.progress || 0 : 0, txt: e.server_state === "running" ? "Wird vorbereitet" : "Wartet auf Server"}
+      : {pct: e.progress || 0, txt: e.paused === "wlan" ? "Wartet auf WLAN" : e.paused ? "Wartet auf Netz" : "Lädt"};
+    const ring = p => `<svg class="ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" fill="none" stroke="#ffffff30" stroke-width="4"/><circle cx="20" cy="20" r="16" fill="none" stroke="#8ab4ff" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(p / 100 * 100.5).toFixed(1)} 100.5" transform="rotate(-90 20 20)"/></svg>`;
+    const shade = st => st.done ? "" : st.err ? `<div class="shade err">⚠️<span>Fehler</span></div>` : `<div class="shade">${ring(st.pct)}<span>${st.txt}${st.pct ? " · " + Math.round(st.pct) + " %" : ""}</span></div>`;
+    const watchedBar = e => e.state === "done" && e.duration && (e.pos > 30 || e.watched) ? `<div class="bar"><i style="width:${e.watched ? 100 : Math.min(100, e.pos / e.duration * 100)}%"></i></div>` : "";
+    const shows = () => {
+      const m = {};
+      data.items.filter(e => e.kind === "episode").forEach(e => (m[e.show || "Serien"] = m[e.show || "Serien"] || []).push(e));
+      Object.values(m).forEach(l => l.sort((a, b) => (a.subtitle || "").localeCompare(b.subtitle || "")));
+      return m;
+    };
+    const movieCard = e => {
+      const st = stateOf(e), on = sel.has(e.id);
+      return `<button class="dlcard ${on ? "sel" : ""}" data-movie="${e.id}">${selecting ? `<span class="chk">${on ? "✓" : ""}</span>` : ""}
+        <div class="dlposter">${posterImg(e)}${shade(st)}${e.watched ? `<span class="badge ok">✓</span>` : ""}${watchedBar(e)}</div>
+        <div class="t">${esc(e.title)}</div><div class="s">${st.done ? mins(e.duration) + " · " + gb(e.size) : st.err ? "Fehler – antippen" : esc(st.txt)}</div></button>`;
+    };
+    const showCard = (name, eps) => {
+      const done = eps.filter(e => e.state === "done").length, busy = eps.filter(e => e.state === "preparing" || e.state === "downloading");
+      const pct = busy.length ? busy.reduce((n, e) => n + (stateOf(e).pct || 0), 0) / busy.length : 0;
+      const on = eps.every(e => sel.has(e.id));
+      return `<button class="dlcard ${selecting && on ? "sel" : ""}" data-show="${esc(name)}">${selecting ? `<span class="chk">${on ? "✓" : ""}</span>` : ""}
+        <div class="dlposter">${posterImg(eps[0])}${busy.length ? `<div class="shade">${ring(pct)}<span>${busy.length} von ${eps.length} laden</span></div>` : ""}<span class="badge">${eps.length}</span></div>
+        <div class="t">${esc(name)}</div><div class="s">${done} Folge${done === 1 ? "" : "n"} bereit</div></button>`;
+    };
+    const head = () => `<div class="toolbar"><h1>Downloads</h1><span class="muted">${data.items.length ? data.items.length + (data.items.length === 1 ? " Titel" : " Titel") : ""}</span><span style="flex:1"></span>
+      ${data.items.length ? `<button id="dlsel" class="${selecting ? "primary" : ""}">${selecting ? "Fertig" : "Auswählen"}</button>` : ""}</div>`;
+    const foot = () => `<div class="dlfoot"><label><input type="checkbox" id="dlwifi" ${data.wifi_only ? "checked" : ""}> Nur über WLAN herunterladen</label>${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}</div>`;
+    const overview = () => {
+      const movies = data.items.filter(e => e.kind !== "episode").sort((a, b) => a.title.localeCompare(b.title));
+      const sh = shows(), names = Object.keys(sh).sort();
+      if (!data.items.length) return `<div class="empty"><b>${ICON.offline}</b>${offline ? "Auf diesem Gerät ist noch nichts gespeichert." : "Noch nichts heruntergeladen."}<br>Bei einem Film oder einer Serie auf <b style="display:inline;font-size:inherit">⤓ Offline verfügbar</b> tippen – dann kannst du hier auch ohne Internet schauen.</div>` + foot();
+      let h = "";
+      if (movies.length) h += `<h2 class="dlh">Filme <small>${movies.length}</small></h2><div class="dlgrid">${movies.map(movieCard).join("")}</div>`;
+      if (names.length) h += `<h2 class="dlh">Serien <small>${names.length}</small></h2><div class="dlgrid">${names.map(n => showCard(n, sh[n])).join("")}</div>`;
+      return h + foot();
+    };
+    const epRow = e => {
+      const st = stateOf(e), se = (e.subtitle || "").split(" · ").pop();
+      const status = st.done ? (e.watched ? "✓ Gesehen" : e.pos > 30 ? `Noch ${mins(e.duration - e.pos)}` : mins(e.duration)) : st.err ? esc(st.err) : `${st.txt} … ${Math.round(st.pct)} %`;
+      if (selecting) return `<div class="dlep ${sel.has(e.id) ? "sel" : ""}" data-pick="${e.id}"><span class="cb">${sel.has(e.id) ? "✓" : ""}</span><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st">${status}</div></div></div>`;
+      return `<div class="dlep"><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st ${st.err ? "err" : ""}">${status}</div>${!st.done && !st.err ? `<div class="pb"><i style="width:${st.pct}%"></i></div>` : ""}</div>
+        ${st.done ? `<button class="playb" data-play="${e.id}" title="Abspielen">▶</button>` : st.err ? `<button class="retry" data-retry="${e.id}">Nochmal</button>` : ""}
+        <button class="x" data-del="${e.id}" title="Löschen">✕</button></div>`;
+    };
+    const showPage = name => {
+      const eps = shows()[name] || [];
+      if (!eps.length) { view = null; return overview(); }
+      const size = eps.reduce((n, e) => n + (e.size || 0), 0), all = eps.every(e => sel.has(e.id));
+      return `<button class="dlback" id="dlback">‹ Alle Downloads</button>
+        <div class="dlshowhead"><div class="dlposter">${posterImg(eps[0])}</div><div><h2>${esc(name)}</h2><div class="muted">${eps.length} Folge${eps.length === 1 ? "" : "n"} · ${gb(size)}</div></div></div>
+        <h2 class="dlh">Folgen<button class="act" id="dlallshow">${selecting ? (all ? "Keine auswählen" : "Alle auswählen") : "Alle löschen"}</button></h2>
+        ${eps.map(epRow).join("")}`;
+    };
+    app.innerHTML = `<div class="dlpage"><div id="dlhead"></div><div id="dlmain"></div>
+      <div class="dlselbar" id="dlselbar" hidden><span id="dlselinfo">0 ausgewählt</span><button id="dlselw">Gesehene</button><button id="dlsela">Alle</button><button class="del" id="dlseld">Löschen</button></div></div>`;
+    const root = app.querySelector(".dlpage"), main = root.querySelector("#dlmain");
+    const render = force => {
+      try { data = JSON.parse(A.offlineList()); } catch (e) { data = {items: []}; }
+      data.items = data.items || [];
+      data.items = data.items.filter(dlVisible);  // only this profile's downloads (unless shared)
+      if (window.laternaOfflineAllowed) data.items = data.items.filter(e => laternaOfflineAllowed(e.id));  // offline: age limit of the chosen profile
+      const key = JSON.stringify(data) + view + selecting + [...sel].join(",");
+      if (!force && key === last) return;
+      last = key;
+      root.querySelector("#dlhead").innerHTML = head();
+      root.querySelector("#dlselinfo").textContent = `${sel.size} ausgewählt`;
+      root.querySelector("#dlselbar").hidden = !selecting;
+      main.innerHTML = view ? showPage(view) : overview();
+    };
+    const delIds = (ids, what) => {
+      if (!ids.length) return;
+      const bytes = data.items.filter(e => ids.includes(e.id)).reduce((n, e) => n + (e.size || 0), 0);
+      if (!confirm(`${what} vom Gerät löschen?${bytes ? `\n${gb(bytes)} werden frei.` : ""}`)) return;
+      const delOne = id => window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id);
+      ids.forEach(id => { delOne(id); sel.delete(id); });
+      toast(ids.length === 1 ? "Gelöscht" : `${ids.length} Downloads gelöscht`);
+      render(true);
+    };
+    const pickMany = ids => { const all = ids.every(i => sel.has(i)); ids.forEach(i => all ? sel.delete(i) : sel.add(i)); render(true); };
+    const openView = v => {
+      if (v && !view) history.pushState({dlshow: v}, "");   // Android back: from a show back to the overview
+      else if (!v && view && history.state && history.state.dlshow) { history.back(); return; }
+      view = v; window.scrollTo(0, 0); render(true);
+    };
+    window.addEventListener("popstate", () => { view = history.state && history.state.dlshow || null; render(true); });
+    root.addEventListener("change", e => { if (e.target.id === "dlwifi") A.setWifiOnly(e.target.checked); });
+    root.addEventListener("click", e => {
+      const t = e.target.closest("button,[data-pick]");
+      if (!t) return;
+      const d = t.dataset;
+      if (t.id === "dlsel") { selecting = !selecting; sel.clear(); render(true); }
+      else if (t.id === "dlback") openView(null);
+      else if (t.id === "dlselw") { data.items.filter(x => x.watched).forEach(x => sel.add(x.id)); render(true); }
+      else if (t.id === "dlsela") pickMany(data.items.map(x => x.id));
+      else if (t.id === "dlseld") { delIds([...sel], sel.size === 1 ? "1 Download" : `${sel.size} Downloads`); if (!data.items.length) { selecting = false; render(true); } }
+      else if (t.id === "dlallshow") { const ids = (shows()[view] || []).map(x => x.id); selecting ? pickMany(ids) : delIds(ids, `Alle ${ids.length} Folgen`); }
+      else if (d.movie) {
+        const id = +d.movie, m = data.items.find(x => x.id === id);
+        if (selecting) { sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
+        else if (!m) return;
+        else if (m.state === "done") A.offlinePlay(String(id));
+        else if (m.state === "error") { if (confirm(`${m.error}\n\nNochmal versuchen?`)) A.offlineRetry(String(id)); }
+        else if (confirm("Download abbrechen und löschen?")) { window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id); render(true); }
+      }
+      else if (d.show) { if (selecting) pickMany((shows()[d.show] || []).map(x => x.id)); else openView(d.show); }
+      else if (d.pick) { const id = +d.pick; sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
+      else if (d.play) A.offlinePlay(d.play);
+      else if (d.retry) A.offlineRetry(d.retry);
+      else if (d.del) delIds([+d.del], "Diese Folge");
+    });
+    render(true);
+    const timer = setInterval(() => { if (!document.body.contains(root)) clearInterval(timer); else render(false); }, 2000);
+  },
+  async home(app) {
+    const params = new URLSearchParams(location.search);
+    const remembered = LATERNA.prefs.remember_tab !== false ? localStorage.getItem("laterna.hometab") : null;
+    const tab = params.get("tab") || remembered || LATERNA.prefs.start_tab || "home";
+    if (LATERNA.prefs.remember_tab !== false && !document.body.classList.contains("skinpreview")) localStorage.setItem("laterna.hometab", tab);
+    const tabs = [["home", "Startseite"], ["trending", "Angesagt"], ["activity", "Aktivität"], ["profile", "Mein Profil"]];
+    const bar = `<div class="hometabs"><span class="crumb">${esc(tabs.find(t => t[0] === tab)?.[1] || "Startseite")}</span><nav>${tabs.map(([k, l]) =>
+      `<a href="/?tab=${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</nav></div>`;
+    if (tab === "trending") {
+      const d = await api("/trending");
+      app.innerHTML = bar + (section("Beliebt auf diesem Server (30 Tage)", d.popular) + section("Neu hinzugefügt", d.newest) + section("Am besten bewertet", d.top_rated)
+        || "<div class='empty'><b>🔥</b>Noch keine Wiedergaben in den letzten 30 Tagen.</div>");
+      return;
+    }
+    if (tab === "activity") {
+      const d = await api("/activity");
+      app.innerHTML = bar + (d.length ? `<div class="feed">${d.map(a => `<a class="feeditem" href="/item/${a.item.type === "episode" && a.item.show ? a.item.show.id : a.item.id}">
+          ${avatarHtml(a.who)}<div class="feedtext"><b>${a.who.me ? "Du" : esc(a.who.name)}</b> ${a.who.me ? "hast" : "hat"} <b>${esc(a.item.show ? a.item.show.title + " – " : "")}${esc(a.item.title)}</b> gesehen
+          <span class="muted">${fmtAgo(a.at)}</span></div><div class="feedposter">${artwork(a.item, a.item.type === "episode")}</div></a>`).join("")}</div>`
+        : `<div class="empty"><b>👥</b>Noch keine Aktivität. Andere erscheinen hier, wenn sie ihren Abspielverlauf teilen (Einstellungen › Konto).</div>`);
+      return;
+    }
+    if (tab === "profile") {
+      const d = await api("/me/overview"), u = d.user, st = d.stats;
+      app.innerHTML = bar + `<div class="profilehead">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}
+        <div><h1>${esc(u.display_name)}</h1><p class="muted">${esc(u.email || u.username)} · Mitglied seit ${fmtDay(u.created_at || 0)}</p>
+        <div class="statrow">${[["Gesehen", st.watched || 0], ["Filme", st.movies || 0], ["Episoden", st.episodes || 0], ["Stunden", Math.round((st.seconds || 0) / 3600)],
+          ["Wiedergaben (30 T.)", st.plays_30d], ["Merkliste", st.watchlist]].map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("")}</div>
+        <p><a href="/settings#konto"><button>Profil bearbeiten</button></a> <a href="/watchlist"><button>${ICON.bookmark} Merkliste</button></a></p></div></div>`
+        + (section("Zuletzt gesehen", d.recent) || "<p class='muted'>Noch nichts gesehen.</p>");
+      return;
+    }
+    const d = await api("/home");
+    let html = heroBanner(d.hero)
+      + tileRow("Sender", d.networks, "/sender", "Serie")
+      + tileRow("Studios", d.studios, "/studio", "Titel")
+      + section("Weiterschauen", d.continue_watching, {play: true, wide: true})
+      + section("Empfehlungen für dich", d.recommended)
+      + section("Merkliste", d.watchlist, {more: "/watchlist"})
+      + d.per_library.map(pl => section("Zuletzt in " + pl.library.name + " hinzugefügt", pl.items, {more: pl.library.id ? `/library/${pl.library.id}?sort=added` : null, wide: pl.library.type === "other"})).join("")
+      + (d.genre_rows || []).map(gr => section(gr.genre, gr.items, {more: "/genre?name=" + encodeURIComponent(gr.genre)})).join("");
+    if (!html) {
+      html = `<div class="empty"><b>🎞</b><h2 style="justify-content:center">Noch keine Inhalte</h2><p>${LATERNA.user.is_admin ? 'Lege unter <a href="/settings#mediatheken" style="color:var(--accent)">Einstellungen</a> eine Mediathek an.' : "Der Administrator hat noch keine Mediathek eingerichtet."}</p></div>`;
+    }
+    app.innerHTML = bar + html;
+    bindHero();
+    bindNetworkRow(app);
+    bindPhotos(app, d.per_library.filter(pl => pl.library.type === "photo").flatMap(pl => pl.items));
+    if (!LATERNA.prefs.history_prompt_done) historyPrompt(d.hero);
+  },
+
+  async switch(app) { await switchUser(app); },
+
+  async link(app) {
+    const pre = (new URLSearchParams(location.search).get("code") || "").toUpperCase();
+    app.innerHTML = `<div class="linkbox"><h1>Fernseher koppeln</h1>
+      <p>Gib den Code ein, den die Laterna-App auf dem Fernseher zeigt. Der Fernseher wird dann mit <b>deinem Konto</b> angemeldet. Am Fernseher kannst du danach über „Wer schaut?“ auch andere Profile von Laterna Home wählen.</p>
+      <input id="lcode" maxlength="7" value="${esc(pre)}" placeholder="ABC123" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <p><button class="primary" id="lok">Koppeln</button></p><p id="lmsg"></p></div>`;
+    const inp = $("#lcode"), msg = $("#lmsg");
+    inp.focus();
+    inp.oninput = () => { inp.value = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); if (inp.value.length === 6) $("#lok").click(); };
+    $("#lok").onclick = async () => {
+      msg.className = "hint"; msg.textContent = "Kopple…";
+      try { const r = await api("/tv/pair/confirm", {method: "POST", body: {code: inp.value}}); msg.className = "ok"; msg.textContent = `✓ ${r.device} ist jetzt angemeldet. Du kannst diese Seite schließen.`; }
+      catch (e) { msg.className = "bad"; msg.textContent = e.message; }
+    };
+    if (pre.length === 6) $("#lok").click();  // came here via the QR code on the TV: the code is already there
+  },
+
+  async person(app) {
+    const d = await api(`/person/${LATERNA.pageId}`);
+    document.title = d.name + " – Laterna";
+    const age = (from, to) => { if (!from) return null; const a = new Date(from), b = to ? new Date(to) : new Date(); let y = b.getFullYear() - a.getFullYear(); if (b < new Date(b.getFullYear(), a.getMonth(), a.getDate())) y--; return y; };
+    const day = s => s ? new Date(s).toLocaleDateString("de-AT", {day: "numeric", month: "long", year: "numeric"}) : null;
+    const facts = [
+      d.known_for ? ["Bekannt für", esc(d.known_for)] : null,
+      d.birthday ? ["Geboren", `${day(d.birthday)}${d.deathday ? "" : ` (${age(d.birthday)} Jahre)`}${d.place_of_birth ? "<br><span class='muted'>" + esc(d.place_of_birth) + "</span>" : ""}`] : null,
+      d.deathday ? ["Gestorben", `${day(d.deathday)} (${age(d.birthday, d.deathday)} Jahre)`] : null,
+    ].filter(Boolean);
+    const bio = d.biography || "";
+    app.innerHTML = `<div class="persontop">
+        <div class="personphoto">${d.photo ? `<img src="${d.photo}" alt="">` : `<span>${esc(initials(d.name))}</span>`}</div>
+        <div class="personmeta"><h1>${esc(d.name)}</h1>
+          <div class="personfacts">${facts.map(([k, v]) => `<div><span class="muted">${k}</span><div>${v}</div></div>`).join("")}</div>
+          ${bio ? `<div class="doverview" id="pbio">${esc(bio).replace(/\n\n/g, "<br><br>")}</div>${bio.length > 420 ? `<a href="#" class="moreov" id="pmore">Mehr ⌄</a>` : ""}${d.biography_lang === "en" ? `<p class="hint">Biografie nur auf Englisch verfügbar.</p>` : ""}` : `<p class="muted">Keine Biografie bei TMDB.</p>`}
+          <p class="hint"><a href="${d.tmdb_link}" target="_blank" style="color:var(--accent)">Bei TMDB ansehen</a>${d.imdb ? ` · <a href="https://www.imdb.com/name/${esc(d.imdb)}/" target="_blank" style="color:var(--accent)">IMDb</a>` : ""}</p>
+        </div></div>
+      ${d.in_library.length ? section("In deiner Mediathek", d.in_library) : ""}
+      ${d.known.length ? `<h2>Bekannt aus</h2><div class="hscroll">${d.known.map(k => `<a class="card ext" href="${k.link}" target="_blank" title="${esc(k.title)} bei TMDB">
+          <div class="poster">${k.poster ? `<img src="${k.poster}" alt="" loading="lazy">` : `<div class="ph"><span><b>🎞</b>${esc(k.title)}</span></div>`}</div>
+          <div class="ctitle">${esc(k.title)}</div><div class="csub">${esc([k.year, k.role].filter(Boolean).join(" · "))}</div></a>`).join("")}</div>
+          <p class="hint">Titel, die nicht in deiner Mediathek sind, öffnen TMDB.</p>` : ""}`;
+    const pm = $("#pmore"); if (pm) pm.onclick = e => { e.preventDefault(); $("#pbio").classList.toggle("open"); pm.textContent = $("#pbio").classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
+  },
+
+  async watchlist(app) {
+    const items = await api("/watchlist");
+    app.innerHTML = `<div class="toolbar"><h1>Merkliste</h1><span class="muted">${items.length} Einträge</span></div>`
+      + (items.length ? `<div class="grid">${items.map(i => card(i)).join("")}</div>`
+        : `<div class="empty"><b>🔖</b>Noch nichts gemerkt. Auf der Detailseite eines Films oder einer Serie „Zur Merkliste“ wählen.</div>`);
+  },
+
+  async genre(app) {
+    const name = new URLSearchParams(location.search).get("name") || "";
+    const items = await api("/genre?name=" + encodeURIComponent(name));
+    document.title = name + " – " + document.title;
+    app.innerHTML = `<div class="toolbar"><h1>${esc(name)}</h1><span class="muted">${items.length} Titel</span></div>`
+      + (items.length ? `<div class="grid">${items.map(i => card(i)).join("")}</div>`
+        : `<div class="empty"><b>🎞</b>Keine Filme oder Serien in diesem Genre.</div>`);
+  },
+
+  async sender(app) { await labelPage(app, "sender", "Keine Serien oder Filme von diesem Sender."); },
+  async studio(app) { await labelPage(app, "studio", "Keine Filme oder Serien von diesem Studio."); },
+
+  async wizard(app) { await serverWizard(app); },
+  async websetup(app) { await webSetup(app); },
+
+  async library(app) {
+    const libs = await api("/libraries");
+    const lib = libs.find(l => l.id === LATERNA.pageId);
+    if (!lib) { app.innerHTML = "<p class='error'>Mediathek nicht gefunden</p>"; return; }
+    const folderBased = lib.type === "photo" || lib.type === "other";
+    const mixed = lib.type === "mixed";
+    const conf = {
+      movie: {type: "movie", unit: "Filme", sorts: [["title", "Titel"], ["added", "Zuletzt hinzugefügt"], ["year", "Jahr"], ["rating", "Bewertung"]]},
+      tv: {type: "show", unit: "Serien", sorts: [["title", "Titel"], ["added", "Zuletzt hinzugefügt"], ["year", "Jahr"], ["rating", "Bewertung"]]},
+      music: {type: "artist", unit: "Künstler", sorts: [["title", "Name"], ["added", "Zuletzt hinzugefügt"]]},
+      photo: {type: null, unit: "Einträge", sorts: [["folder", "Name"], ["added", "Zuletzt hinzugefügt"], ["date", "Datum"]]},
+      other: {type: null, unit: "Einträge", sorts: [["folder", "Name"], ["added", "Zuletzt hinzugefügt"]]},
+      mixed: {type: null, unit: "Serien & Filme", sorts: [["title", "Titel"], ["added", "Zuletzt hinzugefügt"], ["year", "Jahr"], ["rating", "Bewertung"]]},
+    }[lib.type];
+    const params = new URLSearchParams(location.search);
+    const sort = params.get("sort") || conf.sorts[0][0];
+    const view = lib.type === "music" ? (params.get("view") || "artists") : null;
+    let q = `/items?library_id=${lib.id}&sort=${sort}&limit=5000`;
+    if (mixed) q += "&parent_id=0";  // top-level items of the library = shows + movies
+    else if (folderBased) q += sort === "added" || sort === "date" ? `&type=${lib.type === "photo" ? "photo" : "video"}` : "&parent_id=0";
+    else q += `&type=${view === "albums" ? "album" : conf.type}`;
+    const items = await api(q);
+    app.innerHTML = `<div class="toolbar"><h1>${esc(lib.name)}</h1><span class="muted">${items.length} ${view === "albums" ? "Alben" : conf.unit}</span>
+      ${lib.type === "music" ? `<div class="seg"><a href="?view=artists" class="${view === "artists" ? "on" : ""}">Künstler</a><a href="?view=albums" class="${view === "albums" ? "on" : ""}">Alben</a></div>` : ""}
+      <span style="flex:1"></span>
+      <select id="sort">${conf.sorts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      ${LATERNA.user.is_admin ? `<button id="editlib" title="Mediathek bearbeiten">${ICON.pencil}</button><button id="rescan">Scannen</button>` : ""}</div>
+      ${items.length ? `<div class="grid ${lib.type === "other" ? "widegrid" : ""}">${items.map(i => card(i)).join("")}</div>` : `<div class="empty"><b>${libIcon(lib.type)}</b>Noch nichts gefunden${lib.reachable ? "" : " – Ordner nicht erreichbar"}.</div>`}`;
+    $("#sort").value = sort;
+    $("#sort").onchange = e => { params.set("sort", e.target.value); location.search = params; };
+    const rs = $("#rescan");
+    if (rs) rs.onclick = async () => { await api(`/libraries/${lib.id}/scan`, {method: "POST"}); rs.textContent = "Scan läuft…"; rs.disabled = true; };
+    const ed = $("#editlib");
+    if (ed) ed.onclick = () => libraryDialog(lib);
+    bindPhotos(app, items);
+  },
+
+  async item(app) {
+    const it = await api(`/items/${LATERNA.pageId}`);
+    if (it.type === "album" || it.type === "artist") return musicPage(app, it);
+    if (it.type === "folder") return folderPage(app, it);
+    if (it.type === "photo") { app.innerHTML = ""; return lightbox([it], 0, () => history.back()); }
+    if (it.type === "track") { location.replace(`/item/${it.parent_id}`); return; }
+    // there is no separate season page: show the series page with this season preselected (breadcrumb, new tab, old links)
+    if (it.type === "season" && it.parent) {
+      history.replaceState({...(history.state || {}), season: it.id}, "", `/item/${it.parent.id}`);
+      LATERNA.pageId = it.parent.id;
+      return detailPage(app, await api(`/items/${it.parent.id}`));
+    }
+    return detailPage(app, it);
+  },
+
+  async search(app) {
+    // live: results and suggestions (titles, people) appear while typing, the field keeps the focus
+    const q0 = new URLSearchParams(location.search).get("q") || "";
+    app.innerHTML = `<form class="msearch" action="/search" method="get"><input name="q" type="search" placeholder="Titel, Genre oder Schauspieler suchen…" value="${esc(q0)}" autocomplete="off"><button type="submit" aria-label="Suchen">⌕</button></form>
+      <div class="tsug" id="tsug"></div><div id="sres"></div>`;
+    const inp = $(".msearch input", app), sug = $("#tsug", app), res = $("#sres", app);
+    let timer = null, seq = 0;
+    const run = async q => {
+      const my = ++seq; q = q.trim();
+      history.replaceState(null, "", q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+      if (q.length < 2) { sug.innerHTML = ""; res.innerHTML = `<div class="toolbar"><h1>Suche</h1></div><p class="muted">Titel, Genre oder Schauspieler eingeben – die Treffer erscheinen beim Tippen.</p>`; return; }
+      const [items, ta] = await Promise.all([api(`/search?q=${encodeURIComponent(q)}`), api(`/search/typeahead?q=${encodeURIComponent(q)}`).catch(() => ({titles: [], people: []}))]);
+      if (my !== seq) return;
+      sug.innerHTML = [...ta.titles.map(t => `<a class="sgch" href="/item/${t.id}">${t.type === "show" ? "📺" : "🎬"} ${esc(t.title)}${t.year ? ` <span class="muted">${t.year}</span>` : ""}</a>`),
+        ...ta.people.map(p => p.id ? `<a class="sgch person" href="/person/${p.id}">👤 ${esc(p.name)}</a>` : `<a class="sgch person" href="/search?q=${encodeURIComponent(p.name)}">👤 ${esc(p.name)}</a>`)].join("");
+      const groups = [["movie", "Filme"], ["show", "Serien"], ["episode", "Episoden"], ["artist", "Künstler"], ["album", "Alben"], ["track", "Titel"], ["video", "Videos"]].map(([t, label]) => section(label, items.filter(i => i.type === t), {play: t === "episode"})).join("");
+      res.innerHTML = `<div class="toolbar"><h1>Suche: ${esc(q)}</h1><span class="muted">${items.length} Treffer</span></div>` + (groups || "<div class='empty'><b>⌕</b>Keine Treffer.</div>");
+    };
+    inp.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(inp.value), 300); };
+    $(".msearch", app).onsubmit = e => { e.preventDefault(); clearTimeout(timer); run(inp.value); };
+    run(q0);
+    if (!q0 || matchMedia("(max-width:700px)").matches) inp.focus();
+  },
+
+  async settings(app) {
+    if (!window.SettingsPage) await new Promise(r => window.addEventListener("load", r, {once: true}));
+    return window.SettingsPage(app);
+  },
+};
+
+function sessionsTable(sessions) {
+  if (!sessions || !sessions.length) return "<p class='hint'>Keine aktiven Wiedergaben.</p>";
+  return `<table><tr><th>Benutzer</th><th>Titel</th><th>Methode</th><th>Qualität</th><th>Position</th><th>Übertragen</th><th></th></tr>` +
+    sessions.map(s => `<tr><td>${esc(s.user)}</td><td><a href="/item/${s.item_id}">${esc(s.title)}</a></td><td>${esc(s.method)}${s.method === "transcode" ? " (" + esc(s.hw) + ")" : ""}</td><td>${esc(s.quality)}</td><td>${fmtDur(s.position)}</td><td>${fmtBytes(s.bytes_sent)}</td><td><button data-stop="${s.id}">Stop</button></td></tr>`).join("") + "</table>";
+}
+
+async function accountSettings(inner = false) {
+  const me = await api("/auth/me");
+  const linked = Object.fromEntries(me.identities.map(i => [i.provider, i]));
+  const provs = [["google", "Google"], ["apple", "Apple"]].filter(([k]) => me.providers[k] || linked[k]);
+  const html = `<p>Angemeldet als <b>${esc(me.username)}</b>${me.email && me.email !== me.username ? ` · ${esc(me.email)}` : ""}</p>
+    <div class="row"><input id="mypw" type="password" placeholder="${me.has_password ? "Neues Passwort" : "Passwort festlegen (optional)"}" autocomplete="new-password"><button id="savepw">${me.has_password ? "Passwort ändern" : "Passwort festlegen"}</button></div>
+    <p class="hint">Passwort-Anforderungen: ${me.password_rules.map(esc).join(", ")}.</p>
+    ${provs.length ? `<h3>Verknüpfte Konten</h3><div class="row">${provs.map(([k, label]) => linked[k]
+      ? `<span>${label}: <b>${esc(linked[k].email || "verknüpft")}</b></span><button data-unlink="${k}">Trennen</button>`
+      : `<a href="/auth/${k}/start?link=1&next=/settings"><button>Mit ${label} verknüpfen</button></a>`).join("")}</div>` : ""}
+    <h3>Abspielverlauf</h3>
+    <div class="row"><select id="histvis" style="min-width:260px"><option value="private">Privat</option><option value="users">Für alle Benutzer dieses Servers sichtbar</option></select><span class="hint">Andere sehen dann auf der Detailseite, dass du einen Titel gesehen hast.</span></div>
+    <h3>Seitenleiste</h3><p><a href="/setup/web"><button>Seitenleiste anpassen</button></a></p>
+    <p class="hint">API-Key für Integrationen (Header <code>X-Api-Key</code>): <code>${esc(me.api_key)}</code> · <a href="/api/docs" target="_blank">API-Dokumentation</a></p>`;
+  if (inner) return html;
+  setTimeout(bindAccount, 0);
+  return `<div class="settings"><h1>Konto</h1><section>${html}</section></div>`;
+}
+function bindAccount() {
+  const hv = $("#histvis");
+  if (hv) { hv.value = LATERNA.prefs.history_visibility || "private"; hv.onchange = async () => { await api("/me/prefs", {method: "PUT", body: {history_visibility: hv.value, history_prompt_done: true}}); }; }
+  document.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { if (!confirm("Verknüpfung trennen?")) return; try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { alert(e.message); } });
+  const b = $("#savepw");
+  if (b) b.onclick = async () => { try { await api("/auth/password", {method: "POST", body: {password: $("#mypw").value}}); alert("Passwort geändert"); } catch (e) { alert(e.message); } };
+}
+
+function episodeList(eps) {
+  return `<div class="eplist">${eps.map(e => {
+    const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
+    return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
+      <div class="thumb">${artwork(e, true)}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+      <div class="body"><div><span class="num">${e.episode_number}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
+  }).join("")}</div>`;
+}
+
+async function identifyDialog(item) {
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="box"><h2>Identifizieren: ${esc(item.title)}</h2><div class="row"><input id="idq" value="${esc(item.title)}" style="flex:1"><button id="idsearch">Suchen</button><button id="idclose">Schließen</button></div><div id="idres" class="muted">Suche…</div></div>`;
+  document.body.appendChild(m);
+  const run = async () => {
+    $("#idres", m).textContent = "Suche…";
+    try {
+      const res = await api(`/items/${item.id}/identify?query=${encodeURIComponent($("#idq", m).value)}`);
+      $("#idres", m).innerHTML = res.length ? res.map(r => `<div class="cand" data-id="${r.tmdb_id}">${r.poster ? `<img src="${r.poster}">` : "<div style='width:60px'></div>"}<div><b>${esc(r.title)}</b> (${esc(r.year)})<br><span class="muted">${esc(r.overview)}</span></div></div>`).join("") : "Keine Treffer (TMDB-Key gesetzt?)";
+      m.querySelectorAll(".cand").forEach(c => c.onclick = async () => { c.style.opacity = .5; await api(`/items/${item.id}/identify`, {method: "POST", body: {tmdb_id: +c.dataset.id}}); location.reload(); });
+    } catch (e) { $("#idres", m).textContent = e.message; }
+  };
+  $("#idsearch", m).onclick = run; $("#idclose", m).onclick = () => m.remove(); run();
+}
+
+async function shareDialog(s, onSaved) {
+  const m = document.createElement("div"); m.className = "modal picker-modal";
+  const f = (id, label, val, type = "text", ph = "") => `<label>${label}</label><input id="${id}" type="${type}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" style="width:100%">`;
+  m.innerHTML = `<div class="box settings"><h2>Freigabe bearbeiten: ${esc(s.name)}</h2>
+    ${f("e_name", "Name", s.name)}<label>Typ</label><select id="e_type" style="width:100%"><option value="smb" ${s.type === "smb" ? "selected" : ""}>SMB / CIFS</option><option value="nfs" ${s.type === "nfs" ? "selected" : ""}>NFS</option></select>
+    ${f("e_host", "Host oder IP", s.host)}${f("e_share", "Freigabe / Exportpfad", s.share)}${f("e_user", "Benutzer (SMB)", s.username)}
+    ${f("e_pw", "Passwort (SMB)", "", "password", s.has_password ? "unverändert lassen = leer" : "")}${f("e_domain", "Domäne/Workgroup (optional)", s.domain)}${f("e_opts", "Zusätzliche Mount-Optionen", s.options)}
+    <label style="color:inherit"><input type="checkbox" id="e_ro" ${s.read_only ? "checked" : ""} style="min-width:0;width:auto"> nur lesen</label>
+    <div class="row" style="margin-top:1em"><button class="primary" id="e_save">Speichern &amp; neu einbinden</button><button id="e_close">Abbrechen</button></div></div>`;
+  document.body.appendChild(m);
+  $("#e_close", m).onclick = () => m.remove();
+  $("#e_save", m).onclick = async () => {
+    try {
+      const r = await api(`/shares/${s.id}`, {method: "PUT", body: {name: $("#e_name", m).value, type: $("#e_type", m).value, host: $("#e_host", m).value, share: $("#e_share", m).value,
+        username: $("#e_user", m).value || null, password: $("#e_pw", m).value || null, domain: $("#e_domain", m).value || null, options: $("#e_opts", m).value || null, read_only: $("#e_ro", m).checked}});
+      if (r.error) alert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error);
+      m.remove();
+      if (onSaved) onSaved(); else location.reload();
+    } catch (e) { alert(e.message); }
+  };
+}
+
+async function browseDialog(input, opts = {}) {
+  // Folder picker: mounted shares, local folders and "Netzwerk" (hosts -> shares -> folders).
+  // shareOnly: only add a network share (no folder needed). nameInput: gets the folder name when empty.
+  const m = document.createElement("div"); m.className = "modal picker-modal";
+  m.innerHTML = `<div class="box picker"><h2>${opts.title || (opts.shareOnly ? "Netzwerkfreigabe hinzufügen" : "Ordner wählen")}</h2>
+    <div class="row pick-head"><button id="bup" title="Eine Ebene höher">▲</button><button id="bhome" title="Zum Anfang">⌂</button><code id="bpath" style="flex:1;min-height:1.4em"></code><button id="bagain" title="Neu laden">⟳</button></div>
+    <div id="bform"></div><div id="blist" class="pick-list"></div>
+    <div class="row" style="margin-top:1em"><button class="primary" id="bselect">Auswählen</button><button id="bclose">Abbrechen</button><span id="bhint" class="hint"></span></div></div>`;
+  document.body.appendChild(m);
+  const list = $("#blist", m), pathEl = $("#bpath", m), form = $("#bform", m), hint = $("#bhint", m), sel = $("#bselect", m);
+  const creds = {};            // host -> {username, password, domain} (only kept in this dialog)
+  let probe = null;            // {token, spec, rel, path}
+  let view = {kind: "root"};
+  let chosen = null;           // () => Promise<string path> or null when nothing selectable here
+  const item = (icon, label, extra, i) => `<div class="pick" data-i="${i}"><span class="pick-ico">${icon}</span><span class="pick-name">${label}</span>${extra ? `<span class="pick-extra">${extra}</span>` : ""}</div>`;
+  const closeProbe = () => { if (probe) { fetch(`/api/network/probe/${probe.token}`, {method: "DELETE", keepalive: true}); probe = null; } };
+  const finish = () => { closeProbe(); m.remove(); };
+  const bind = (fn) => list.querySelectorAll(".pick[data-i]").forEach(el => el.onclick = () => fn(+el.dataset.i, el));
+  const credForm = (host, msg, retry) => {
+    const c = creds[host] || {};
+    form.innerHTML = `<div class="pick-cred"><div class="bad">${esc(msg)}</div><div class="row">
+      <input id="cu" placeholder="Benutzer" value="${esc(c.username || "")}" style="min-width:140px"><input id="cp" type="password" placeholder="Passwort" value="${esc(c.password || "")}" style="min-width:140px">
+      <input id="cd" placeholder="Domäne (optional)" value="${esc(c.domain || "")}" style="min-width:120px"><button class="primary" id="clogin">Anmelden</button></div></div>`;
+    const go = () => { creds[host] = {username: $("#cu", form).value || null, password: $("#cp", form).value || null, domain: $("#cd", form).value || null}; form.innerHTML = ""; retry(); };
+    $("#clogin", form).onclick = go; form.querySelectorAll("input").forEach(i => i.onkeydown = e => { if (e.key === "Enter") go(); });
+    $("#cu", form).focus();
+  };
+
+  const render = {
+    async root() {
+      closeProbe(); chosen = null; sel.textContent = "Auswählen"; sel.disabled = true;
+      pathEl.textContent = "Start";
+      const sh = await api("/shares");
+      const mounted = sh.shares.filter(s => s.mounted);
+      list.innerHTML = (mounted.length ? `<div class="pick-group">Eingebundene Freigaben</div>` : "")
+        + mounted.map((s, i) => item("🗄️", esc(s.name), `<code>${esc(s.source)}</code>`, i)).join("")
+        + `<div class="pick-group">Dieser Server</div>` + item("💻", "Alle Ordner", "<code>/</code>", mounted.length)
+        + `<div class="pick-group">Netzwerk</div>` + item("🌐", "NAS / Server im Netzwerk suchen", "SMB &amp; NFS", mounted.length + 1);
+      bind(i => i < mounted.length ? go({kind: "local", path: mounted[i].mount_point}) : i === mounted.length ? go({kind: "local", path: "/"}) : go({kind: "net"}));
+    },
+    async local(v) {
+      closeProbe();
+      const d = await api(`/browse?path=${encodeURIComponent(v.path)}`);
+      view.path = d.path; pathEl.textContent = d.path;
+      chosen = async () => d.path; sel.disabled = false; sel.textContent = "Diesen Ordner auswählen";
+      list.innerHTML = d.entries.map((e, i) => item("📁", esc(e.name), "", i)).join("") || "<p class='muted'>Keine Unterordner</p>";
+      bind(i => go({kind: "local", path: d.entries[i].path}));
+    },
+    async net(v) {
+      closeProbe(); chosen = null; sel.disabled = true; sel.textContent = "Auswählen";
+      pathEl.textContent = "Netzwerk";
+      form.innerHTML = `<div class="row"><input id="nh" placeholder="Host, IP oder Subnetz (192.168.1.0/24)" style="flex:1;min-width:220px"><button id="nopen">Öffnen</button></div>`;
+      const open = () => { const x = $("#nh", form).value.trim(); if (!x) return; x.includes("/") ? go({kind: "net", subnet: x}) : go({kind: "host", host: x}); };
+      $("#nopen", form).onclick = open; $("#nh", form).onkeydown = e => { if (e.key === "Enter") open(); };
+      list.innerHTML = "<p class='muted'>Suche nach SMB-/NFS-Servern…</p>";
+      const r = await api(`/network/hosts${v.subnet ? "?subnet=" + encodeURIComponent(v.subnet) : ""}`);
+      const hosts = r.hosts.slice();
+      for (const k of r.known) if (!hosts.some(h => h.ip === k || h.name === k)) hosts.push({ip: k, name: "", smb: true, nfs: false, known: true});
+      list.innerHTML = hosts.map((h, i) => item("🖥️", esc(h.name || h.ip), `${h.name ? `<code>${esc(h.ip)}</code> ` : ""}${h.smb ? "<b>SMB</b> " : ""}${h.nfs ? "<b>NFS</b> " : ""}${h.known ? "<span class='ok'>bekannt</span>" : ""}`, i)).join("")
+        || `<p class='muted'>Keine Server gefunden${r.subnets.length ? " in " + r.subnets.map(esc).join(", ") : ""}. Host, IP oder Subnetz oben eingeben.</p>`;
+      if (r.subnets.length && hosts.length) list.insertAdjacentHTML("beforeend", `<p class="hint">Durchsucht: ${r.subnets.map(esc).join(", ")}</p>`);
+      bind(i => go({kind: "host", host: hosts[i].ip, name: hosts[i].name}));
+    },
+    async host(v) {
+      closeProbe(); chosen = null; sel.disabled = true; sel.textContent = "Auswählen";
+      pathEl.textContent = v.name ? `${v.name} (${v.host})` : v.host;
+      list.innerHTML = "<p class='muted'>Freigaben werden geladen…</p>";
+      const r = await api("/network/shares", {method: "POST", body: {host: v.host, ...(creds[v.host] || {})}});
+      const entries = [...r.smb.map(x => ({type: "smb", ...x})), ...r.nfs.map(x => ({type: "nfs", ...x}))];
+      list.innerHTML = entries.map((e, i) => item("📂", esc(e.name), `<b>${e.type.toUpperCase()}</b> ${esc(e.comment || "")}${e.existing ? ` <span class='ok'>bereits eingebunden als ${esc(e.existing.name)}</span>` : ""}`, i)).join("")
+        || `<p class='muted'>Keine Freigaben gefunden.</p>`;
+      const errs = Object.entries(r.errors).filter(([k]) => !(k === "smb" && r.auth_required)).map(([k, e]) => `${k.toUpperCase()}: ${esc(e)}`);
+      if (errs.length) list.insertAdjacentHTML("beforeend", `<p class="hint">${errs.join("<br>")}</p>`);
+      if (r.auth_required) credForm(v.host, (r.errors.smb || "Anmeldung erforderlich") + " – SMB-Zugangsdaten für " + v.host + ":", () => go(v));
+      bind(i => {
+        const e = entries[i];
+        if (e.existing && e.existing.mounted && !opts.shareOnly) return go({kind: "local", path: e.existing.mount_point});
+        go({kind: "share", host: v.host, hostName: v.name, type: e.type, share: e.name, rel: ""});
+      });
+    },
+    async share(v) {
+      chosen = null; sel.disabled = true;
+      const spec = {host: v.host, type: v.type, share: v.share, ...(v.type === "smb" ? (creds[v.host] || {}) : {})};
+      let d;
+      if (!probe || probe.spec.host !== v.host || probe.spec.share !== v.share || probe.spec.type !== v.type) {
+        closeProbe();
+        list.innerHTML = "<p class='muted'>Freigabe wird verbunden…</p>";
+        try { d = await api("/network/probe", {method: "POST", body: spec}); }
+        catch (e) {
+          list.innerHTML = "";
+          if (v.type === "smb" && /Permission denied|Benutzername|Passwort|rc=32/.test(e.message)) return credForm(v.host, e.message, () => go(v));
+          throw e;
+        }
+        probe = {token: d.token, spec, path: d.path};
+      } else d = await api(`/network/probe/${probe.token}?path=${encodeURIComponent(v.rel || "")}`);
+      view.rel = d.rel;
+      pathEl.textContent = `${v.hostName || v.host} › ${v.share}${d.rel ? " › " + d.rel.replaceAll("/", " › ") : ""}`;
+      list.innerHTML = d.dirs.map((e, i) => item("📁", esc(e.name), "", i)).join("") || "<p class='muted'>Keine Unterordner</p>";
+      bind(i => go({...v, rel: d.dirs[i].rel}));
+      sel.disabled = false; sel.textContent = opts.shareOnly ? "Diese Freigabe einbinden" : "Diesen Ordner auswählen";
+      chosen = async () => {
+        hint.textContent = "Freigabe wird dauerhaft eingebunden…"; sel.disabled = true;
+        const r = await api(`/network/probe/${probe.token}/adopt`, {method: "POST", body: {subpath: opts.shareOnly ? "" : d.rel}});
+        probe = null;
+        return r.path;
+      };
+    },
+  };
+  const go = async (v) => {
+    view = v; form.innerHTML = ""; hint.textContent = "";
+    try { await render[v.kind](v); }
+    catch (e) { if (v.initial) return go({kind: "root"}); list.innerHTML = `<p class="bad">${esc(e.message)}</p>`; chosen = null; sel.disabled = true; }
+  };
+  const up = () => {
+    if (view.kind === "local") { const p = view.path.replace(/\/+$/, ""); const parent = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) || "/" : "/"; return p === "/" || p === "" ? go({kind: "root"}) : go({kind: "local", path: parent}); }
+    if (view.kind === "net") return opts.shareOnly ? go({kind: "net"}) : go({kind: "root"});
+    if (view.kind === "host") return go({kind: "net"});
+    if (view.kind === "share") { if (!view.rel) return go({kind: "host", host: view.host, name: view.hostName}); const r = view.rel.includes("/") ? view.rel.slice(0, view.rel.lastIndexOf("/")) : ""; return go({...view, rel: r}); }
+  };
+  $("#bup", m).onclick = up; $("#bhome", m).onclick = () => go(opts.shareOnly ? {kind: "net"} : {kind: "root"}); $("#bagain", m).onclick = () => go({...view}); $("#bclose", m).onclick = finish;
+  m.onclick = e => { if (e.target === m) finish(); };
+  sel.onclick = async () => {
+    if (!chosen) return;
+    try {
+      const path = await chosen();
+      if (opts.shareOnly) { finish(); if (opts.onPick) opts.onPick(path); else location.reload(); return; }
+      if (opts.onPick) opts.onPick(path);
+      if (input) input.value = path;
+      if (opts.nameInput && !opts.nameInput.value) opts.nameInput.value = path.replace(/\/+$/, "").split("/").pop() || "";
+      finish();
+    } catch (e) { hint.textContent = ""; sel.disabled = false; alert(e.message); }
+  };
+  go(opts.shareOnly ? {kind: "net"} : input && input.value ? {kind: "local", path: input.value, initial: true} : {kind: "root"});
+}
+
+// ---------------------------------------------------------------- library dialog (add / edit)
+
+const LANGUAGES = [["de-DE", "Deutsch"], ["de-AT", "Deutsch (Österreich)"], ["de-CH", "Deutsch (Schweiz)"], ["en-US", "Englisch (USA)"], ["en-GB", "Englisch (UK)"],
+  ["fr-FR", "Französisch"], ["it-IT", "Italienisch"], ["es-ES", "Spanisch"], ["nl-NL", "Niederländisch"], ["pl-PL", "Polnisch"], ["tr-TR", "Türkisch"], ["ja-JP", "Japanisch"]];
+const RATING_COUNTRIES = [["", "Automatisch (aus der Sprache)"], ["AT", "Österreich"], ["DE", "Deutschland"], ["CH", "Schweiz"], ["US", "Vereinigte Staaten"],
+  ["GB", "Vereinigtes Königreich"], ["FR", "Frankreich"], ["IT", "Italien"], ["ES", "Spanien"], ["NL", "Niederlande"]];
+const NAMING_GUIDE = {
+  movie: `<p>Ein Film pro Ordner, Ordner und Datei mit Titel und Jahr:</p><pre>Filme/
+  Der Pate (1972)/
+    Der Pate (1972).mkv
+    Der Pate (1972)-trailer.mp4   ← optionaler Trailer
+    poster.jpg  fanart.jpg        ← optionale Bilder</pre><p>Liegen mehrere Filme in einem Ordner, wird jede Datei ein eigener Film. Ordner <code>Extras</code>, <code>Featurettes</code> und <code>Trailers</code> werden nicht als Filme eingelesen.</p>`,
+  tv: `<p>Jede Serie in einem eigenen Ordner, darunter Staffelordner, Episoden mit S01E02:</p><pre>Serien/
+  Breaking Bad (2008)/
+    Staffel 1/
+      Breaking Bad - S01E01 - Pilot.mkv
+      Breaking Bad - S01E02.mkv</pre><p>Ohne SxxEyy nimmt Laterna die Staffel aus dem Ordnernamen („Season 2“, „Staffel 2“, „2 - …“) und nummeriert die Dateien fortlaufend.</p>`,
+  music: `<p>Laterna liest Interpret, Album, Titel und Nummer aus den Tags der Dateien. Fehlen Tags, gilt die Ordnerstruktur:</p><pre>Musik/
+  Queen/
+    A Night at the Opera (1975)/
+      01 - Death on Two Legs.flac
+      cover.jpg                  ← optionales Cover</pre><p>Ohne <code>cover.jpg</code> wird das eingebettete Cover der ersten Datei verwendet.</p>`,
+  photo: `<p>Fotos erscheinen so, wie sie auf der Platte liegen. Jeder Ordner wird ein Album:</p><pre>Fotos/
+  2024 Urlaub Kroatien/
+    IMG_0001.jpg
+  Familie/
+    Weihnachten 2023/</pre><p>Unterstützt: JPG, PNG, GIF, WebP, BMP, TIFF, AVIF. HEIC-Bilder werden gelistet, aber nur Safari zeigt sie an.</p>`,
+  other: `<p>Für Heimvideos, Aufnahmen und alles ohne Online-Daten. Ordner bleiben Ordner, jede Videodatei ist ein Eintrag:</p><pre>Videos/
+  Hochzeit/
+    Trauung.mp4
+    Feier.mkv</pre>`,
+  mixed: `<p>Serien und Filme gemischt in einer Mediathek. Lege darunter je einen Ordner <code>Serien</code> und <code>Filme</code> an:</p><pre>Zeichentrick/
+  Serien/
+    American Dad (2005)/
+      Staffel 1/ …
+  Filme/
+    Der Lorax (2012).mkv</pre><p>Serien folgen der Serien-Logik (Staffeln/Folgen), Filme der Film-Logik. Ordner direkt unter dem Wurzelpfad (ohne <code>Serien</code>/<code>Filme</code>) werden als einzelne Serie behandelt.</p>`,
+};
+
+function libraryDialog(lib, opts = {}) {
+  // Add: 1. Quelle (network share NFS/SMB or local folder) -> 2. Typ + name + path inside the source -> 3. Erweitert.
+  // Edit: Allgemein (type, name, paths) -> Erweitert.
+  const edit = !!lib;
+  const st = {
+    type: lib ? lib.type : null, name: lib ? lib.name : "", language: lib ? (lib.language || "") : "",
+    folders: lib ? [...lib.folders] : [], options: lib ? {...lib.options} : {}, icon: lib ? (lib.icon || "") : "", custom: lib ? !!lib.icon : false, allow_upload: lib ? !!lib.allow_upload : false, step: 0, nameTouched: edit,
+    source: null,     // {kind: "share"|"local", root, label}
+  };
+  const m = document.createElement("div"); m.className = "modal libmodal";
+  const stepNames = edit ? [["list", "Allgemein"], ["gear", "Erweitert"]] : [["folder", "Quelle"], ["list", "Typ auswählen"], ["gear", "Erweitert"]];
+  m.innerHTML = `<div class="lbox" role="dialog" aria-modal="true">
+    <div class="lhead">${edit ? ICON.pencil : ICON.plus}<h2>${edit ? esc(lib.name) + " bearbeiten" : "Füge eine Mediathek hinzu"}</h2><button class="lx" title="Schließen">✕</button></div>
+    <div class="lbody"><nav class="lsteps">${stepNames.map(([ico, label], i) => `<a data-step="${i}">${ICON[ico]}<span>${label}</span></a>`).join("")}</nav>
+      <div class="lcontent"></div></div>
+    <div class="lfoot"><span class="lerr bad"></span><button class="lcancel">Abbrechen</button><button class="lback">Zurück</button><button class="primary lnext"></button></div></div>`;
+  document.body.appendChild(m);
+  const content = $(".lcontent", m), next = $(".lnext", m), back = $(".lback", m), err = $(".lerr", m);
+  const close = () => { m.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = e => { if (e.key === "Escape" && !document.querySelector(".modal.picker-modal")) close(); };
+  document.addEventListener("keydown", onKey);
+  $(".lx", m).onclick = close; $(".lcancel", m).onclick = close;
+  m.onclick = e => { if (e.target === m) close(); };
+  let meta = null, shares = null, rootDirs = null;
+  const IDX = edit ? {general: 0, adv: 1} : {source: 0, general: 1, adv: 2};
+  const reachable = i => edit || i === 0 || (i === 1 && st.source) || (i === 2 && st.source && st.type && st.folders.length);
+  const defaults = t => ({scanner: Object.keys(meta.scanners[t])[0], agent: t === "movie" || t === "tv" || t === "mixed" ? "tmdb" : "local", visibility: "all", trailers: true, rating_country: "", auto_scan: true, auto_optimize: true});
+  const loadRootDirs = async () => {
+    rootDirs = null;
+    if (!st.source || st.source.kind !== "share") return;
+    try { rootDirs = (await api(`/folders/assign?path=${encodeURIComponent(st.source.root)}`)).dirs; } catch { rootDirs = []; }
+  };
+  const suggestPath = () => {
+    // pick the subfolder of the source that fits the type ("Filme" for movies, ...), else the source root
+    if (!st.source || st.folders.length) return;
+    const hit = (rootDirs || []).find(d => d.suggested === st.type && !d.library);
+    if (hit) st.folders = [hit.path];
+    else if (st.source.kind === "share") st.folders = [st.source.root];
+  };
+
+  let allLibs = null;
+  const viewSource = async () => {
+    if (!shares) { content.innerHTML = "<p class='muted'>Lade Freigaben…</p>"; [shares, allLibs] = await Promise.all([api("/shares").then(r => r.shares), api("/libraries?all=1")]); }
+    const usedBy = sh => allLibs.filter(l => l.folders.some(f => f === sh.mount_point || f.startsWith(sh.mount_point + "/"))).map(l => l.name);
+    const card = (i, ico, title, sub, extra = "") => `<div class="lsrc ${st.source && st.source.key === i ? "on" : ""}" data-src="${i}" role="button" tabindex="0">${ico}<span class="lsrctext"><b>${title}</b><span>${sub}</span></span>${extra}</div>`;
+    const actions = sh => `<span class="lsrcact"><button data-sedit="${sh.id}" title="Freigabe bearbeiten">${ICON.pencil}</button><button data-sdel="${sh.id}" title="Freigabe entfernen">✕</button></span>`;
+    content.innerHTML = `<p class="lq">Wo liegen die Medien?</p>
+      <div class="lsrcs">
+        <div class="lsrchead">Netzwerkfreigaben (NFS / SMB)</div>
+        ${shares.map(s => { const u = usedBy(s); return card("share:" + s.id, ICON.folder, esc(s.name),
+          `${s.type.toUpperCase()} · <code>${esc(s.source)}</code>${u.length ? ` · genutzt von ${u.map(esc).join(", ")}` : ""}`,
+          (s.mounted ? "" : `<span class="bad lsrcwarn">getrennt</span>`) + actions(s)); }).join("") || `<p class="hint">Noch keine Freigabe eingebunden.</p>`}
+        <div class="lsrc add" data-src="new" role="button" tabindex="0">${ICON.plus}<span class="lsrctext"><b>Netzwerkfreigabe einbinden</b><span>NAS oder Server im Netzwerk suchen und die Freigabe (NFS/SMB) einbinden</span></span></div>
+        <div class="lsrchead">Dieser Server</div>
+        ${card("local", ICON.tv, "Lokaler Ordner", "Ordner auf dem Server bzw. im Container, z. B. <code>/data/movies</code>")}
+      </div>`;
+    content.querySelectorAll("[data-sedit]").forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      shareDialog(shares.find(x => x.id === +b.dataset.sedit), async () => { shares = null; await viewSource(); });
+    });
+    content.querySelectorAll("[data-sdel]").forEach(b => b.onclick = async e => {
+      e.stopPropagation(); err.textContent = "";
+      const sh = shares.find(x => x.id === +b.dataset.sdel);
+      if (!confirm(`Freigabe „${sh.name}“ entfernen? Laterna trennt die Verbindung, die Dateien auf dem NAS bleiben unberührt.`)) return;
+      try {
+        await api(`/shares/${sh.id}`, {method: "DELETE"});
+        if (st.source && st.source.key === "share:" + sh.id) { st.source = null; st.folders = []; }
+        shares = null; await render();
+      } catch (ex) { err.textContent = ex.message; }
+    });
+    content.querySelectorAll(".lsrc").forEach(b => b.onkeydown = e => { if (e.key === "Enter") b.click(); });
+    content.querySelectorAll(".lsrc").forEach(b => b.onclick = async () => {
+      const k = b.dataset.src;
+      if (k === "new") {
+        browseDialog(null, {shareOnly: true, onPick: async () => { shares = null; await viewSource();
+          const latest = shares.slice().sort((a, b) => b.id - a.id)[0]; if (latest) choose("share:" + latest.id); }});
+        return;
+      }
+      choose(k);
+    });
+  };
+  const choose = async (k) => {
+    if (k === "local") st.source = {key: k, kind: "local", root: "/", label: "Lokaler Ordner"};
+    else {
+      const s = shares.find(x => "share:" + x.id === k);
+      if (!s.mounted) {
+        err.textContent = "Freigabe wird eingebunden…";
+        try { await api(`/shares/${s.id}/mount`, {method: "POST"}); shares = null; err.textContent = ""; await viewSource(); return choose(k); }
+        catch (e) { err.textContent = e.message; return; }
+      }
+      st.source = {key: k, kind: "share", root: s.mount_point, label: s.name};
+    }
+    st.folders = [];
+    await loadRootDirs();
+    st.step = IDX.general; render();
+  };
+
+  const viewGeneral = () => {
+    const tiles = Object.entries(LIB_TYPES).map(([t, label]) => `<button class="ltype ${!st.custom && st.type === t ? "on" : ""}" data-type="${t}">${ICON[t]}<span>${label}</span></button>`).join("") + `<button class="ltype ${st.custom ? "on" : ""}" data-type="__custom__">${ICON.plus}<span>Eigene</span></button>`;
+    const chips = st.source && rootDirs && rootDirs.length ? `<div class="lchips"><span class="hint">Ordner in ${esc(st.source.label)}:</span>${rootDirs.map(d =>
+      `<button class="lchip ${st.folders.includes(d.path) ? "on" : ""}" data-path="${esc(d.path)}" ${d.library ? `disabled title="gehört zu „${esc(d.library.name)}“"` : ""}>${esc(d.name)}</button>`).join("")}</div>` : "";
+    content.innerHTML = `${edit ? "" : `<p class="lq">Wähle den Typ der Mediathek aus.</p>`}
+      <div class="ltypes ${edit ? "small" : ""}">${tiles}</div>
+      ${st.type ? `<div class="lform">
+        <label>Name der Mediathek</label><input id="lname" value="${esc(st.name)}" maxlength="60">
+        <label>Symbol${st.icon ? " – " + ((LIBICONS.find(x => x[0] === st.icon) || ["", ""])[1]) : ""}</label><div class="iconpick">${LIBICONS.map(([k, lbl]) => `<button type="button" class="iconopt ${(st.icon || st.type) === k ? "on" : ""}" data-icon="${k}" title="${lbl}">${ICON[k] || ICON.other}</button>`).join("")}</div>
+        ${st.type !== "photo" ? `<label>Sprache${st.type === "music" ? "" : " der Metadaten"}</label><select id="llang"><option value="">Standard (${esc(meta.default_language)})</option>${LANGUAGES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
+        <label>Pfad${st.folders.length > 1 ? "e" : ""}${st.source ? ` <span class="hint">(Quelle: ${esc(st.source.label)})</span>` : ""}</label>
+        <div class="lpaths">${(st.folders.length ? st.folders : [""]).map((f, i) => `<div class="lpath"><input data-pi="${i}" value="${esc(f)}" placeholder="${esc(st.source ? st.source.root : "/")}">
+          <button data-browse="${i}" title="Ordner wählen">${ICON.folder} Durchsuchen</button>${st.folders.length > 1 ? `<button data-rm="${i}" title="Entfernen">✕</button>` : ""}</div>`).join("")}</div>
+        ${chips}
+        <p class="lsmall"><a href="#" class="laddpath">+ weiteren Ordner hinzufügen</a> · <a href="#" class="lguide">Anleitung zur Benennung der Medien</a></p>
+        <div class="lguidebox" hidden>${NAMING_GUIDE[st.type] || ""}</div>
+        ${edit && st.type !== lib.type ? `<p class="bad">Beim Typwechsel werden alle Einträge dieser Mediathek entfernt und neu eingelesen. Die Dateien bleiben erhalten.</p>` : ""}</div>` : ""}`;
+    content.querySelectorAll(".ltype").forEach(b => b.onclick = () => {
+      const t = b.dataset.type;
+      if (t === "__custom__") { if (!st.custom) { st.type = "mixed"; st.options = {...defaults("mixed")}; } st.custom = true; render(); return; }
+      st.custom = false;
+      if (!st.nameTouched || Object.values(LIB_TYPES).includes(st.name)) st.name = LIB_TYPES[t];
+      if (t !== st.type) st.options = {...defaults(t), ...(edit && t === lib.type ? lib.options : {})};
+      st.type = t; suggestPath(); render();
+    });
+    const n = $("#lname", m); if (n) n.oninput = () => { st.name = n.value; st.nameTouched = true; };
+    content.querySelectorAll("[data-icon]").forEach(b => b.onclick = () => { st.icon = b.dataset.icon === st.type ? "" : b.dataset.icon; render(); });
+    const l = $("#llang", m); if (l) { l.value = st.language; l.onchange = () => st.language = l.value; }
+    const setFolder = (i, v) => { v = v.trim(); if (i >= st.folders.length) st.folders.push(v); else st.folders[i] = v; st.folders = st.folders.filter(Boolean); };
+    content.querySelectorAll("[data-pi]").forEach(inp => inp.onchange = () => { setFolder(+inp.dataset.pi, inp.value); render(); });
+    content.querySelectorAll("[data-pi]").forEach(inp => inp.oninput = () => { next.disabled = !(st.type && (st.folders.length || inp.value.trim())); });
+    content.querySelectorAll("[data-browse]").forEach(b => b.onclick = () => {
+      const i = +b.dataset.browse, start = document.createElement("input");
+      start.value = st.folders[i] || (st.source ? st.source.root : "/");
+      browseDialog(start, {onPick: p => { setFolder(i, p); render(); }});
+    });
+    content.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { st.folders.splice(+b.dataset.rm, 1); render(); });
+    content.querySelectorAll(".lchip").forEach(b => b.onclick = () => {
+      const p = b.dataset.path;
+      st.folders = st.folders.includes(p) ? st.folders.filter(f => f !== p) : (st.folders.length === 1 && st.folders[0] === (st.source && st.source.root) ? [p] : [...st.folders, p]);
+      render();
+    });
+    const ap = $(".laddpath", m); if (ap) ap.onclick = e => { e.preventDefault(); const start = document.createElement("input"); start.value = st.source ? st.source.root : "/";
+      browseDialog(start, {onPick: p => { if (!st.folders.includes(p)) st.folders.push(p); render(); }}); };
+    const g = $(".lguide", m); if (g) g.onclick = e => { e.preventDefault(); const box = $(".lguidebox", m); box.hidden = !box.hidden; };
+  };
+
+  const viewAdvanced = () => {
+    const o = st.options, t = st.type;
+    const sel = (id, label, choices, value, hint = "") => `<div class="lrow"><label for="${id}">${label}</label><select id="${id}">${choices.map(([v, l]) => `<option value="${v}" ${String(v) === String(value) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>${hint ? `<p class="hint">${hint}</p>` : ""}`;
+    const chk = (id, label, value, hint = "") => `<label class="lchk"><input type="checkbox" id="${id}" ${value ? "checked" : ""}> ${label}</label>${hint ? `<p class="hint">${hint}</p>` : ""}`;
+    content.innerHTML = `<div class="ladv">
+      ${sel("o_scanner", "Scanner", Object.entries(meta.scanners[t]), o.scanner)}
+      ${t === "movie" || t === "tv" ? sel("o_agent", "Agent", [["tmdb", "The Movie Database (TMDB)"], ["local", "Nur lokale Daten (NFO, Bilder im Ordner)"]], o.agent,
+        "TMDB liefert Poster, Hintergründe, Beschreibungen, Bewertungen und Altersfreigaben. Dafür ist ein TMDB-API-Key in den Einstellungen nötig.") : ""}
+      ${sel("o_visibility", "Sichtbarkeit", [["all", "In der Startseite und globaler Suche"], ["search", "Nur in der globalen Suche"], ["hidden", "Aus Startseite und Suche ausschließen"]], o.visibility,
+        "Schränke ein, wo Inhalte dieser Mediathek erscheinen sollen.")}
+      ${t === "music" ? chk("o_book", "Hörbuch-Modus", o.audiobook ?? st.icon === "book", "Wiedergabe als Hörbuch: Kapitel, Abspieltempo, Sleep-Timer, 15 s zurück / 10 s vor, und der Fortschritt wird gespeichert (Weiterhören auf jedem Gerät). Ohne Auswahl gilt er automatisch bei Mediatheken mit dem Symbol „Buch“.") : ""}
+      ${t === "movie" ? chk("o_trailers", "Filmtrailer aktivieren", o.trailers, "In dieser Mediathek dürfen Trailer vor Filmen abgespielt werden (lokale Datei „Filmname-trailer.mp4“ oder Ordner „Trailers“ neben dem Film).") : ""}
+      ${t === "movie" || t === "tv" ? sel("o_country", "Land der Altersfreigaben", RATING_COUNTRIES, o.rating_country,
+        "Dies bestimmt, welche Altersfreigaben benutzt werden. Nach dem Ändern werden die Metadaten neu geladen.") : ""}
+      ${chk("o_auto", "Automatisch aktualisieren", o.auto_scan, "Die Mediathek wird beim Start und regelmäßig nach neuen Dateien durchsucht.")}
+        ${chk("o_opt", "Automatisch optimieren", o.auto_optimize !== false, "Dateien, die ein Gerät nicht direkt abspielen kann, werden nachts in eine optimierte Version (TV 1080p) umgewandelt.")}
+        ${chk("o_upload", "Hochladen erlauben", st.allow_upload, "Diese Mediathek steht unter „Hochladen“ als Ziel zur Auswahl (für Admins; andere Benutzer laden in die Mediathek, die ihnen zugewiesen ist).")}</div>`;
+    const bind = (id, key, fn = el => el.value) => { const el = $("#" + id, m); if (el) el.onchange = () => o[key] = fn(el); };
+    bind("o_scanner", "scanner"); bind("o_agent", "agent"); bind("o_visibility", "visibility"); bind("o_country", "rating_country");
+    bind("o_trailers", "trailers", el => el.checked); bind("o_auto", "auto_scan", el => el.checked); bind("o_opt", "auto_optimize", el => el.checked);
+    bind("o_book", "audiobook", el => el.checked);
+    { const up = $("#o_upload", m); if (up) up.onchange = () => st.allow_upload = up.checked; }
+  };
+
+  const save = async () => {
+    err.textContent = "";
+    content.querySelectorAll("[data-pi]").forEach(inp => { const i = +inp.dataset.pi, v = inp.value.trim(); if (v) { if (i >= st.folders.length) st.folders.push(v); else st.folders[i] = v; } });
+    st.folders = [...new Set(st.folders.filter(Boolean))];
+    if (!st.type) { st.step = IDX.general; render(); err.textContent = "Bitte einen Typ wählen"; return; }
+    if (!st.name.trim()) { st.step = IDX.general; render(); err.textContent = "Bitte einen Namen eingeben"; return; }
+    if (!st.folders.length) { st.step = IDX.general; render(); err.textContent = "Bitte einen Pfad angeben"; return; }
+    if (edit && st.type !== lib.type && !confirm("Typ ändern? Alle Einträge werden entfernt und neu eingelesen (Dateien bleiben erhalten).")) return;
+    next.disabled = true;
+    try {
+      const body = {name: st.name, type: st.type, folders: st.folders, language: st.language, options: st.options, icon: st.icon || null, allow_upload: st.allow_upload};
+      if (edit) await api(`/libraries/${lib.id}`, {method: "PUT", body}); else await api("/libraries", {method: "POST", body});
+      close();
+      if (opts.onSaved) opts.onSaved(); else location.reload();
+    } catch (e) { err.textContent = e.message; next.disabled = false; }
+  };
+  const render = async () => {
+    m.querySelectorAll(".lsteps a").forEach(a => { const i = +a.dataset.step; a.classList.toggle("on", i === st.step); a.classList.toggle("off", !reachable(i)); });
+    back.hidden = edit || st.step === 0;
+    back.onclick = () => { st.step -= 1; render(); };
+    if (edit) { next.textContent = "Änderungen speichern"; next.disabled = !st.type || !st.folders.length; next.onclick = save; }
+    else if (st.step === IDX.source) { next.textContent = "Weiter"; next.disabled = !st.source; next.onclick = () => { st.step = IDX.general; render(); }; }
+    else { next.textContent = "Mediathek hinzufügen"; next.disabled = !st.type || !st.folders.length; next.onclick = save; }
+    try {
+      if (!edit && st.step === IDX.source) await viewSource();
+      else if (st.step === IDX.general) viewGeneral();
+      else viewAdvanced();
+    } catch (e) { content.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+  };
+  m.querySelectorAll(".lsteps a").forEach(a => a.onclick = () => { const i = +a.dataset.step; if (reachable(i)) { st.step = i; err.textContent = ""; render(); } });
+  content.innerHTML = "<p class='muted'>Lade…</p>";
+  api("/libraries/meta").then(x => { meta = x; render(); }).catch(e => content.innerHTML = `<p class="bad">${esc(e.message)}</p>`);
+}
+
+// ---------------------------------------------------------------- base folder: assign subfolders to library types
+
+function assignDialog(path, opts = {}) {
+  const m = document.createElement("div"); m.className = "modal libmodal";
+  m.innerHTML = `<div class="lbox abox" role="dialog" aria-modal="true">
+    <div class="lhead">${ICON.folder}<h2>Unterordner zuordnen</h2><button class="lx" title="Schließen">✕</button></div>
+    <div class="acontent"><p class="lq">Lege fest, was in den Unterordnern liegt. Für jeden zugeordneten Ordner entsteht eine eigene Mediathek.</p>
+      <div class="row apath"><button class="aup" title="Eine Ebene höher">▲</button><code class="acur"></code></div><div class="alist"></div></div>
+    <div class="lfoot"><span class="lerr bad"></span><button class="lcancel">Abbrechen</button><button class="primary asave">Mediatheken anlegen</button></div></div>`;
+  document.body.appendChild(m);
+  const list = $(".alist", m), save = $(".asave", m), err = $(".lerr", m);
+  const choice = {};   // path -> {type, name}
+  let view = null;
+  const close = (saved) => { m.remove(); if (saved && opts.onSaved) opts.onSaved(); else if (!saved && opts.onCancel) opts.onCancel(); };
+  $(".lx", m).onclick = () => close(false); $(".lcancel", m).onclick = () => close(false);
+  const count = () => Object.values(choice).filter(c => c.type).length;
+  const updateBtn = () => { const n = count(); save.disabled = !n; save.textContent = n ? `${n} ${n === 1 ? "Mediathek" : "Mediatheken"} anlegen` : "Mediatheken anlegen"; };
+  const opt = (v, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${v ? LIB_TYPES[v] : "Nicht verwenden"}</option>`;
+  const load = async (p) => {
+    list.innerHTML = "<p class='muted'>Lade…</p>"; err.textContent = "";
+    try { view = await api(`/folders/assign?path=${encodeURIComponent(p)}`); } catch (e) { list.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+    $(".acur", m).textContent = view.path + (view.share ? `  (Freigabe ${view.share.name})` : "");
+    $(".aup", m).disabled = !view.parent || (view.share && view.path === view.share.mount_point);
+    list.innerHTML = (view.self_library ? `<p class="hint">Dieser Ordner selbst ist schon die Mediathek „${esc(view.self_library.name)}“.</p>` : "")
+      + (view.dirs.map((d, i) => {
+        if (d.library) return `<div class="arow done">${ICON.folder}<span class="aname">${esc(d.name)}</span><span class="ahint">Mediathek „${esc(d.library.name)}“ · ${LIB_TYPES[d.library.type]}</span></div>`;
+        const c = choice[d.path] || (choice[d.path] = {type: d.suggested || "", name: d.name});
+        return `<div class="arow" data-i="${i}">${ICON.folder}<span class="aname">${d.has_subdirs ? `<a href="#" class="aopen" title="Unterordner anzeigen">${esc(d.name)} ›</a>` : esc(d.name)}</span>
+          <select class="atype">${["", ...Object.keys(LIB_TYPES)].map(v => opt(v, c.type)).join("")}</select>
+          <input class="alname" value="${esc(c.name)}" placeholder="Name der Mediathek" ${c.type ? "" : "disabled"}></div>`;
+      }).join("") || "<p class='muted'>Keine Unterordner.</p>");
+    list.querySelectorAll(".arow[data-i]").forEach(row => {
+      const d = view.dirs[+row.dataset.i], c = choice[d.path];
+      const sel = $(".atype", row), nm = $(".alname", row);
+      sel.onchange = () => { c.type = sel.value; nm.disabled = !c.type; updateBtn(); };
+      nm.oninput = () => c.name = nm.value;
+      const o = $(".aopen", row); if (o) o.onclick = e => { e.preventDefault(); load(d.path); };
+    });
+    updateBtn();
+  };
+  $(".aup", m).onclick = () => view && view.parent && load(view.parent);
+  save.onclick = async () => {
+    const assignments = Object.entries(choice).filter(([, c]) => c.type).map(([path, c]) => ({path, type: c.type, name: c.name}));
+    save.disabled = true;
+    try {
+      const r = await api("/folders/assign", {method: "POST", body: {assignments}});
+      close(true);
+      if (!opts.onSaved) alert(`${r.created.length} Mediatheken angelegt, der Scan läuft.`);
+    } catch (e) { err.textContent = e.message; save.disabled = false; }
+  };
+  load(path);
+}
+
+
+// ---------------------------------------------------------------- server setup wizard
+
+const DEVICES_SVG = `<svg viewBox="0 0 260 170" class="devices" aria-hidden="true" fill="none" stroke="#cfd2d6" stroke-width="2">
+  <rect x="22" y="6" width="34" height="58" rx="5"/><path d="M34 12h10M37 58h4"/><path d="M34 28l8 7-8 7" stroke="var(--accent)" stroke-width="4"/>
+  <rect x="6" y="96" width="92" height="66" rx="5"/><rect x="18" y="104" width="68" height="50"/><path d="M45 118l10 11-10 11" stroke="var(--accent)" stroke-width="5"/>
+  <rect x="122" y="40" width="132" height="86" rx="3"/><rect x="128" y="46" width="120" height="74"/><path d="M168 130h40v6h-40z"/><path d="M180 66l16 17-16 17" stroke="var(--accent)" stroke-width="6"/></svg>`;
+
+function wizardFrame(app, title, stepIdx, labels) {
+  app.innerHTML = `<div class="wbox"><img src="/static/logo.svg?v=4" alt="" class="wlogo"><h1>${esc(title)}</h1>
+    ${labels ? `<div class="wsteps"><div class="wbar"><i style="width:${(stepIdx + 1) / labels.length * 100}%"></i></div>${labels.map((l, i) => `<span class="${i === stepIdx ? "on" : ""}">${l}</span>`).join("")}</div>` : ""}
+    <div class="wcontent"></div><div class="wfoot"></div></div>`;
+  return [$(".wcontent", app), $(".wfoot", app)];
+}
+
+async function serverWizard(app) {
+  const labels = ["Name", "Metadaten", "Mediathek", "Fertig"];
+  const el = $("#app");
+  const st = {step: 0, name: LATERNA.server === "Laterna" ? "" : LATERNA.server, remote: el.dataset.remote === "1", url: el.dataset.publicUrl || ""};
+  const finish = async (target) => {
+    await api("/setup/done", {method: "POST"});
+    location.href = target || (LATERNA.prefs.web_setup_done ? "/" : "/setup/web");
+  };
+  $("#wizclose").onclick = () => finish("/");
+  let installEvt = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  const render = async () => {
+    const [c, f] = wizardFrame(app, "Servereinrichtung", st.step, labels);
+    if (st.step === 0) {
+      c.innerHTML = `<p class="wtext">Gib deinem Server einen benutzerfreundlichen Namen, damit er in Laterna und im Netzwerk einfach identifiziert werden kann.</p>
+        <input id="wname" class="winput" value="${esc(st.name)}" placeholder="z. B. Wohnzimmer-Server" maxlength="60">
+        <label class="wcheck"><input type="checkbox" id="wremote" ${st.remote ? "checked" : ""}> Erlaube mir Zugriff auf meine Medien von außerhalb meines Heimnetzwerkes</label>
+        <p class="wtext muted">Laterna beantwortet dann auch Anfragen aus dem Internet. Damit das klappt, brauchst du eine Portweiterleitung im Router oder einen Reverse Proxy mit HTTPS. Ohne Haken ist Laterna nur im Heimnetz und per VPN erreichbar. Bedenke: dieser Computer muss eingeschaltet sein, damit du auf deine Medien zugreifen kannst.</p>
+        <div id="wurlbox" ${st.remote ? "" : "hidden"}><label class="wlabel">Öffentliche Adresse (optional, für Einladungslinks und die Anmeldung mit Google/Apple)</label>
+        <input id="wurl" class="winput" value="${esc(st.url)}" placeholder="https://laterna.deine-domain.at"></div>
+        <p class="bad" id="werr"></p>`;
+      f.innerHTML = `<button class="primary" id="wnext">Weiter</button>`;
+      const n = $("#wname", c); n.focus();
+      $("#wremote", c).onchange = e => { st.remote = e.target.checked; $("#wurlbox", c).hidden = !st.remote; };
+      $("#wnext", f).onclick = async () => {
+        st.name = n.value.trim(); st.url = $("#wurl", c).value.trim();
+        try { await api("/setup/server", {method: "POST", body: {server_name: st.name, remote_access: st.remote, public_url: st.url}}); st.step = 1; render(); }
+        catch (e) { $("#werr", c).textContent = e.message; }
+      };
+      n.onkeydown = e => { if (e.key === "Enter") $("#wnext", f).click(); };
+    } else if (st.step === 1) {
+      // TMDB: posters, descriptions, cast - the key is free, without it Laterna only shows stills from the videos
+      const cur = await api("/settings");
+      c.innerHTML = `<h3 class="wh">Poster und Beschreibungen</h3>
+        <p class="wtext">Laterna holt Poster, Beschreibungen, Besetzung und Trailer von <b>The Movie Database (TMDB)</b>. Dafür brauchst du einen kostenlosen API-Key:</p>
+        <ol class="wtext"><li>Auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> ein Konto anlegen.</li>
+          <li>Unter <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen › API</a> einen Key anfordern (Zweck: privat).</li>
+          <li>Den „API-Schlüssel“ oder das „API-Lesezugriffstoken“ hier einfügen.</li></ol>
+        <input id="wtmdb" class="winput secret" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore
+          placeholder="${cur.tmdb_active ? (cur.tmdb_api_key_env ? "per Umgebungsvariable gesetzt – leer lassen = unverändert" : "gespeichert – leer lassen = unverändert") : "TMDB-API-Key"}">
+        <p class="wtext muted">Ohne Key funktioniert Laterna auch, zeigt dann aber nur Standbilder aus den Videos. Du kannst ihn jederzeit unter Einstellungen › Metadaten &amp; Dienste nachtragen, dort lassen sich auch Sonarr, Radarr und Co. verbinden.</p>
+        <p id="wtmsg"></p>`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">${cur.tmdb_active ? "Weiter" : "Weiter ohne Key"}</button>`;
+      const inp = $("#wtmdb", c), msg = $("#wtmsg", c), next = $("#wnext", f);
+      inp.oninput = () => { next.textContent = inp.value.trim() || cur.tmdb_active ? "Weiter" : "Weiter ohne Key"; msg.textContent = ""; };
+      inp.onkeydown = e => { if (e.key === "Enter") next.click(); };
+      $("#wback", f).onclick = () => { st.step = 0; render(); };
+      next.onclick = async () => {
+        const key = inp.value.trim();
+        if (key) {
+          next.disabled = true; msg.className = "hint"; msg.textContent = "Prüfe Key bei TMDB…";
+          const t = await api("/settings/tmdb-test", {method: "POST", body: {api_key: key}}).catch(e => ({ok: false, error: e.message}));
+          next.disabled = false;
+          if (!t.ok) { msg.className = "bad"; msg.textContent = t.error || "Key ungültig"; return; }
+          await api("/settings", {method: "POST", body: {tmdb_api_key: key}});
+        }
+        st.step = 2; render();
+      };
+    } else if (st.step === 2) {
+      const libs = await api("/libraries");
+      c.innerHTML = `<h3 class="wh">Organisiere deine Medien</h3>
+        <p class="wtext">Laterna organisiert deine Medien in Mediatheken. Du kannst beliebig viele Mediatheken hinzufügen, z. B. auch mehrere Mediatheken des gleichen Typs.</p>
+        <div class="wlibs">${libs.map(l => `<div class="wlib"><span class="wlibico">${ICON[l.icon] || ICON[l.type]}</span><div class="wlibtext"><b>${esc(l.name)}</b><span>${LIB_TYPES[l.type]} · ${l.folders.map(esc).join(", ")}</span></div>
+          <button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button data-del="${l.id}" title="Entfernen">✕</button></div>`).join("")}</div>
+        <p style="text-align:center"><button id="waddlib" class="wsecondary">Mediathek hinzufügen</button></p>`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Weiter</button>`;
+      $("#waddlib", c).onclick = () => libraryDialog(null, {onSaved: render});
+      c.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
+      c.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek entfernen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
+      $("#wback", f).onclick = () => { st.step = 1; render(); };
+      $("#wnext", f).onclick = () => { st.step = 3; render(); };
+    } else {
+      c.innerHTML = `<div class="wdone">${DEVICES_SVG}<button class="wsecondary" id="winstall">Laterna als App installieren</button></div>
+        <p class="wtext">Fast fertig! Dein Laterna-Server ist gerade eifrig dabei, deine Mediendateien zu durchschauen, um sie bestmöglich präsentieren zu können. Öffne Laterna auf deinen Lieblingsgeräten im Browser oder installiere es als App und streame überall!</p>
+        <p class="hint" id="wscan"></p><div id="winstallhelp" class="wtext muted" hidden></div>`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Fertig</button>`;
+      $("#winstall", c).onclick = async () => {
+        if (installEvt) { installEvt.prompt(); return; }
+        const help = $("#winstallhelp", c); help.hidden = false;
+        help.innerHTML = location.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(location.hostname)
+          ? "Browser bieten die Installation nur über HTTPS an. Öffne Laterna über deine öffentliche HTTPS-Adresse, oder lege auf Handy und Tablet über das Teilen-Menü ein Lesezeichen auf dem Startbildschirm an."
+          : "Chrome/Edge: Symbol „App installieren“ rechts in der Adressleiste. iPhone/iPad (Safari): Teilen › „Zum Home-Bildschirm“. Android: Menü › „App installieren“.";
+      };
+      const poll = async () => { try { const s = await api("/scan/status"); const w = $("#wscan"); if (!w) return; w.textContent = s.running ? `Scan läuft: ${s.library || ""} ${s.progress ? "· " + s.progress : ""}` : ""; setTimeout(poll, 3000); } catch {} };
+      poll();
+      $("#wback", f).onclick = () => { st.step = 2; render(); };
+      $("#wnext", f).onclick = () => finish();
+    }
+  };
+  render();
+}
+
+// ---------------------------------------------------------------- per-user web setup (sidebar)
+
+async function webSetup(app) {
+  const libs = await api("/libraries");
+  const hidden = new Set(LATERNA.prefs.hidden_nav || []);
+  const entries = [["watchlist", "Merkliste", ICON.bookmark], ...libs.map(l => ["lib:" + l.id, l.name, ICON[l.icon] || ICON[l.type]])];
+  app.innerHTML = `<div class="websetup"><div class="wsleft">
+      <label class="wsrow head"><span>Angeheftete Medienquellen</span><input type="checkbox" id="wsall"></label>
+      ${entries.map(([k, label, ico]) => `<label class="wsrow"><span class="wsico">${ico}</span><b>${esc(label)}</b><input type="checkbox" data-k="${esc(k)}" ${hidden.has(k) ? "" : "checked"}></label>`).join("")}
+    </div><div class="wsright"><div class="kicker">${esc(LATERNA.server)} Web-Einrichtung</div><h2>Medien individualisieren</h2>
+      <p>Wähle die Elemente aus, die in deiner seitlichen Navigationsleiste erscheinen sollen. (Dies kann später jederzeit einfach geändert und ergänzt werden.)</p>
+      <button class="primary wsdone" id="wsdone">Einrichtung abschließen</button></div></div>`;
+  const boxes = [...app.querySelectorAll("[data-k]")], all = $("#wsall");
+  const sync = () => { const n = boxes.filter(b => b.checked).length; all.checked = n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; };
+  boxes.forEach(b => b.onchange = sync); all.onchange = () => { boxes.forEach(b => b.checked = all.checked); sync(); }; sync();
+  const done = async () => {
+    await api("/me/prefs", {method: "PUT", body: {web_setup_done: true, hidden_nav: boxes.filter(b => !b.checked).map(b => b.dataset.k)}});
+    location.href = "/";
+  };
+  $("#wsdone").onclick = done; $("#wizclose").onclick = done;
+}
+
+// ---------------------------------------------------------------- "share your watch history" prompt
+
+function historyPrompt(hero) {
+  const pick = (hero || []).find(h => h.backdrop_url || h.poster_url) || (hero || [])[0];
+  const me = (LATERNA.user.username || "").split("@")[0];
+  const m = document.createElement("div"); m.className = "modal histmodal";
+  m.innerHTML = `<div class="hbox"><button class="hx" title="Schließen">✕</button>
+    <h2>Teile deinen Abspielverlauf</h2>
+    <p>Haben die anderen auf diesem Server den selben Geschmack wie du in puncto Filme und Serien? Teilt euren Abspielverlauf und findet es heraus!</p>
+    <div class="hsel"><span>Mein Abspielverlauf</span><select id="hvis"><option value="users">👥 Alle Benutzer dieses Servers</option><option value="private">🔒 Privat</option></select></div>
+    <div class="hdemo">
+      ${pick ? `<div class="hposter" style="background-image:url('${pick.poster_url || pick.thumb_url}')"></div>` : ""}
+      <div class="hcard c1"><span class="avatar">${esc(me.slice(0, 1).toUpperCase())}</span><div><b>${esc(me)}</b> hat gesehen<br><small>${pick ? esc(pick.title) : "Ein Film"}</small></div><i>✓</i></div>
+      <div class="hcard c2"><div>Auf der Detailseite steht dann<br><b>„Gesehen von ${esc(me)}“</b></div></div>
+    </div>
+    <div class="hfoot"><p>Deine Einstellung gilt, bis du sie änderst. Du kannst sie jederzeit unter Einstellungen › Konto widerrufen. Geteilt wird nur, was du gesehen hast, nicht deine Suche oder Merkliste.</p><button class="primary" id="hok">Akzeptieren</button></div></div>`;
+  document.body.appendChild(m);
+  const save = async vis => { try { await api("/me/prefs", {method: "PUT", body: {history_visibility: vis, history_prompt_done: true}}); LATERNA.prefs.history_prompt_done = true; LATERNA.prefs.history_visibility = vis; } catch {} m.remove(); };
+  $("#hok", m).onclick = () => save($("#hvis", m).value);
+  $(".hx", m).onclick = () => save("private");
+}
+
+// ---------------------------------------------------------------- music
+
+function fmtClock(s) { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); }
+const trackEntry = (t, album, artist) => ({id: t.id, title: t.title, duration: t.duration, direct: t.direct_audio !== false,
+  album: album ? album.title : "", albumId: album ? album.id : t.parent_id, artist: artist ? artist.title : "", cover: album ? `/api/items/${album.id}/image/${album.has_poster ? "poster" : "thumb"}` : null,
+  book: !!(album && album.library && album.library.audiobook), chapters: t.chapters || []});
+
+// audiobooks: where to continue = the part in progress, else the first one not finished yet (all finished: from the start)
+function bookResume(tracks) {
+  const i = tracks.findIndex(t => t.progress && !t.progress.watched && t.progress.position > 0);
+  if (i >= 0) return {index: i, time: tracks[i].progress.position};
+  const j = tracks.findIndex(t => !(t.progress && t.progress.watched));
+  return {index: j >= 0 ? j : 0, time: 0};
+}
+
+async function musicPage(app, it) {
+  const book = !!(it.library && it.library.audiobook);
+  if (it.type === "artist") {
+    const albums = it.children || [];
+    const cover = it.has_poster ? it.poster_url : it.thumb_url;
+    app.innerHTML = `<div class="mhero"><div class="mcover round">${cover ? `<img src="${cover}" alt="" onerror="this.remove()">` : ""}<span>${typeIcon("artist")}</span></div>
+      <div class="mmeta"><div class="kicker">${book ? "Autor" : "Künstler"}</div><h1>${esc(it.title)}</h1><p class="muted">${albums.length} ${book ? (albums.length === 1 ? "Hörbuch" : "Hörbücher") : albums.length === 1 ? "Album" : "Alben"}</p>
+      ${missingBlock(it.incomplete_detail)}
+      ${book ? "" : `<div class="row"><button class="primary" id="playall">${ICON.play} Alle abspielen</button><button id="shuffle">🔀 Zufällig</button></div>`}</div></div>
+      <h2>${book ? "Hörbücher" : "Alben"}</h2><div class="grid">${albums.map(a => card(a)).join("")}</div>`;
+    if (book) return;
+    const loadAll = async () => {
+      const out = [];
+      for (const a of albums) { const full = await api(`/items/${a.id}`); out.push(...full.children.filter(c => c.type === "track").map(t => trackEntry(t, full, it))); }
+      return out;
+    };
+    $("#playall").onclick = async () => AudioPlayer.play(await loadAll(), 0);
+    $("#shuffle").onclick = async () => { const q = await loadAll(); q.sort(() => Math.random() - .5); AudioPlayer.play(q, 0); };
+    return;
+  }
+  const tracks = (it.children || []).filter(c => c.type === "track");
+  const artist = it.parent;
+  const total = tracks.reduce((a, t) => a + (t.duration || 0), 0);
+  const discs = new Set(tracks.map(t => t.season_number || 1));
+  const cover = it.has_poster ? it.poster_url : it.thumb_url;
+  const queue = tracks.map(t => trackEntry(t, it, artist));
+  const resume = book ? bookResume(tracks) : null;
+  const resumeLabel = resume && (resume.time > 0 || resume.index > 0)
+    ? `Weiterhören <small>(${tracks.length > 1 ? `Teil ${resume.index + 1} · ` : ""}${fmtClock(resume.time)})</small>` : "Abspielen";
+  // a single file with chapter marks (m4b): list the chapters instead of the one track
+  const chapterView = book && tracks.length === 1 && (tracks[0].chapters || []).length > 1;
+  let lastDisc = null;
+  const trackRow = (t, i) => {
+    const d = t.season_number || 1; const head = discs.size > 1 && d !== lastDisc ? `<div class="disc">CD ${d}</div>` : ""; lastDisc = d;
+    const p = t.progress, pct = book && p && !p.watched && t.duration ? Math.min(100, p.position / t.duration * 100) : 0;
+    const state = book && p && p.watched ? `<span class="tdone" title="Gehört">✓</span>` : pct ? `<span class="tbar"><i style="width:${pct}%"></i></span>` : "";
+    return `${head}<div class="track" data-i="${i}" data-id="${t.id}"><span class="tnum">${t.episode_number || i + 1}</span><span class="tplay">${ICON.play}</span><span class="ttitle">${esc(t.title)}</span>${state}<span class="tdur">${fmtClock(t.duration)}</span></div>`;
+  };
+  const chapterRows = () => {
+    const t = tracks[0], ch = t.chapters, at = t.progress && !t.progress.watched ? t.progress.position : -1;
+    return ch.map((c, k) => {
+      const end = k + 1 < ch.length ? ch[k + 1].start : t.duration || c.start;
+      const state = t.progress && t.progress.watched || at >= end ? `<span class="tdone" title="Gehört">✓</span>` : at >= c.start ? `<span class="tbar"><i style="width:${Math.min(100, (at - c.start) / Math.max(1, end - c.start) * 100)}%"></i></span>` : "";
+      return `<div class="track chapter" data-start="${c.start}"><span class="tnum">${k + 1}</span><span class="tplay">${ICON.play}</span><span class="ttitle">${esc(c.title || "Kapitel " + (k + 1))}</span>${state}<span class="tdur">${fmtClock(end - c.start)}</span></div>`;
+    }).join("");
+  };
+  app.innerHTML = `<div class="mhero"><div class="mcover">${cover ? `<img src="${cover}" alt="" onerror="this.remove()">` : ""}<span>${typeIcon("album")}</span></div>
+    <div class="mmeta"><div class="kicker">${book ? "Hörbuch" : "Album"}</div><h1>${esc(it.title)}</h1>
+    <p>${artist ? `${book ? "von " : ""}<a href="/item/${artist.id}" class="mlink">${esc(artist.title)}</a>` : ""}${it.year ? " · " + it.year : ""}${it.genres ? " · " + esc(it.genres) : ""}</p>
+    ${missingBlock(it.incomplete_detail)}
+    <p class="muted">${chapterView ? tracks[0].chapters.length + " Kapitel" : tracks.length + (book ? (tracks.length === 1 ? " Teil" : " Teile") : " Titel")} · ${fmtDur(total)}</p>
+    <div class="row"><button class="primary" id="playall">${ICON.play} ${book ? resumeLabel : "Abspielen"}</button>${book ? (resumeLabel !== "Abspielen" ? `<button id="fromstart">⟲ Von vorne</button>` : "") : `<button id="shuffle">🔀 Zufällig</button>`}</div></div></div>
+    <div class="tracks">${chapterView ? chapterRows() : tracks.map(trackRow).join("")}</div>`;
+  if (chapterView) app.querySelectorAll(".track.chapter").forEach(el => el.onclick = () => AudioPlayer.play(queue, 0, +el.dataset.start));
+  else app.querySelectorAll(".track").forEach(el => el.onclick = () => {
+    const i = +el.dataset.i, p = tracks[i].progress;
+    AudioPlayer.play(queue, i, book && p && !p.watched ? p.position : 0);
+  });
+  $("#playall").onclick = () => book ? AudioPlayer.play(queue, resume.index, resume.time) : AudioPlayer.play(queue, 0);
+  if ($("#fromstart")) $("#fromstart").onclick = () => AudioPlayer.play(queue, 0, 0);
+  if ($("#shuffle")) $("#shuffle").onclick = () => AudioPlayer.play([...queue].sort(() => Math.random() - .5), 0);
+  AudioPlayer.highlight();
+}
+
+// Global audio player bar; the queue survives page changes (sessionStorage) and resumes where it was.
+// Audiobooks (library option) get chapters, speed, sleep timer, 15 s back / 10 s forward and server-side progress.
+const AudioPlayer = (() => {
+  const KEY = "laterna.audio";
+  const RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  let st = null, el = null, bar = null, offset = 0, saveTimer = null, ticks = 0;
+  let sleep = null;   // {mode: "min", until} | {mode: "chapter", chap, track} | {mode: "track", track}
+  const cur = () => st && st.queue[st.index];
+  const pos = () => offset + (el ? el.currentTime || 0 : 0);
+  const isBook = () => !!(cur() && cur().book);
+  const rate = () => +localStorage.getItem("laterna.bookRate") || 1;
+  const persist = () => { if (st) sessionStorage.setItem(KEY, JSON.stringify({...st, time: pos(), playing: el && !el.paused})); };
+  const src = (t, start = 0) => `/api/items/${t.id}/audio${start > 0 ? "?start=" + start.toFixed(1) : ""}`;
+  const q = s => bar.querySelector(s);
+  // chapters of the current file (m4b); a chapter ends where the next one starts
+  const chaps = () => (isBook() && cur().chapters) || [];
+  const chapAt = (t = pos()) => { const c = chaps(); let i = -1; for (let k = 0; k < c.length; k++) if (c[k].start <= t + 0.5) i = k; return i; };
+  const chapEnd = i => { const c = chaps(); return i + 1 < c.length ? c[i + 1].start : dur(); };
+  function report(watched = false) {
+    const t = cur(); if (!t || !t.book || !el) return;
+    const body = {position: watched ? dur() : pos(), duration: dur(), watched};
+    fetch(`/api/items/${t.id}/progress`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), keepalive: true}).catch(() => {});
+  }
+  function ensure() {
+    if (bar) return;
+    el = document.createElement("audio"); el.preload = "auto";
+    bar = document.createElement("div"); bar.className = "abar";
+    bar.innerHTML = `<a class="acover" href="#"><img alt=""></a><div class="ainfo"><b class="atitle"></b><span class="asub"></span></div>
+      <div class="actrl"><button class="aprev" title="Zurück">⏮</button><button class="aback" title="15 Sekunden zurück" hidden>↺15</button><button class="aplay" title="Play/Pause">▶</button><button class="afwd" title="10 Sekunden vor" hidden>10↻</button><button class="anext" title="Weiter">⏭</button></div>
+      <div class="aseek"><span class="acur">0:00</span><input type="range" min="0" max="1000" value="0" class="arange"><span class="adur">0:00</span></div>
+      <div class="abook" hidden><button class="achap" title="Kapitel">☰</button>
+        <select class="arate" title="Abspieltempo">${RATES.map(r => `<option value="${r}">${String(r).replace(".", ",")}×</option>`).join("")}</select>
+        <select class="asleep" title="Sleep-Timer"><option value="">💤 Aus</option><option value="15">15 Min.</option><option value="30">30 Min.</option><option value="45">45 Min.</option><option value="60">60 Min.</option><option value="90">90 Min.</option><option value="chapter">Kapitelende</option><option value="track">Ende des Teils</option></select>
+        <span class="asleepinfo"></span></div>
+      <div class="achaplist" hidden></div>
+      <input type="range" min="0" max="100" class="avol" title="Lautstärke"><button class="aclose" title="Schließen">✕</button>`;
+    document.body.appendChild(bar); document.body.appendChild(el); document.body.classList.add("hasabar");
+    q(".aplay").onclick = () => el.paused ? el.play().catch(() => {}) : el.pause();
+    q(".aprev").onclick = prev;
+    q(".anext").onclick = next;
+    q(".aback").onclick = () => seek(Math.max(0, pos() - 15));
+    q(".afwd").onclick = () => seek(Math.min(dur() || pos() + 10, pos() + 10));
+    q(".aclose").onclick = stop;
+    const vol = q(".avol"); vol.value = Math.round((+localStorage.getItem("laterna.volume") || 0.8) * 100);
+    el.volume = vol.value / 100; vol.oninput = () => { el.volume = vol.value / 100; localStorage.setItem("laterna.volume", el.volume); };
+    const range = q(".arange"); let dragging = false;
+    range.oninput = () => { dragging = true; q(".acur").textContent = fmtClock(range.value / 1000 * dur()); };
+    range.onchange = () => { dragging = false; seek(range.value / 1000 * dur()); };
+    el.ontimeupdate = () => {
+      if (!dragging && dur()) range.value = Math.round(pos() / dur() * 1000);
+      q(".acur").textContent = fmtClock(pos());
+      if (isBook()) { showSub(); checkSleep(); }
+    };
+    el.onplay = el.onpause = () => { q(".aplay").textContent = el.paused ? "▶" : "⏸"; if (el.paused) report(); persist(); highlight(); };
+    el.onended = () => {
+      if (isBook()) report(true);
+      if (sleep && (sleep.mode === "track" || sleep.mode === "chapter")) { clearSleep(); persist(); return; }   // stop after this part
+      go(st.index + 1, true);
+    };
+    el.onerror = () => { q(".asub").textContent = "Wiedergabe fehlgeschlagen"; };
+    const sel = q(".arate");
+    sel.onchange = () => { localStorage.setItem("laterna.bookRate", sel.value); applyRate(); };
+    q(".asleep").onchange = e => setSleep(e.target.value);
+    q(".achap").onclick = e => { e.stopPropagation(); toggleChapters(); };
+    document.addEventListener("click", e => { if (bar && !q(".achaplist").hidden && !e.target.closest(".achaplist")) q(".achaplist").hidden = true; });
+    saveTimer = setInterval(() => { persist(); if (isBook() && !el.paused && ++ticks % 2 === 0) report(); if (sleep) showSleep(); }, 5000);
+    window.addEventListener("beforeunload", () => { persist(); if (isBook() && !el.paused) report(); });
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.setActionHandler("previoustrack", prev);
+      navigator.mediaSession.setActionHandler("nexttrack", next);
+      try {
+        navigator.mediaSession.setActionHandler("seekbackward", () => seek(Math.max(0, pos() - 15)));
+        navigator.mediaSession.setActionHandler("seekforward", () => seek(pos() + 10));
+      } catch {}
+    }
+  }
+  const dur = () => (cur() && cur().duration) || (el && isFinite(el.duration) ? el.duration : 0);
+  function applyRate() { const r = isBook() ? rate() : 1; el.defaultPlaybackRate = r; el.playbackRate = r; }
+  function seek(t) {
+    const tr = cur(); if (!tr) return;
+    if (tr.direct) { el.currentTime = t; return; }
+    offset = t; const playing = !el.paused; el.src = src(tr, t); applyRate(); if (playing) el.play().catch(() => {});   // transcoded: restart at position
+  }
+  // ⏮ / ⏭: with chapters they move between chapters (and on to the previous/next part at the edges)
+  function prev() {
+    const c = chaps();
+    if (c.length > 1) {
+      const i = chapAt();
+      if (i >= 0 && pos() - c[i].start > 4) return seek(c[i].start);
+      if (i > 0) return seek(c[i - 1].start);
+    }
+    if (pos() > 4) return seek(0);
+    go(st.index - 1);
+  }
+  function next() {
+    const c = chaps(), i = chapAt();
+    if (c.length > 1 && i + 1 < c.length) return seek(c[i + 1].start);
+    if (isBook()) report(true);
+    go(st.index + 1);
+  }
+  function showSub() {
+    const t = cur(), c = chaps(), i = chapAt();
+    const part = isBook() && st.queue.length > 1 ? `Teil ${st.index + 1}/${st.queue.length}` : "";
+    const chap = c.length > 1 && i >= 0 ? `Kapitel ${i + 1}/${c.length}${c[i].title ? ": " + c[i].title : ""}` : "";
+    const text = isBook() ? [t.artist, part, chap].filter(Boolean).join(" · ") : [t.artist, t.album].filter(Boolean).join(" · ");
+    if (q(".asub").textContent !== text) q(".asub").textContent = text;
+  }
+  function toggleChapters() {
+    const list = q(".achaplist"), c = chaps();
+    if (!list.hidden) { list.hidden = true; return; }
+    const i = chapAt();
+    const rows = c.length > 1 ? c.map((x, k) => `<button data-k="${k}" class="${k === i ? "on" : ""}"><span>${k + 1}</span><b>${esc(x.title || "Kapitel " + (k + 1))}</b><small>${fmtClock(x.start)}</small></button>`)
+      : st.queue.map((x, k) => `<button data-p="${k}" class="${k === st.index ? "on" : ""}"><span>${k + 1}</span><b>${esc(x.title)}</b><small>${fmtClock(x.duration)}</small></button>`);
+    list.innerHTML = `<div class="achead">${c.length > 1 ? "Kapitel" : "Teile"}</div>${rows.join("")}`;
+    list.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { seek(c[+b.dataset.k].start); list.hidden = true; });
+    list.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { report(); go(+b.dataset.p); list.hidden = true; });
+    list.hidden = false;
+    const on = list.querySelector(".on"); if (on) on.scrollIntoView({block: "center"});
+  }
+  // sleep timer: after N minutes, at the end of the chapter or at the end of the part
+  function setSleep(v) {
+    if (!v) return clearSleep();
+    if (v === "chapter" && chaps().length > 1) sleep = {mode: "chapter", chap: chapAt(), track: st.index};
+    else if (v === "chapter" || v === "track") sleep = {mode: "track", track: st.index};
+    else sleep = {mode: "min", until: Date.now() + +v * 60000};
+    showSleep();
+  }
+  function clearSleep() { sleep = null; if (bar) { q(".asleep").value = ""; q(".asleepinfo").textContent = ""; } }
+  function showSleep() {
+    if (!sleep) return;
+    q(".asleepinfo").textContent = sleep.mode === "min" ? Math.max(0, Math.ceil((sleep.until - Date.now()) / 60000)) + " Min." : "";
+    checkSleep();
+  }
+  function checkSleep() {
+    if (!sleep || el.paused) return;
+    const stopNow = sleep.mode === "min" ? Date.now() >= sleep.until
+      : sleep.mode === "chapter" ? st.index !== sleep.track || chapAt() > sleep.chap : st.index !== sleep.track;
+    if (!stopNow) return;
+    if (sleep.mode === "chapter" && st.index === sleep.track) { const s = chaps()[chapAt()]; if (s) seek(s.start); }   // continue later at the start of the next chapter
+    el.pause(); clearSleep();
+  }
+  function load(start = 0, autoplay = true) {
+    const t = cur(); if (!t) return stop();
+    ensure();
+    offset = t.direct ? 0 : start;
+    el.src = src(t, t.direct ? 0 : start);
+    applyRate();
+    if (t.direct && start > 0) el.addEventListener("loadedmetadata", () => { el.currentTime = start; }, {once: true});
+    q(".atitle").textContent = isBook() ? t.album || t.title : t.title;
+    showSub();
+    q(".adur").textContent = fmtClock(t.duration); q(".acover").href = `/item/${t.albumId}`;
+    q(".abook").hidden = q(".aback").hidden = q(".afwd").hidden = !isBook();
+    q(".arate").value = String(rate());
+    q(".achap").hidden = !(chaps().length > 1 || st.queue.length > 1);
+    q(".achaplist").hidden = true;
+    const img = q(".acover img"); img.style.visibility = ""; img.src = t.cover || ""; img.onerror = () => img.style.visibility = "hidden";
+    if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({title: isBook() ? t.album || t.title : t.title, artist: t.artist, album: isBook() ? t.title : t.album, artwork: t.cover ? [{src: t.cover}] : []});
+    if (autoplay) el.play().catch(() => { q(".aplay").textContent = "▶"; });
+    persist(); highlight();
+  }
+  function go(i, auto = false) {
+    if (!st) return;
+    if (i < 0) i = 0;
+    if (i >= st.queue.length) { if (auto) { el.pause(); persist(); } return; }
+    st.index = i; load(0);
+  }
+  function stop() {
+    if (el && isBook() && !el.paused) report();
+    if (el) { el.pause(); el.remove(); } if (bar) bar.remove(); clearInterval(saveTimer);
+    el = bar = null; st = null; sleep = null; sessionStorage.removeItem(KEY); document.body.classList.remove("hasabar"); highlight();
+  }
+  function highlight() {
+    document.querySelectorAll(".track").forEach(r => r.classList.toggle("playing", !!(st && cur() && +r.dataset.id === cur().id)));
+  }
+  function play(queue, index, start = 0) {
+    if (!queue.length) return;
+    if (el && isBook() && !el.paused) report();   // keep the position of what was playing before
+    st = {queue, index}; load(start || 0);
+  }
+  function restore() {
+    try {
+      const s = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (!s || !s.queue || !s.queue.length) return;
+      st = {queue: s.queue, index: s.index}; load(s.time || 0, !!s.playing);
+    } catch {}
+  }
+  return {play, restore, highlight};
+})();
+
+// ---------------------------------------------------------------- photos & folders
+
+async function folderPage(app, it) {
+  const children = it.children || [];
+  const crumbs = [it.library ? `<a href="/library/${it.library.id}">${esc(it.library.name)}</a>` : "", it.parent ? `<a href="/item/${it.parent.id}">${esc(it.parent.title)}</a>` : ""].filter(Boolean);
+  const photos = children.filter(c => c.type === "photo");
+  app.innerHTML = `<div class="toolbar"><div><div class="muted">${crumbs.join(" › ")}</div><h1>${esc(it.title)}</h1></div><span class="muted">${children.length} Einträge</span>
+    <span style="flex:1"></span>${photos.length ? `<button id="slideshow">▶ Diashow</button>` : ""}</div>
+    ${children.length ? `<div class="grid ${it.library && it.library.type === "other" ? "widegrid" : ""}">${children.map(c => card(c)).join("")}</div>` : "<div class='empty'><b>📁</b>Leer.</div>"}`;
+  bindPhotos(app, children);
+  const ss = $("#slideshow"); if (ss) ss.onclick = () => lightbox(photos, 0, null, true);
+}
+
+function bindPhotos(root, items) {
+  const photos = (items || []).filter(i => i.type === "photo");
+  root.querySelectorAll("a[data-photo]").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const list = photos.length ? photos : [{id: +a.dataset.photo, title: ""}];
+    lightbox(list, Math.max(0, list.findIndex(p => p.id === +a.dataset.photo)));
+  });
+}
+
+function lightbox(list, index, onClose, autoplay = false) {
+  const m = document.createElement("div"); m.className = "lightbox";
+  m.innerHTML = `<img class="lbimg" alt=""><div class="lbbar"><span class="lbtitle"></span><span class="lbcount"></span><span style="flex:1"></span>
+    <button class="lbplay" title="Diashow">▶</button><a class="lbdl" title="Original herunterladen"><button>⬇</button></a><button class="lbx" title="Schließen (Esc)">✕</button></div>
+    <button class="lbprev" title="Zurück (←)">‹</button><button class="lbnext" title="Weiter (→)">›</button>`;
+  document.body.appendChild(m);
+  const img = $(".lbimg", m); let timer = null;
+  const show = i => {
+    index = (i + list.length) % list.length; const p = list[index];
+    img.src = `/api/items/${p.id}/file`; img.onerror = () => { img.onerror = null; img.src = `/api/items/${p.id}/image/thumb`; };
+    $(".lbtitle", m).textContent = p.title || ""; $(".lbcount", m).textContent = list.length > 1 ? `${index + 1} / ${list.length}` : "";
+    $(".lbdl", m).href = `/api/items/${p.id}/file?download=true`;
+    if (list[index + 1]) new Image().src = `/api/items/${list[index + 1].id}/file`;   // preload next
+  };
+  const close = () => { clearInterval(timer); m.remove(); document.removeEventListener("keydown", key); if (onClose) onClose(); };
+  const toggle = () => { if (timer) { clearInterval(timer); timer = null; } else timer = setInterval(() => show(index + 1), 4000); $(".lbplay", m).textContent = timer ? "⏸" : "▶"; };
+  const key = e => { if (e.key === "Escape") close(); else if (e.key === "ArrowLeft") show(index - 1); else if (e.key === "ArrowRight") show(index + 1); else if (e.key === " ") { e.preventDefault(); toggle(); } };
+  document.addEventListener("keydown", key);
+  $(".lbx", m).onclick = close; $(".lbprev", m).onclick = () => show(index - 1); $(".lbnext", m).onclick = () => show(index + 1); $(".lbplay", m).onclick = toggle;
+  img.onclick = () => show(index + 1);
+  if (list.length < 2) { $(".lbprev", m).hidden = $(".lbnext", m).hidden = $(".lbplay", m).hidden = true; }
+  show(index); if (autoplay) toggle();
+}
+
+// ---------------------------------------------------------------- shared helpers (0.6)
+
+function avatarHtml(who, size = "") {
+  const name = (who && (who.name || who.display_name || who.username)) || "?";
+  return who && who.avatar_url ? `<span class="av ${size}"><img src="${who.avatar_url}" alt=""></span>`
+    : `<span class="av ${size}" style="background:${avatarColor(name)}">${esc(name.slice(0, 1).toUpperCase())}</span>`;
+}
+// "Wer schaut gerade?": every profile picture sits as the glass of a lantern (ring, cap, frame, base - metal like the
+// start screen's lamp); it lights up for the signed-in profile and on hover/focus
+// "Wer schaut gerade?": every profile as the Laterna logo - handle, cap, metal frame, blue-violet glass with the picture
+// inside, two-step base, light rays and glow (stronger for the signed-in profile and on hover/focus)
+let LT_N = 0;
+function lanternFor(u) {
+  const n = ++LT_N, name = (u && (u.name || u.display_name || u.username)) || "?";
+  const pic = u && u.add ? `<text x="32" y="41.6" text-anchor="middle" font-size="16" font-weight="300" fill="#f3efff">+</text>`
+    : u && u.avatar_url ? `<image href="${esc(u.avatar_url)}" x="19.5" y="23.5" width="25" height="25" preserveAspectRatio="xMidYMid slice" clip-path="url(#ltc${n})"/>`
+    : `<rect x="19.5" y="23.5" width="25" height="25" rx="1.5" fill="${avatarColor(name)}"/><text x="32" y="40.3" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">${esc(name.slice(0, 1).toUpperCase())}</text>`;
+  return `<span class="lantern"><svg viewBox="12 2 40 59" aria-hidden="true"><defs>
+      <radialGradient id="ltg${n}" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#8ab4ff" stop-opacity=".55"/><stop offset=".6" stop-color="#6c5ce7" stop-opacity=".18"/><stop offset="1" stop-color="#6c5ce7" stop-opacity="0"/></radialGradient>
+      <linearGradient id="lts${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#7b3fe4"/></linearGradient>
+      <linearGradient id="ltm${n}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c9c9d1"/><stop offset="1" stop-color="#8d8d97"/></linearGradient>
+      <linearGradient id="ltb${n}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6aa2ff"/><stop offset="1" stop-color="#7b3fe4"/></linearGradient>
+      <clipPath id="ltc${n}"><rect x="19.5" y="23.5" width="25" height="25" rx="1.5"/></clipPath></defs>
+    <circle class="ltglow" cx="32" cy="36" r="29" fill="url(#ltg${n})"/>
+    <path d="M26 9a6 6 0 0 1 12 0" fill="none" stroke="url(#ltm${n})" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="30" y="8.5" width="4" height="4.5" rx="1" fill="#c9c9d1"/>
+    <path d="M18 13h28l-4 7H22z" fill="url(#ltm${n})"/>
+    <rect x="16" y="20" width="32" height="31.5" rx="2.5" fill="#1b1b21" stroke="url(#ltm${n})" stroke-width="2.2"/>
+    <rect x="19.5" y="23.5" width="25" height="25" rx="1.5" fill="url(#lts${n})"/>
+    ${pic}
+    <rect x="13" y="51.5" width="38" height="5" rx="1.8" fill="url(#ltm${n})"/>
+    <rect x="18" y="56.5" width="28" height="3.5" rx="1" fill="#8d8d97"/>
+    <g class="ltcol"><path d="M26 9a6 6 0 0 1 12 0" fill="none" stroke="url(#ltb${n})" stroke-width="2.4" stroke-linecap="round"/>
+      <rect x="30" y="8.5" width="4" height="4.5" rx="1" fill="#8ab4ff"/><path d="M18 13h28l-4 7H22z" fill="url(#ltb${n})"/>
+      <rect x="16" y="20" width="32" height="31.5" rx="2.5" fill="none" stroke="url(#ltb${n})" stroke-width="2.2"/>
+      <rect x="13" y="51.5" width="38" height="5" rx="1.8" fill="url(#ltb${n})"/><rect x="18" y="56.5" width="28" height="3.5" rx="1" fill="#5b4fd0"/></g></svg></span>`;
+}
+// older app versions (offline picker) hand over avatar HTML
+function lanternWrap(inner) {
+  const m = /src="([^"]+)"/.exec(inner || ""), t = /<span[^>]*>([^<]*)<\/span>\s*$/.exec(inner || "");
+  return lanternFor(/>\+</.test(inner || "") ? {add: true} : {avatar_url: m && m[1], name: t ? t[1] : "?"});
+}
+function avatarColor(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 45% 42%)`; }
+function fmtAgo(ts) {
+  const d = Date.now() / 1000 - ts;
+  if (d < 90) return "gerade eben";
+  if (d < 3600) return `vor ${Math.round(d / 60)} Min.`;
+  if (d < 86400) { const h = Math.floor(d / 3600), m = Math.round((d % 3600) / 60); return `vor ${h} Std.${m ? " " + m + " Min." : ""}`; }
+  if (d < 86400 * 30) { const dd = Math.floor(d / 86400), h = Math.round((d % 86400) / 3600); return `vor ${dd} ${dd === 1 ? "Tag" : "Tagen"}${h ? " " + h + " Std." : ""}`; }
+  return fmtDay(ts);
+}
+function fmtDay(ts) { return ts ? new Date(ts * 1000).toLocaleDateString("de-AT") : "–"; }
+function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString("de-AT", {hour: "2-digit", minute: "2-digit", hour12: LATERNA.prefs.time_format === "12"}) : ""; }
+function modal(html, cls = "") {
+  const m = document.createElement("div"); m.className = "modal picker-modal " + cls;
+  m.innerHTML = `<div class="box">${html}</div>`;
+  document.body.appendChild(m);
+  m.onclick = e => { if (e.target === m) m.remove(); };
+  // phones: a tap on a button must not take the focus away from the input first (the keyboard would close, the page
+  // would shift under the finger and the tap would be lost) - keep the focus, so the click itself goes through
+  m.addEventListener("pointerdown", e => { if (e.target.closest("button, label.btnlike")) e.preventDefault(); });
+  const key = e => { if (e.key === "Escape") { m.remove(); document.removeEventListener("keydown", key); } };
+  document.addEventListener("keydown", key);
+  return m;
+}
+function stars(v, max = 5) {
+  if (v == null) return "";
+  let out = "";
+  for (let i = 1; i <= max; i++) out += `<i class="st ${v >= i ? "full" : v >= i - 0.5 ? "half" : ""}">★</i>`;
+  return `<span class="stars" title="${v} von ${max}">${out}</span>`;
+}
+
+// ---------------------------------------------------------------- live search (no Enter needed)
+
+function initLiveSearch() {
+  const form = $(".searchform"), input = form && form.querySelector("input");
+  if (!input) return;
+  input.setAttribute("autocomplete", "off");
+  const box = document.createElement("div"); box.className = "livesearch"; box.hidden = true;
+  form.style.position = "relative"; form.appendChild(box);
+  let timer = null, seq = 0, sel = -1;
+  const onSearchPage = LATERNA.page === "search";
+  const filterCards = q => {  // library / watchlist / folder pages: hide non-matching tiles right away
+    const cards = document.querySelectorAll("#app .grid .card");
+    if (!cards.length) return 0;
+    let shown = 0;
+    cards.forEach(c => { const t = (c.querySelector(".ctitle") || c).textContent.toLowerCase(); const hit = !q || t.includes(q); c.hidden = !hit; if (hit) shown++; });
+    let note = $("#livenote");
+    if (q && !note) { note = document.createElement("p"); note.id = "livenote"; note.className = "hint"; const g = $("#app .grid"); g.parentNode.insertBefore(note, g); }
+    if (note) { note.hidden = !q; note.textContent = shown ? `${shown} Treffer auf dieser Seite für „${q}“` : `Auf dieser Seite nichts zu „${q}“. Treffer aus allen Mediatheken stehen oben in der Liste.`; }
+    return cards.length;
+  };
+  const sub = i => i.type === "episode" ? `${i.show ? i.show.title + " · " : ""}S${i.season_number} E${i.episode_number}`
+    : [{movie: "Film", show: "Serie", artist: "Künstler", album: "Album", track: "Titel", video: "Video"}[i.type], i.year].filter(Boolean).join(" · ");
+  const linkOf = i => i.type === "track" ? `/item/${i.parent_id}` : ["episode", "video"].includes(i.type) ? `/play/${i.id}` : `/item/${i.id}`;
+  const render = (items, q) => {
+    sel = -1;
+    if (!q) { box.hidden = true; return; }
+    box.innerHTML = (items.slice(0, 8).map((i, n) => `<a href="${linkOf(i)}" data-n="${n}"><span class="lsimg">${artwork(i, i.type === "episode")}</span><span class="lstext"><b>${esc(i.title)}</b><small>${esc(sub(i))}</small></span></a>`).join("")
+      || `<div class="lsnone">Keine Treffer für „${esc(q)}“</div>`) + (items.length ? `<a class="lsall" href="/search?q=${encodeURIComponent(q)}">Alle ${items.length} Treffer anzeigen ›</a>` : "");
+    box.hidden = false;
+  };
+  const run = async () => {
+    const raw = input.value.trim(), q = raw.toLowerCase();
+    const hasCards = filterCards(q);
+    if (onSearchPage) {  // search page: update results in place
+      history.replaceState(null, "", raw ? `/search?q=${encodeURIComponent(raw)}` : "/search");
+      const my = ++seq; const app = $("#app");
+      if (app) { await pages.search(app, raw); if (my !== seq) return; }
+      return;
+    }
+    if (raw.length < 2) { box.hidden = true; return; }
+    const my = ++seq;
+    try { const items = await api(`/search?q=${encodeURIComponent(raw)}`); if (my === seq && input.value.trim() === raw) render(items, raw); } catch {}
+    void hasCards;
+  };
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+  input.addEventListener("focus", () => { if (box.innerHTML && input.value.trim().length >= 2 && !onSearchPage) box.hidden = false; });
+  input.addEventListener("keydown", e => {
+    const links = [...box.querySelectorAll("a")];
+    if (e.key === "Escape") { input.value = ""; filterCards(""); box.hidden = true; if (onSearchPage) run(); input.blur(); }
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !box.hidden && links.length) {
+      e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+      links.forEach((a, n) => a.classList.toggle("on", n === sel));
+    } else if (e.key === "Enter" && sel >= 0 && links[sel]) { e.preventDefault(); location.href = links[sel].getAttribute("href"); }
+  });
+  form.addEventListener("submit", e => { if (onSearchPage) { e.preventDefault(); run(); } });
+  document.addEventListener("click", e => { if (!form.contains(e.target)) box.hidden = true; });
+}
+
+// ---------------------------------------------------------------- top bar: avatar menu, notifications, card size, shortcuts
+
+function initTopbar() {
+  const P = LATERNA.prefs || {};
+  document.body.classList.toggle("nowatched", P.watched_indicator === false);
+  // phones: three posters per screen width instead of the chosen size
+  const applyCard = () => document.documentElement.style.setProperty("--card", matchMedia("(max-width:700px)").matches ? "calc((100vw - 2.6em) / 3.15)" : (P.card_size || 160) + "px");
+  applyCard(); window.addEventListener("resize", applyCard);
+  const cs = $("#cardsize");
+  if (cs) {
+    cs.value = P.card_size || 160; let t;
+    cs.oninput = () => { document.documentElement.style.setProperty("--card", cs.value + "px"); clearTimeout(t);
+      t = setTimeout(() => api("/me/prefs", {method: "PUT", body: {card_size: +cs.value}}).catch(() => {}), 600); };
+  }
+  if (P.debug_level && P.debug_level !== "off") {
+    window.addEventListener("error", e => api("/client-log", {method: "POST", body: {level: "error", message: `${e.message} @ ${e.filename}:${e.lineno}`}}).catch(() => {}));
+    window.addEventListener("unhandledrejection", e => api("/client-log", {method: "POST", body: {level: "error", message: String(e.reason)}}).catch(() => {}));
+  }
+  const btn = $("#avatarbtn");
+  if (!btn || !LATERNA.user) return;
+  const badge = $("#notifbadge");
+  let notes = null;
+  const loadNotes = async () => { try { notes = await api("/notifications"); badge.hidden = !notes.unseen; badge.textContent = notes.unseen > 99 ? "99+" : notes.unseen; } catch {} };
+  btn.onclick = e => {
+    e.stopPropagation();
+    if ($("#usermenu")) { $("#usermenu").remove(); return; }
+    const u = LATERNA.user;
+    const m = document.createElement("div"); m.id = "usermenu"; m.className = "usermenu";
+    m.innerHTML = `<div class="umhead">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<b>${esc(u.display_name)}</b></div>
+      <a href="/?tab=profile">Profil anschauen</a>
+      <a href="/settings#probleme">Gemeldete Probleme</a><a href="#" data-a="apps">Laterna als App installieren</a>
+      <a href="#" data-a="help">Hilfe</a><a href="#" data-a="keys">Tastaturkürzel</a>
+      <a href="/settings#layout">Layout &amp; Design</a>
+      ${document.body.dataset.skin !== "laterna" ? `<a href="/switch">Profil wechseln</a><a href="/settings">Einstellungen</a><a href="/logout">Abmelden</a>` : ""}`;
+    document.body.appendChild(m);
+    m.querySelectorAll("[data-a]").forEach(a => a.onclick = ev => { ev.preventDefault(); m.remove(); ({notes: showNotes, apps: showInstall, help: showHelp, keys: showShortcuts})[a.dataset.a](); });
+    const close = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("click", close); } };
+    setTimeout(() => document.addEventListener("click", close), 0);
+  };
+  const showNotes = async () => {
+    await loadNotes();
+    const m = modal(`<h2>Ankündigungen</h2><div class="notes">${(notes.items || []).map(n => `<a class="note ${n.tip ? "tip" : ""}" href="${n.link || "#"}"><span>${n.icon}</span><div>${esc(n.text)}${n.at ? `<br><small class="muted">${fmtAgo(n.at)}</small>` : ""}</div></a>`).join("") || "<p class='muted'>Keine Neuigkeiten.</p>"}</div>
+      <div class="row" style="margin-top:1em"><button id="nclose">Schließen</button></div>`);
+    $("#nclose", m).onclick = () => m.remove();
+    api("/notifications/seen", {method: "POST"}).then(() => { badge.hidden = true; }).catch(() => {});
+  };
+  document.addEventListener("keydown", e => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/" || e.key === "s") { const q = $(".searchform input"); if (q) { e.preventDefault(); q.focus(); } }
+    else if (e.key === "?") showShortcuts();
+    else if (e.key === "h") location.href = "/";
+    else if (e.key === "w") location.href = "/watchlist";
+    else if (e.key === "e" && LATERNA.user.is_admin) location.href = "/settings";
+  });
+}
+
+function showShortcuts() {
+  const rows = [["/ oder s", "Suche"], ["h", "Startseite"], ["w", "Merkliste"], ["e", "Einstellungen (Admin)"], ["?", "Diese Übersicht"],
+    ["Leertaste / k", "Player: Play/Pause"], ["← / →", "Player: −10 s / +10 s"], ["f", "Player: Vollbild"], ["m", "Player: Ton aus"], ["Esc", "Player verlassen / Dialog schließen"],
+    ["← / → / Leertaste", "Fotos: blättern / Diashow"]];
+  const m = modal(`<h2>Tastaturkürzel</h2><table>${rows.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table><p><button id="kclose">Schließen</button></p>`);
+  $("#kclose", m).onclick = () => m.remove();
+}
+function showHelp() {
+  const m = modal(`<h2>Hilfe</h2><p>Laterna ist dein eigener Medienserver. Ein paar Einstiege:</p><ul class="helplist">
+    <li><b>Mediatheken anlegen:</b> Einstellungen › Mediatheken › „Mediathek hinzufügen“: Quelle wählen, Typ und Pfad angeben.</li>
+    <li><b>Poster &amp; Beschreibungen:</b> TMDB-Key unter Einstellungen › Metadaten-Agenten eintragen.</li>
+    <li><b>Benutzer:</b> Einstellungen › Laterna Home für Familienmitglieder mit PIN, Einstellungen › Benutzer für eigene Konten mit E-Mail.</li>
+    <li><b>Probleme:</b> Auf der Detailseite über „…“ › „Problem melden“. Admins sehen die Meldungen unter Einstellungen › Gemeldete Probleme.</li>
+    <li><b>Entwickler:</b> <a href="/api/docs" target="_blank" style="color:var(--accent)">API-Dokumentation</a>, Webhooks unter Einstellungen › Webhooks.</li></ul>
+    <p class="muted">Laterna ${esc(document.querySelector('link[href*="app.css"]').href.split("v=")[1] || "")}</p><p><button id="hclose">Schließen</button></p>`);
+  $("#hclose", m).onclick = () => m.remove();
+}
+function showInstall() {
+  const https = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+  const m = modal(`<h2>Laterna als App</h2><div style="display:flex;gap:2em;align-items:center;flex-wrap:wrap">${DEVICES_SVG}<div style="flex:1;min-width:240px">
+    <p>Laterna läuft in jedem Browser, auf Handy, Tablet, Computer und Smart-TV-Browsern. Als App installiert startet es ohne Adressleiste.</p>
+    <ul class="helplist"><li><b>Chrome / Edge:</b> Symbol „App installieren“ rechts in der Adressleiste.</li><li><b>iPhone / iPad (Safari):</b> Teilen › „Zum Home-Bildschirm“.</li>
+    <li><b>Android:</b> Menü › „App installieren“.</li>
+    <li><b>Samsung-Fernseher:</b> eigene Laterna-App mit Fernbedienung, einspielen unter <a href="/settings#samsungtv" style="color:var(--accent)">Einstellungen › Samsung TV</a>.</li></ul>${https ? "" : `<p class="bad">Die Installation geht nur über HTTPS, also über deine öffentliche Adresse.</p>`}</div></div>
+    <p><button id="iclose">Schließen</button></p>`);
+  $("#iclose", m).onclick = () => m.remove();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+// ---------------------------------------------------------------- switch user (Laterna Home)
+
+async function switchUser(app) {
+  document.body.classList.add("fullpage");  // like the profile screen of the big streaming apps: no menu, no top bar
+  let users;
+  try { users = await api("/home/users"); }
+  catch (e) { app.innerHTML = `<div class="switcher"><div class="empty"><b>⇄</b>${esc(e.message)}. <a href="/logout" style="color:var(--accent)">Abmelden</a> und mit einem anderen Konto anmelden.</div></div>`; return; }
+  const canEdit = LATERNA.user.is_admin || users.some(u => u.can_manage);
+  // from a child's profile: the person who runs the household manages (their PIN, then Laterna switches to them)
+  const owner = canEdit ? null : users.find(u => u.manages_household && u.id !== LATERNA.user.id);
+  const addHref = canEdit ? "/settings?add=profile#home" : "#", editHref = canEdit ? "/settings#home" : "#";
+  const blockedNote = LATERNA.user.must_rename ? `<p class="switchnote" style="margin:-.6em 0 1.4em;color:#f2b134">Der Name „${esc(LATERNA.user.must_rename)}“ ist nicht mehr erlaubt. Wähle dieses Profil, um ihn zu ändern, oder ein anderes Profil.</p>` : "";
+  app.innerHTML = `<div class="switcher"><h1>Wer schaut gerade?</h1>${blockedNote}<div class="switchgrid">${users.map(u => `<button class="switchuser ${u.id === LATERNA.user.id ? "me" : ""}" data-id="${u.id}">
+      ${lanternFor({name: u.display_name, avatar_url: u.avatar_url})}<b>${esc(u.display_name)}</b><span>${u.must_rename ? "⚠ Name ändern" : u.has_pin ? "🔒 PIN" : u.is_guest ? "Gast" : "&nbsp;"}</span></button>`).join("")}
+      ${canEdit || owner ? `<a class="switchuser switchadd" href="${addHref}" data-manage="add" title="Neues Profil anlegen">${lanternFor({add: true})}<b>Profil hinzufügen</b><span>&nbsp;</span></a>` : ""}</div>
+    ${canEdit || owner ? `<a class="switchedit" href="${editHref}" data-manage="edit">Profile bearbeiten</a>` : ""}
+    <p class="switchnote">Profile mit PIN fragen beim Wechsel danach. Anderes Konto? <a href="/logout" style="color:var(--accent)">Abmelden</a></p></div>`;
+  const askPin = (title) => new Promise(res => {
+    const m = modal(`<h2>${title}</h2><input id="pin" inputmode="numeric" maxlength="4" class="pininput" autofocus><p class="bad" id="pinerr"></p><div class="row"><button class="primary" id="pinok">Weiter</button><button id="pinx">Abbrechen</button></div>`);
+    const i = $("#pin", m); i.focus();
+    i.oninput = () => { if (i.value.length === 4) { m.remove(); res(i.value); } };
+    $("#pinok", m).onclick = () => { m.remove(); res(i.value); }; $("#pinx", m).onclick = () => { m.remove(); res(undefined); };
+  });
+  app.querySelectorAll(".switchuser[data-id]").forEach(b => b.onclick = async () => {
+    const u = users.find(x => x.id === +b.dataset.id);
+    if (u.id === LATERNA.user.id) { location.href = LATERNA.user.must_rename ? "/rename" : "/"; return; }
+    let pin = null;
+    if (u.has_pin) { pin = await askPin(`PIN für ${esc(u.display_name)}`); if (pin === undefined) return; }
+    try { await api("/home/switch", {method: "POST", body: {user_id: u.id, pin}}); sessionStorage.setItem("laterna.picked", "1"); location.href = u.must_rename ? "/rename" : "/"; }
+    catch (e) { alert(e.message); }
+  });
+  if (owner) app.querySelectorAll("[data-manage]").forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    let pin = null;
+    if (owner.has_pin) { pin = await askPin(`PIN von ${esc(owner.display_name)} eingeben, um Profile zu verwalten`); if (pin === undefined) return; }
+    try { await api("/home/switch", {method: "POST", body: {user_id: owner.id, pin}}); location.href = a.dataset.manage === "add" ? "/settings?add=profile#home" : "/settings#home"; }
+    catch (err) { alert(err.message); }
+  });
+}
+
+// ---------------------------------------------------------------- detail page (movie, show, season, episode, video)
+
+async function detailPage(app, it) {
+  const admin = LATERNA.user.is_admin;
+  const playable = ["movie", "episode", "video"].includes(it.type);
+  const pos = it.progress && !it.progress.watched && it.progress.position > 30 ? it.progress.position : 0;
+  const watched = playable ? !!(it.progress && it.progress.watched) : (it.episode_count && !it.unwatched_count);
+  const ex = it.extra || {};
+  const crumbs = [it.library ? `<a href="/library/${it.library.id}">${esc(it.library.name)}</a>` : "", it.show ? `<a href="/item/${it.show.id}">${esc(it.show.title)}</a>` : "",
+    it.parent && it.type === "episode" ? `<a href="/item/${it.parent.id}">${esc(it.parent.title)}</a>` : ""].filter(Boolean);
+  const genres = (it.genres || "").split(",").map(s => s.trim()).filter(Boolean);
+  const playTarget = playable ? `/play/${it.id}${pos ? "?t=" + Math.floor(pos) : ""}` : it.up_next ? `/play/${it.up_next.id}${it.up_next.position > 30 ? "?t=" + Math.floor(it.up_next.position) : ""}` : null;
+  const creators = (ex.crew || []).filter(c => c.role === "Idee").map(c => c.name).slice(0, 3);
+  const directors = (ex.crew || []).filter(c => c.role === "Regie").map(c => c.name).slice(0, 2);
+  const director = it.type === "show" ? creators : directors;
+  const runtime = it.duration ? fmtDur(it.duration) : ex.runtime ? fmtDur(ex.runtime * 60) : null;
+  const bg = it.backdrop_url || it.thumb_url;
+  const hasTrailer = ex.trailer_youtube || it.type === "movie" || it.type === "show";
+  app.innerHTML = `<div class="dbg" style="${bg ? `background-image:url('${bg}')` : ""}"></div>
+    <div class="detail">
+      ${crumbs.length ? `<div class="dcrumbs">${crumbs.join(" › ")}</div>` : ""}
+      <div class="dtop">
+        <div class="dposter"><div class="dposterimg">${artwork(it, it.type === "episode")}${it.unwatched_count ? `<i class="ubadge">${it.unwatched_count}</i>` : ""}${watched ? `<i class="wbadge">✓</i>` : ""}</div>
+          ${it.up_next ? `<a class="upnext" href="${playTarget}">Aktuell — S${it.up_next.season_number} · F${it.up_next.episode_number}</a>` : ""}</div>
+        <div class="dmeta">
+          ${it.title_logo_url ? `<img class="dlogo" src="${it.title_logo_url}" alt="${esc(it.type === "episode" && it.show ? it.show.title : it.title)}" onerror="this.remove()">` : ""}
+          <h1 class="${it.title_logo_url ? "haslogo" : ""}">${it.type === "episode" ? `<span class="muted">S${it.season_number} · F${it.episode_number}</span> ` : ""}${esc(it.title)}</h1>
+          ${ex.tagline ? `<p class="tagline">${esc(ex.tagline)}</p>` : ""}
+          <div class="dfacts">${fskOf(it) ? `<span class="crbadge" title="${it.rating_range ? "Freigaben der Staffeln" : "Altersfreigabe"}">${esc(fskLabel(fskOf(it)))}</span>` : ""}${[it.year, runtime, genres.slice(0, 3).join(", ") + (genres.length > 3 ? ", und mehr" : ""),
+            it.type === "show" && it.season_count ? `${it.season_count} Staffel${it.season_count === 1 ? "" : "n"}` : null].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join("")}</div>
+          <div class="dratings">${it.rating ? `<span class="rt" title="TMDB-Bewertung (${ex.vote_count || "?"} Stimmen)"><b class="tmdb">TMDB</b> ${Math.round(it.rating * 10)}%</span>` : ""}
+            ${it.user_rating && it.user_rating.avg ? `<span class="rt" title="Bewertung der Benutzer dieses Servers">${stars(it.user_rating.avg)} <small>${it.user_rating.count}×</small></span>` : ""}
+            <button class="pillbtn" id="rate">💬 ${it.user_rating && it.user_rating.mine ? "Deine Bewertung " + (it.user_rating.mine.stars ? stars(it.user_rating.mine.stars) : "") : "Rezensieren &amp; Bewerten"}</button></div>
+          <div class="dactions">
+            ${playTarget ? `<a href="${playTarget}" class="playbtn">${ICON.play} ${pos || (it.up_next && it.up_next.position > 30) ? "Fortsetzen" : "Abspielen"}</a>` : ""}
+            ${["movie", "show", "video"].includes(it.type) ? `<button class="iconbtn ${it.in_watchlist ? "on" : ""}" id="wl" title="${it.in_watchlist ? "Von der Merkliste entfernen" : "Zur Merkliste"}">${ICON.bookmark}</button>` : ""}
+            ${hasTrailer ? `<button class="iconbtn" id="trailer" title="Trailer abspielen">${ICON.trailer}</button>` : ""}
+            <button class="iconbtn ${watched ? "on" : ""}" id="watched" title="${watched ? "Als ungesehen markieren" : "Als gesehen markieren"}">${ICON.check}</button>
+            ${admin ? `<button class="iconbtn" id="edit" title="Bearbeiten">${ICON.pencil}</button>` : ""}
+            ${canOffline() && ["movie", "show", "season", "episode", "video"].includes(it.type) ? `<button class="iconbtn" id="offline" title="Offline verfügbar machen">${ICON.download}</button>` : ""}
+            <button class="iconbtn" id="share" title="Link kopieren">${ICON.share}</button>
+            <button class="iconbtn" id="more" title="Mehr">${ICON.dots}</button>
+          </div>
+          <div class="doverview" id="ov">${esc(it.overview || "")}</div>${(it.overview || "").length > 320 ? `<a href="#" class="moreov" id="moreov">Mehr ⌄</a>` : ""}
+          <div class="dcredits">${director.length && it.type !== "show" ? `<div><span class="muted">Regie</span> ${director.map(esc).join(", ")}</div>` : ""}
+            ${ex.studio ? `<div><span class="muted">Studio</span> ${esc(ex.studio)}</div>` : ""}
+            ${ex.network && ex.network !== ex.studio ? `<div><span class="muted">Sender</span> ${esc(ex.network)}</div>` : ""}
+            ${!playable && it.episode_video && it.episode_video.length ? `<div><span class="muted">Video</span> ${episodeVideo(it.episode_video)}</div>` : ""}
+            ${playable && it.width ? `<div><span class="muted">Video</span> <span title="${esc(it.video_codec || "")}">${resLabel(it.width, it.height)}</span></div>` : ""}
+            ${it.audio_langs ? `<div class="dlangs"><span class="muted">Sprachen</span> ${langsBlock(it.audio_langs)}</div>` : ""}
+            ${playable && (it.streams || []).some(s => s.type === "audio") ? `<div class="dlangs"><span class="muted">Audio</span> ${audioLine(it.streams)}</div>` : ""}
+            ${!playable && it.episode_audio && it.episode_audio.length ? `<div class="dlangs"><span class="muted">Audio</span> ${audioLineEpisodes(it.episode_audio)}</div>` : ""}
+            ${!playable && it.episode_subs && it.episode_subs.length ? `<div class="dlangs"><span class="muted">Untertitel</span> ${subsLine(it.episode_subs.map(l => ({type: "subtitle", language: l})))}</div>` : ""}
+            ${playable && (it.streams || []).some(s => s.type === "subtitle") ? `<div class="dlangs"><span class="muted">Untertitel</span> ${subsLine(it.streams)}</div>` : ""}
+            ${missingBlock(it.incomplete_detail)}</div>
+          ${it.watched_by && it.watched_by.length ? `<p class="watchedby">Gesehen von ${it.watched_by.map(w => `<span class="avatar" title="${esc(w.username)} · ${fmtDate(w.at)}">${esc(w.username.slice(0, 1).toUpperCase())}</span>`).join("")} <span class="muted">${it.watched_by.map(w => esc(w.username.split("@")[0])).join(", ")}</span></p>` : ""}
+        </div>
+      </div>
+      <div id="dsections"></div>
+    </div>`;
+  const sec = $("#dsections");
+  // cast & crew
+  const people = [...(ex.cast || []), ...(ex.crew || []).filter(c => !(ex.cast || []).some(x => x.name === c.name))];
+  const castHtml = !people.length ? "" : (`<h2>Besetzung &amp; Crew</h2><div class="hscroll castrow">${people.map(p => `<a class="person" href="${p.id ? "/person/" + p.id : "/search?q=" + encodeURIComponent(p.name)}" title="${esc(p.name)}">
+    <span class="pimg">${p.photo ? `<img src="${p.photo}" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode(this.dataset.i))" data-i="${esc(initials(p.name))}">` : esc(initials(p.name))}</span><b>${esc(p.name)}</b><small>${esc(p.role || "")}</small></a>`).join("")}</div>`);
+  if (it.type === "movie" || it.type === "show") {
+    // tabs like the big streaming apps: (Folgen) · Empfehlungen · Details  (Trailer: Knopf oben, kein eigener Reiter mehr)
+    const tabs = [...(it.type === "show" ? [["folgen", "Folgen"]] : []), ["empf", "Empfehlungen"], ["details", "Details"]];
+    sec.innerHTML = `<div class="dtabs">${tabs.map(([k, l]) => `<button class="dtab" data-tab="${k}">${l}</button>`).join("")}</div>` +
+      tabs.map(([k]) => `<div class="dpane" data-pane="${k}" hidden></div>`).join("");
+    const pane = k => sec.querySelector(`[data-pane="${k}"]`);
+    const open = k => {
+      sec.querySelectorAll(".dtab").forEach(b => b.classList.toggle("on", b.dataset.tab === k));
+      sec.querySelectorAll(".dpane").forEach(d => d.hidden = d.dataset.pane !== k);
+      history.replaceState(history.state, "", k === tabs[0][0] ? location.pathname + location.search : "#" + k);
+    };
+    sec.querySelectorAll(".dtab").forEach(b => b.onclick = () => open(b.dataset.tab));
+    open(tabs.some(([k]) => "#" + k === location.hash) ? location.hash.slice(1) : tabs[0][0]);
+    pane("details").innerHTML = detailsTab(it, ex, genres, runtime) + castHtml;
+    if (it.type === "show") {
+      const seasons = it.children.filter(c => c.type === "season");
+      pane("folgen").innerHTML = `<h2>Staffeln</h2><div class="hscroll seasonpick">${seasons.map(s => card({...s, csub_override: `${s.episode_count || 0} Folgen`})).join("")}</div><div class="seasoneps"></div>`;
+      // A season card only switches the episode list below; the show page stays. The choice is kept in the history
+      // entry, so coming back from the player shows the same season again.
+      const cards = [...pane("folgen").querySelectorAll(".seasonpick .card")];
+      let shown = 0;
+      const showSeason = s => {
+        const n = ++shown;
+        cards.forEach((c, i) => c.classList.toggle("selseason", seasons[i] === s));
+        history.replaceState({...(history.state || {}), season: s.id}, "", location.href);
+        const box = pane("folgen").querySelector(".seasoneps");
+        box.innerHTML = `<h2>${esc(s.title)}</h2><p class="muted">Wird geladen …</p>`;
+        Promise.all([api(`/items/${s.id}`), api(`/items?parent_id=${s.id}&sort=episode`)]).then(([si, eps]) => {
+          if (n !== shown) return;
+          // season facts: age rating, year, episodes, overview (video/languages are already shown for the whole show above)
+          const facts = [fskOf(si) ? `<span class="crbadge">${esc(fskLabel(fskOf(si)))}</span>` : "",
+            ...[si.year, `${si.episode_count || eps.length} Folge${(si.episode_count || eps.length) === 1 ? "" : "n"}`].filter(Boolean).map(t => `<span>${esc(t)}</span>`)].join("");
+          const ov = si.overview || "";
+          box.innerHTML = `<div class="seasoninfo"><h2>${esc(si.title)}</h2>
+            <div class="dfacts">${facts}</div>
+            ${ov ? `<div class="doverview">${esc(ov)}</div>${ov.length > 320 ? `<a href="#" class="moreov">Mehr ⌄</a>` : ""}` : ""}</div>`
+            + episodeList(eps);
+          const mo = box.querySelector(".moreov");
+          if (mo) mo.onclick = e => { e.preventDefault(); const o = box.querySelector(".doverview"); o.classList.toggle("open"); mo.textContent = o.classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
+        }).catch(e => { if (n === shown) box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
+      };
+      cards.forEach((c, i) => c.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); showSeason(seasons[i]); });
+      const cur = seasons.find(s => history.state && s.id === history.state.season)
+        || seasons.find(s => it.up_next && s.season_number === it.up_next.season_number) || seasons[0];
+      if (cur) showSeason(cur);
+    }
+    pane("empf").innerHTML = `<p class="muted">Wird geladen …</p>`;
+    api(`/items/${it.id}/related`).then(r => {
+      pane("empf").innerHTML = r.items.length ? `<div class="relgrid posters">${r.items.map(x => card(x)).join("")}</div>` : `<p class="muted">Keine passenden Titel in deinen Mediatheken.</p>`;
+    }).catch(e => { pane("empf").innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
+  } else {
+    if (it.type !== "season") sec.insertAdjacentHTML("beforeend", castHtml);
+    if (it.type === "season") {
+      const seasons = await api(`/items?parent_id=${it.parent.id}&type=season&sort=episode`);
+      sec.insertAdjacentHTML("beforeend", `<div class="seasons">${seasons.map(s => `<a href="/item/${s.id}" class="${s.id === it.id ? "active" : ""}">${esc(s.title)}</a>`).join("")}</div>` + episodeList(it.children));
+    }
+  }
+  // bindings
+  const mo = $("#moreov"); if (mo) mo.onclick = e => { e.preventDefault(); $("#ov").classList.toggle("open"); mo.textContent = $("#ov").classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
+  const wl = $("#wl"); if (wl) wl.onclick = async () => { await api(`/items/${it.id}/watchlist`, {method: it.in_watchlist ? "DELETE" : "POST"}); location.reload(); };
+  $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!watched}`, {method: "POST"}); location.reload(); };
+  $("#share").onclick = async () => { const url = location.origin + "/item/" + it.id; try { await navigator.clipboard.writeText(url); toast("Link kopiert"); } catch { prompt("Link:", url); } };
+  $("#rate").onclick = () => ratingDialog(it);
+  const off = $("#offline"); if (off) off.onclick = () => offlineDialog(it);
+  const tr = $("#trailer"); if (tr) tr.onclick = () => trailerDialog(it);
+  const ed = $("#edit"); if (ed) ed.onclick = () => editDialog(it);
+  $("#more").onclick = e => moreMenu(e.currentTarget, it, pos);
+  if (it.type === "show" && LATERNA.prefs.theme_music) {
+    const a = new Audio(`/api/items/${it.id}/theme`); a.volume = 0.35; a.play().catch(() => {});
+    window.addEventListener("beforeunload", () => a.pause());
+  }
+}
+
+function detailsTab(it, ex, genres, runtime) {
+  const crew = role => (ex.crew || []).filter(c => c.role === role).map(c => esc(c.name));
+  const facts = [
+    ["Laufzeit", runtime && it.type === "movie" ? esc(runtime) : ""],
+    [it.type === "show" ? "Erstausstrahlung" : "Erscheinungsjahr", it.year ? esc(it.year) : ""],
+    ["Staffeln", it.type === "show" && it.season_count ? `${it.season_count} · ${it.episode_count || 0} Folgen` : ""],
+    ["Altersfreigabe", fskOf(it) ? esc(fskLabel(fskOf(it))) : ""],
+    ["Genre", genres.map(esc).join(", ")],
+    [it.type === "show" ? "Idee" : "Regie", crew(it.type === "show" ? "Idee" : "Regie").join(", ")],
+    ["Drehbuch", crew("Drehbuch").join(", ")],
+    ["Darsteller", (ex.cast || []).slice(0, 8).map(c => esc(c.name)).join(", ")],
+    ["Studio", ex.studio ? esc(ex.studio) : ""],
+    ["Sender", ex.network && ex.network !== ex.studio ? esc(ex.network) : ""],
+    ["Bewertung", it.rating ? `TMDB ${Math.round(it.rating * 10)}%${ex.vote_count ? ` (${ex.vote_count} Stimmen)` : ""}` : ""],
+  ].filter(f => f[1]);
+  return `<div class="dinfo"><div><h2>${esc(it.title)}</h2><p>${esc(it.overview || "")}</p></div>
+    <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div>`;
+}
+
+function videoDialog(v) {
+  if (v.local && !v.playable) { location.href = v.url; return; }
+  const m = modal(`<div class="trailerbox">${v.local ? `<video src="${v.url}" controls autoplay></video>` :
+    `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.key)}?autoplay=1" allow="autoplay; fullscreen" allowfullscreen></iframe>`}</div>
+    <div class="row" style="margin-top:.8em"><span class="muted">${esc(v.name)} · ${esc(v.type)}</span><span style="flex:1"></span><button id="tx">Schließen</button></div>`, "trailermodal");
+  $("#tx", m).onclick = () => m.remove();
+}
+
+function initials(name) {
+  const w = String(name || "?").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  return ((w[0] || "?")[0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+}
+
+function toast(text) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = text; document.body.appendChild(t);
+  setTimeout(() => t.classList.add("on"), 10); setTimeout(() => { t.classList.remove("on"); setTimeout(() => t.remove(), 300); }, 2200);
+}
+
+function ratingDialog(it) {
+  const mine = (it.user_rating && it.user_rating.mine) || {};
+  let val = mine.stars || 0;
+  const m = modal(`<h2>${esc(it.title)} bewerten</h2><div class="starpick">${[1, 2, 3, 4, 5].map(i => `<span class="st" data-v="${i}">★</span>`).join("")}<small id="sv"></small></div>
+    <label>Rezension (optional)</label><textarea id="rtext" rows="5" style="width:100%">${esc(mine.review || "")}</textarea>
+    <p class="hint">Andere Benutzer sehen deine Rezension, wenn du deine Aktivität teilst (Einstellungen › Konto).</p>
+    <div class="row"><button class="primary" id="rsave">Speichern</button>${mine.stars || mine.review ? `<button class="danger" id="rdel">Entfernen</button>` : ""}<button id="rx">Abbrechen</button></div>`);
+  const sp = m.querySelectorAll(".starpick span");
+  const paint = v => { sp.forEach((s, i) => s.className = "st " + (v >= i + 1 ? "full" : v >= i + 0.5 ? "half" : "")); $("#sv", m).textContent = v ? v + " / 5" : ""; };
+  sp.forEach(s => { s.onclick = e => { const r = e.target.getBoundingClientRect(); val = +s.dataset.v - (e.clientX - r.left < r.width / 2 ? 0.5 : 0); paint(val); };
+    s.onmousemove = e => { const r = e.target.getBoundingClientRect(); paint(+s.dataset.v - (e.clientX - r.left < r.width / 2 ? 0.5 : 0)); }; });
+  m.querySelector(".starpick").onmouseleave = () => paint(val);
+  paint(val);
+  $("#rx", m).onclick = () => m.remove();
+  $("#rsave", m).onclick = async () => { await api(`/items/${it.id}/rating`, {method: "PUT", body: {stars: val || null, review: $("#rtext", m).value}}); location.reload(); };
+  const d = $("#rdel", m); if (d) d.onclick = async () => { await api(`/items/${it.id}/rating`, {method: "PUT", body: {stars: null, review: ""}}); location.reload(); };
+}
+
+async function trailerDialog(it) {
+  let local = null;
+  if (it.type === "movie") { try { local = (await api(`/items/${it.id}/playback-info`)).trailer; } catch {} }
+  if (it.type === "show") {  // lokaler Trailarr-Trailer der Serie: nur pruefen, ob es ihn gibt (Download sofort abbrechen)
+    try { const r = await fetch(`/api/items/${it.id}/trailer`); if (r.body) r.body.cancel(); if (r.ok) local = {url: `/api/items/${it.id}/trailer`}; } catch {}
+  }
+  const yt = it.extra && it.extra.trailer_youtube;
+  if (!local && !yt) { toast("Kein Trailer gefunden (lokal oder bei TMDB)"); return; }
+  const m = modal(`<div class="trailerbox">${local ? `<video src="${local.url}" controls autoplay></video>` :
+    `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt)}?autoplay=1" allow="autoplay; fullscreen" allowfullscreen></iframe>`}</div>
+    <div class="row" style="margin-top:.8em"><span class="muted">${local ? "Lokaler Trailer" : "Trailer von YouTube"}</span><span style="flex:1"></span><button id="tx">Schließen</button></div>`, "trailermodal");
+  $("#tx", m).onclick = () => m.remove();
+}
+
+function editDialog(it) {
+  const m = modal(`<h2>${esc(it.title)} bearbeiten</h2><div class="settings">
+    <label>Titel</label><input id="e_t" value="${esc(it.title)}" style="width:100%">
+    <div class="cols"><div><label>Jahr</label><input id="e_y" type="number" value="${esc(it.year || "")}"></div><div><label>Altersfreigabe${it.type === "season" ? " dieser Staffel" : ""}</label><input id="e_c" value="${esc(it.rating_inherited ? "" : (it.content_rating || ""))}" placeholder="${it.type === "season" ? esc("leer = wie Serie" + (it.content_rating ? " (" + it.content_rating + ")" : "")) : "z. B. 12"}"></div></div>
+    ${it.type === "show" ? `<p class="hint">Staffeln können eine eigene Freigabe haben: Staffel öffnen › Bearbeiten. Die Serie zeigt dann die Spanne, z. B. „FSK 12–16“.</p>` : ""}
+    <label>Genres (durch Komma getrennt)</label><input id="e_g" value="${esc(it.genres || "")}" style="width:100%">
+    <label>Beschreibung</label><textarea id="e_o" rows="6">${esc(it.overview || "")}</textarea>
+    <label>Poster ersetzen</label><input type="file" id="e_p" accept="image/*">
+    <p class="hint">Manuelle Änderungen bleiben bei späteren Scans erhalten. „⋯ › Metadaten neu laden“ holt die Daten wieder von TMDB.</p></div>
+    <div class="row"><button class="primary" id="esave">Speichern</button><button id="ex">Abbrechen</button></div>`);
+  $("#ex", m).onclick = () => m.remove();
+  $("#esave", m).onclick = async () => {
+    try {
+      await api(`/items/${it.id}/metadata`, {method: "PUT", body: {title: $("#e_t", m).value, year: +$("#e_y", m).value || null, genres: $("#e_g", m).value, overview: $("#e_o", m).value, content_rating: $("#e_c", m).value}});
+      const f = $("#e_p", m).files[0];
+      if (f) { const fd = new FormData(); fd.append("file", f); const r = await fetch(`/api/items/${it.id}/poster`, {method: "POST", body: fd}); if (!r.ok) throw new Error("Poster-Upload fehlgeschlagen"); }
+      location.reload();
+    } catch (e) { alert(e.message); }
+  };
+}
+
+function moreMenu(anchor, it, pos) {
+  if ($("#moremenu")) { $("#moremenu").remove(); return; }
+  const admin = LATERNA.user.is_admin, playable = ["movie", "episode", "video"].includes(it.type);
+  const entries = [
+    playable && pos ? ["fromstart", "Von vorne abspielen"] : null,
+    ["report", "Problem melden"],
+    admin ? ["refresh", "Metadaten neu laden"] : null, admin && ["movie", "show"].includes(it.type) ? ["identify", "Richtigen Titel zuordnen…"] : null,
+    admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
+    admin && playable ? ["delete", "Datei löschen…"] : null,
+  ].filter(Boolean);
+  const m = document.createElement("div"); m.id = "moremenu"; m.className = "usermenu small";
+  m.innerHTML = entries.map(([k, l]) => `<a href="#" data-k="${k}">${l}</a>`).join("");
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(); m.style.top = (r.bottom + window.scrollY + 6) + "px"; m.style.left = (r.left + window.scrollX) + "px"; m.style.right = "auto";
+  const close = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("click", close); } };
+  setTimeout(() => document.addEventListener("click", close), 0);
+  m.querySelectorAll("[data-k]").forEach(a => a.onclick = async e => {
+    e.preventDefault(); m.remove();
+    const k = a.dataset.k;
+    if (k === "fromstart") location.href = `/play/${it.id}?t=0`;
+    if (k === "refresh") { await api(`/items/${it.id}/refresh?force=true`, {method: "POST"}); location.reload(); }
+    if (k === "identify") identifyDialog(it);
+    if (k === "report") reportDialog(it);
+    if (k === "optimize") optimizeDialog(it);
+    if (k === "delete") {
+      if (!confirm(`Datei wirklich vom Datenträger löschen?\n${it.filename || it.title}\nDas lässt sich nicht rückgängig machen.`)) return;
+      try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { alert(err.message); }
+    }
+  });
+}
+
+async function reportDialog(it) {
+  const {kinds} = await api("/reports");
+  const m = modal(`<h2>Problem melden: ${esc(it.title)}</h2><div class="settings"><label>Was stimmt nicht?</label><select id="rk" style="width:100%">${Object.entries(kinds).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+    <label>Beschreibung (optional)</label><textarea id="rm" rows="4" placeholder="z. B. ab Minute 12 ist der Ton versetzt"></textarea></div>
+    <div class="row"><button class="primary" id="rsend">Melden</button><button id="rx">Abbrechen</button></div>`);
+  $("#rx", m).onclick = () => m.remove();
+  $("#rsend", m).onclick = async () => { await api(`/items/${it.id}/report`, {method: "POST", body: {kind: $("#rk", m).value, message: $("#rm", m).value}}); m.remove(); toast("Danke, der Administrator wurde informiert"); };
+}
+
+// "Offline verfügbar": only in the phone/tablet app (the Android app provides the download bridge)
+// Downloads per profile: each profile sees what it downloaded on this device, unless the admin shares them
+// (Einstellungen › Downloads auf Geräten). Entries from before 1.0.57 have no owner and stay visible to everyone.
+function dlVisible(e) {
+  if (window.LATERNA_DL_SHARED || !e.owners || !e.owners.length) return true;
+  return !!(LATERNA.user && e.owners.indexOf(LATERNA.user.id) >= 0);
+}
+function canOffline() { try { return !!(window.LaternaAndroid && LaternaAndroid.offlineAdd); } catch (e) { return false; } }
+
+async function offlineDialog(it) {
+  let seasons = [];
+  if (it.type === "show") seasons = (it.children || []).filter(c => c.type === "season");
+  const q = localStorage.getItem("laterna.offlineq") || "720";
+  const m = modal(`<h2>Offline verfügbar: ${esc(it.title)}</h2>
+    <p>Laterna bereitet ${["show", "season"].includes(it.type) ? "die Folgen" : "die Datei"} auf dem Server vor (alle Tonspuren, Deutsch zuerst) und lädt sie dann auf dieses Gerät. Danach kannst du ohne Internet schauen – unter <b>Downloads</b>.</p>
+    <div class="settings">${seasons.length ? `<label>Was</label><select id="ow" style="width:100%"><option value="${it.id}">Ganze Serie (${seasons.reduce((n, s) => n + (s.episode_count || 0), 0)} Folgen)</option>${seasons.map(s => `<option value="${s.id}">${esc(s.title)} (${s.episode_count || 0} Folgen)</option>`).join("")}</select>` : ""}
+      <label>Qualität</label><select id="oq" style="width:100%"><option value="720" ${q === "720" ? "selected" : ""}>Handy (720p) – ca. 1 GB pro Stunde</option><option value="1080" ${q === "1080" ? "selected" : ""}>Tablet (1080p) – ca. 2–3 GB pro Stunde</option></select></div>
+    <div class="row" style="margin-top:1em"><button class="primary" id="ogo">${ICON.download} Herunterladen</button><button id="olist">Downloads ansehen</button><button id="ox">Abbrechen</button></div>`);
+  $("#ox", m).onclick = () => m.remove();
+  $("#olist", m).onclick = () => { m.remove(); LaternaAndroid.openDownloads(); };
+  $("#ogo", m).onclick = () => {
+    const quality = $("#oq", m).value, id = seasons.length ? +$("#ow", m).value : it.id;
+    localStorage.setItem("laterna.offlineq", quality);
+    LaternaAndroid.offlineAdd(String(id), quality);
+    m.remove();
+    toast("Wird vorbereitet – den Fortschritt siehst du unter Downloads");
+  };
+}
+
+async function optimizeDialog(it) {
+  const {profiles} = await api("/conversions");
+  const m = modal(`<h2>Optimieren: ${esc(it.title)}</h2><p>Laterna wandelt ${["show", "season"].includes(it.type) ? "alle Folgen" : "die Datei"} im Hintergrund in ein MP4 um, das jeder Browser direkt abspielt. Das spart später Rechenleistung beim Abspielen.</p>
+    <div class="settings"><label>Profil</label><select id="op" style="width:100%">${Object.entries(profiles).map(([k, l]) => `<option value="${k}" ${k === "tv" ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="row" style="margin-top:1em"><button class="primary" id="ogo">Optimieren</button><button id="ox">Abbrechen</button></div>`);
+  $("#ox", m).onclick = () => m.remove();
+  $("#ogo", m).onclick = async () => { try { const r = await api(`/items/${it.id}/optimize`, {method: "POST", body: {profile: $("#op", m).value}}); m.remove(); toast(`${r.queued.length} Konvertierung${r.queued.length === 1 ? "" : "en"} eingereiht`); } catch (e) { alert(e.message); } };
+}
+
+async function policyDialog() {
+  const p = await api("/policy");
+  const m = modal(`<h2 style="margin-top:0">${esc(p.title)}</h2><p>${esc(p.intro)}</p><ul class="helplist">${p.points.map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join("")}</ul>
+    <p class="muted">${esc(p.footer)}</p><div class="row"><button class="primary" id="polok">${esc(p.accept)}</button><button id="polno">${esc(p.decline)}</button></div>`, "policy");
+  $("#polok", m).onclick = async () => { await api("/me/prefs", {method: "PUT", body: {policy_ok: p.version}}).catch(() => {}); LATERNA.prefs.policy_ok = p.version; m.remove(); };
+  $("#polno", m).onclick = () => { location.href = "/logout"; };
+}
+
+(async () => {
+  initTopbar();
+  initLiveSearch();
+  // the privacy notice once per profile (the TV app shows the same text)
+  if (LATERNA.user && !["player", "switch", "wizard", "websetup"].includes(LATERNA.page) && (LATERNA.prefs.policy_ok || 0) < 1) policyDialog().catch(() => {});
+  if (LATERNA.page === "home" && LATERNA.prefs.auto_login === false && !sessionStorage.getItem("laterna.picked") && !new URLSearchParams(location.search).get("tab")) {
+    sessionStorage.setItem("laterna.picked", "1");
+    try { if ((await api("/home/users")).length > 1) { location.href = "/switch"; return; } } catch {}
+  }
+  if (window.laternaSplashRun) window.laternaSplashRun();  // start screen waits for this decision on the home page
+  if (LATERNA.page !== "wizard" && LATERNA.page !== "websetup") AudioPlayer.restore();
+  if (window.SKIN) SKIN.init();  // streaming layouts: own navigation (skins.js)
+  loadNav();
+  const app = $("#app");
+  if (!app || !pages[LATERNA.page]) return;
+  try { const sp = window.SKIN && SKIN.page(LATERNA.page); if (!(sp && await sp(app))) await pages[LATERNA.page](app); } catch (e) { app.innerHTML = `<p class="error">Fehler: ${esc(e.message)}</p>`; console.error(e); }
+})();
+
+
+// ---------------------------------------------------------------- Info: which versions are running
+async function showInfo() {
+  const [h, a] = await Promise.all([fetch("/api/health").then(r => r.json()).catch(() => ({})), fetch("/api/apps").then(r => r.json()).catch(() => ({}))]);
+  const ua = navigator.userAgent, desk = (ua.match(/LaternaDesktop\/([\d.]+)/) || [])[1], droid = (ua.match(/LaternaAndroid\/([\d.]+)/) || [])[1];
+  const state = (mine, latest) => !latest ? "" : mine === latest ? ` <span class="ok">· aktuell</span>` : ` <span class="warn">· Update auf ${esc(latest)} verfügbar</span>`;
+  const here = desk ? `Desktop-App ${esc(desk)}${state(desk, a.desktop)}` : droid ? `Android-App ${esc(droid)}${state(droid, a.android)}` : "Browser (Weboberfläche, immer auf dem Stand des Servers)";
+  const newer = (x, y) => { const p = String(x).split(".").map(Number), q = String(y).split(".").map(Number); for (let i = 0; i < 3; i++) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) > (q[i] || 0); return false; };
+  const outdated = desk ? a.desktop && newer(a.desktop, desk) : droid ? a.android && newer(a.android, droid) : false;
+  // newer apps offer the update directly; older ones only check when they start
+  const canUpdate = desk ? !!window.laternaDesktop : droid ? !!(window.LaternaAndroid && window.LaternaAndroid.checkUpdate) : false;
+  const updateBox = !outdated ? "" : canUpdate ? `<p><button class="primary" id="infoupd">Jetzt aktualisieren</button></p>`
+    : `<p class="warn">Diese App-Version kann das Update noch nicht von hier aus starten: ${desk ? "Laterna einmal ganz schließen und neu öffnen, dann erscheint das Update. Oder im Menü <i>Laterna</i> › <i>Nach Updates suchen</i> (unter Windows mit der Alt-Taste einblenden)." : "die App einmal schließen und neu öffnen, dann erscheint das Update."}</p>`;
+  const row = (k, v) => `<tr><th style="text-align:left;padding:.35em 1.2em .35em 0;font-weight:500;color:var(--muted)">${k}</th><td>${v}</td></tr>`;
+  const m = modal(`<h2 style="margin-top:0">Laterna</h2><table>
+    ${row("Server", `${esc(h.name || LATERNA.server || "Laterna")} · Version ${esc(h.version || "?")}`)}
+    ${row("Diese App", here)}
+    ${row("Desktop-App", a.desktop ? "neueste Version " + esc(a.desktop) : "–")}
+    ${row("Android-App", a.android ? "neueste Version " + esc(a.android) : "–")}
+    ${row("Samsung-TV-App", a.tizen ? "neueste Version " + esc(a.tizen) : "–")}
+    </table>${updateBox}<p class="hint" style="margin-top:1em">Apps installieren und aktualisieren: Einstellungen › Apps &amp; Fernseher.</p>
+    <p style="text-align:right;margin:0"><button class="primary" id="infook">OK</button></p>`);
+  m.querySelector("#infook").onclick = () => m.remove();
+  const u = m.querySelector("#infoupd");
+  if (u) u.onclick = () => { m.remove(); if (desk) window.laternaDesktop.updateNow(); else window.LaternaAndroid.checkUpdate(); };
+}
+document.addEventListener("click", e => { const l = e.target.closest && e.target.closest("#infolink"); if (l) { e.preventDefault(); showInfo(); } });
+
+// Gerät meldet seine echte öffentliche IP (so zeigen auch Geräte hinter einem Proxy ihre externe Adresse)
+(function reportClientIP() {
+  try { if (!window.LATERNA || !LATERNA.user || sessionStorage.getItem("laterna.cip")) return; } catch (e) { return; }
+  fetch("https://api64.ipify.org?format=json", {cache: "no-store"})
+    .then(r => r.json())
+    .then(d => {
+      let internal = null;
+      try { internal = window.LATERNA_LOCAL_IP || (window.laternaDesktop && laternaDesktop.localIp) || (window.LaternaAndroid && LaternaAndroid.getLocalIp && LaternaAndroid.getLocalIp()) || null; } catch (e) {}
+      if ((d && d.ip) || internal) { try { sessionStorage.setItem("laterna.cip", "1"); } catch (e) {} return api("/me/client-ip", {method: "POST", body: {ip: d && d.ip, internal: internal}}); }
+    })
+    .catch(() => {});
+})();
+
+// Live-Sync: Mediathek-Revision abfragen; ändert sie sich (nach einem Scan), aktualisiert sich der Client selbst.
+(function liveSync() {
+  try { if (!window.LATERNA || !LATERNA.user) return; } catch (e) { return; }
+  let rev = null;
+  setInterval(async () => {
+    try {
+      const d = await api("/library-rev");
+      if (rev === null) { rev = d.rev; return; }
+      if (d.rev !== rev) { rev = d.rev; if (document.visibilityState === "visible") location.reload(); }
+    } catch (e) {}
+  }, 20000);
+})();
+
+// horizontal rows (.hscroll): arrow buttons instead of a scrollbar; wraps rows whenever a page renders them
+(function () {
+  function enhance() {
+    document.querySelectorAll(".hscroll:not([data-arrows])").forEach(sc => {
+      sc.dataset.arrows = "1";
+      const wrap = document.createElement("div");
+      wrap.className = "hrow";
+      sc.parentNode.insertBefore(wrap, sc);
+      wrap.appendChild(sc);
+      const btn = (dir, label, sym) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "harrow " + dir; b.setAttribute("aria-label", label); b.textContent = sym;
+        b.onclick = () => sc.scrollBy({left: (dir === "l" ? -1 : 1) * sc.clientWidth * 0.9, behavior: "smooth"});
+        wrap.appendChild(b);
+        return b;
+      };
+      const l = btn("l", "Zurück", "‹"), r = btn("r", "Weiter", "›");
+      const update = () => { l.hidden = sc.scrollLeft <= 4; r.hidden = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 4; };
+      sc.addEventListener("scroll", update, {passive: true});
+      if (window.ResizeObserver) new ResizeObserver(update).observe(sc);
+      update();
+    });
+  }
+  new MutationObserver(enhance).observe(document.body, {childList: true, subtree: true});
+  enhance();
+})();
+
+// "Abspielen" starts right away: the player opens as a full-screen frame over this page. The click here is the user
+// gesture the browser's autoplay rule asks for - a new page /play/... would need a second click on its play button.
+(() => {
+  let frame = null, backUrl = null;
+  function open(href) {
+    if (frame) return;
+    backUrl = location.pathname + location.search;
+    frame = document.createElement("iframe");
+    frame.className = "playerframe"; frame.src = href; frame.title = "Player";
+    frame.allow = "autoplay; fullscreen; picture-in-picture"; frame.allowFullscreen = true;
+    frame.addEventListener("load", () => { try { frame.contentWindow.focus(); } catch (e) {} });
+    document.body.appendChild(frame); document.body.classList.add("playeropen");
+    history.pushState({laternaPlayer: true}, "", href);
+  }
+  function close(href) {
+    if (!frame) return;
+    if (!href || href === backUrl) { history.back(); return; }   // popstate below removes the frame and refreshes
+    frame.remove(); frame = null; location.replace(href);
+  }
+  document.addEventListener("click", e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest('a[href^="/play/"]');
+    if (!a || a.target === "_blank") return;
+    e.preventDefault(); open(a.getAttribute("href"));
+  });
+  window.addEventListener("message", e => {
+    if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || !e.data) return;
+    if (e.data.laterna === "close") close(e.data.href);
+    else if (e.data.laterna === "url" && e.data.href) history.replaceState({laternaPlayer: true}, "", e.data.href);  // next episode
+  });
+  // browser back while playing: close the player, reload the page so "Fortsetzen"/progress is current
+  window.addEventListener("popstate", () => { if (frame) { frame.remove(); frame = null; location.reload(); } });
+})();
+
+// streaming layouts: the bar on top is see-through over the banner and turns solid once the page scrolls
+(function () {
+  const upd = () => document.body.classList.toggle("scrolled", window.scrollY > 40);
+  window.addEventListener("scroll", upd, {passive: true}); upd();
+})();

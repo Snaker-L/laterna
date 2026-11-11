@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block bodyclass %}authbody{% endblock %}
+{% block nav %}{% endblock %}
+{% block navend %}{% endblock %}
+{% block content %}
+<div class="authcard">
+  <div class="authhead"><img src="/static/logo.svg?v=4" alt="" class="authlogo sm"><h1>Neuen Namen wählen</h1>
+  <p class="asub">Der Name „{{ bad }}“ ist in Laterna nicht mehr erlaubt. Bitte wähle einen neuen Namen, dann geht es weiter.</p></div>
+  {% if error %}<p class="aerror">{{ error }}</p>{% endif %}
+  <form method="post" action="/rename" class="aform">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="name">Neuer Name</label>
+    <input id="name" name="name" required autofocus maxlength="40" autocomplete="off">
+    <button type="submit" class="abtn">Speichern</button>
+  </form>
+  <p class="aback"><a href="/switch">Anderes Profil wählen</a> · <a href="/logout">Abmelden</a></p>
+</div>
+{% endblock %}
+{% block scripts %}{% endblock %}

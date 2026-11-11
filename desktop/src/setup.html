@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'">
+<title>Laterna</title><link rel="stylesheet" href="page.css"></head>
+<body><div class="box">
+  <img class="logo" src="logo.svg" alt="">
+  <h1>Mit Laterna verbinden</h1>
+  <p id="intro">Wähle deinen Laterna-Server oder gib seine Adresse ein.</p>
+  <div class="list" id="list"></div>
+  <p class="muted" style="margin-top:-6px"><button class="sec" id="rescan" type="button">Erneut suchen</button></p>
+  <form class="row" id="f"><input id="url" placeholder="z. B. 192.168.1.10:8096 oder https://laterna.example.org" autofocus><button class="primary" id="go">Verbinden</button></form>
+  <div class="msg" id="msg"></div>
+  <div class="muted" id="foot"></div>
+</div><script src="setup.js"></script></body></html>

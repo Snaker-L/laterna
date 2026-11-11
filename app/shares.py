@@ -1,0 +1,603 @@
+"""Network shares (SMB/CIFS and NFS) mounted inside the container.
+
+Mounting needs CAP_SYS_ADMIN in the container (compose: cap_add SYS_ADMIN and
+security_opt apparmor=unconfined). The app runs unprivileged and calls mount/umount
+via sudo (entrypoint.sh writes the sudoers rule). Credentials never appear on a
+command line: SMB passwords go into a 0600 credentials file under /config/shares.
+"""
+import asyncio
+import ipaddress
+import logging
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import config, db
+
+log = logging.getLogger("laterna.shares")
+
+CRED_DIR = config.CONFIG_DIR / "shares"
+CAP_SYS_ADMIN_BIT = 21
+CAP_DAC_READ_SEARCH_BIT = 2  # mount.cifs needs it inside containers ("Unable to apply new capability set")
+DEFAULT_OPTS = {
+    "smb": "vers=3.0,iocharset=utf8,file_mode=0644,dir_mode=0755,noperm",
+    "nfs": "nfsvers=3,nolock,soft,timeo=100,retrans=3",
+}
+PUBLIC_COLS = "id, name, slug, type, host, share, username, domain, read_only, options, enabled, last_error, created_at"
+
+
+def slugify(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return s or "share"
+
+
+def mount_point(share: dict) -> Path:
+    return config.MOUNT_ROOT / share["slug"]
+
+
+def source(share: dict) -> str:
+    if share["type"] == "smb":
+        return f"//{share['host']}/{share['share'].strip('/')}"
+    export = share["share"] if share["share"].startswith("/") else "/" + share["share"]
+    return f"{share['host']}:{export}"
+
+
+# ------------------------------------------------------------------ capability checks
+
+def _cap_bounding_has(bit: int) -> bool:
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("CapBnd:"):
+                return bool(int(line.split()[1], 16) >> bit & 1)
+    except OSError:
+        pass
+    return False
+
+
+def _sudo() -> list[str]:
+    return [] if os.geteuid() == 0 else ["sudo", "-n"]
+
+
+def _run(cmd: list[str], timeout: int = 60) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except FileNotFoundError as e:
+        return 127, str(e)
+    except subprocess.TimeoutExpired:
+        return 124, "Zeitüberschreitung"
+
+
+def capability() -> dict:
+    """What the container can do; shown in the settings UI."""
+    cap = _cap_bounding_has(CAP_SYS_ADMIN_BIT)
+    cap_dac = _cap_bounding_has(CAP_DAC_READ_SEARCH_BIT)
+    # "sudo -n -l <cmd>" exits 0 only when the sudoers rule allows exactly that command without a password
+    sudo_ok = os.geteuid() == 0 or _run(["sudo", "-n", "-l", shutil.which("mount") or "/usr/bin/mount"], timeout=10)[0] == 0
+    helpers = {"smb": bool(shutil.which("mount.cifs")) and cap_dac, "nfs": bool(shutil.which("mount.nfs"))}
+    problems = []
+    if not cap:
+        problems.append("Container hat kein CAP_SYS_ADMIN (compose: cap_add: [SYS_ADMIN, DAC_READ_SEARCH], security_opt: [apparmor=unconfined])")
+    if cap and not cap_dac:
+        problems.append("SMB braucht zusätzlich CAP_DAC_READ_SEARCH (compose: cap_add: [SYS_ADMIN, DAC_READ_SEARCH]); NFS geht auch ohne")
+    if not sudo_ok:
+        problems.append("sudo für mount/umount nicht verfügbar (Entrypoint-Regel fehlt)")
+    if not shutil.which("mount.cifs"):
+        problems.append("mount.cifs fehlt im Image (cifs-utils)")
+    if not helpers["nfs"]:
+        problems.append("mount.nfs fehlt im Image (nfs-common)")
+    return {"mount_capable": cap and sudo_ok and (helpers["smb"] or helpers["nfs"]), "cap_sys_admin": cap,
+            "sudo": sudo_ok, "helpers": helpers, "mount_root": str(config.MOUNT_ROOT), "problems": problems}
+
+
+# ------------------------------------------------------------------ mount state
+
+def _mounted_paths() -> set[str]:
+    out = set()
+    try:
+        for line in Path("/proc/mounts").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                out.add(parts[1].replace("\\040", " ").replace("\\011", "\t"))
+    except OSError:
+        pass
+    return out
+
+
+def is_mounted(path: Path) -> bool:
+    return str(path) in _mounted_paths()
+
+
+def list_shares() -> list[dict]:
+    rows = db.q(f"SELECT {PUBLIC_COLS}, password IS NOT NULL AND password != '' AS has_password FROM shares ORDER BY name")
+    mounted = _mounted_paths()
+    for s in rows:
+        mp = mount_point(s)
+        s["mount_point"] = str(mp)
+        s["source"] = source(s)
+        s["mounted"] = str(mp) in mounted
+        s["read_only"] = bool(s["read_only"])
+        s["enabled"] = bool(s["enabled"])
+        s["has_password"] = bool(s["has_password"])
+    return rows
+
+
+def get(share_id: int) -> dict | None:
+    return db.q1("SELECT * FROM shares WHERE id = ?", (share_id,))
+
+
+def path_available(path: str) -> bool:
+    """False when the path lies on a known share that is currently not mounted."""
+    p = Path(path)
+    for s in db.q("SELECT slug FROM shares"):
+        mp = mount_point(s)
+        if p == mp or mp in p.parents:
+            return is_mounted(mp) and p.is_dir()
+    return p.is_dir()
+
+
+# ------------------------------------------------------------------ mount / unmount
+
+def _cred_file(share: dict) -> Path:
+    CRED_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        CRED_DIR.chmod(0o700)
+    except OSError:
+        pass
+    f = CRED_DIR / f"{share['id']}.cred"
+    lines = [f"username={share.get('username') or 'guest'}", f"password={share.get('password') or ''}"]
+    if share.get("domain"):
+        lines.append(f"domain={share['domain']}")
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return f
+
+
+def _options(share: dict) -> str:
+    extra = [o.strip() for o in (share.get("options") or "").split(",") if o.strip()]
+    keys = {o.split("=")[0] for o in extra}
+    opts = [o for o in DEFAULT_OPTS[share["type"]].split(",") if o.split("=")[0] not in keys]
+    if share["type"] == "smb":
+        opts.append(f"credentials={_cred_file(share)}")
+        if "uid" not in keys:
+            opts.append(f"uid={os.getuid()}")
+        if "gid" not in keys:
+            opts.append(f"gid={os.getgid()}")
+    if share.get("read_only", 1) and "rw" not in keys:
+        opts.append("ro")
+    return ",".join(opts + extra)
+
+
+def mount(share: dict) -> None:
+    """Mount the share or raise RuntimeError with a readable reason."""
+    mp = mount_point(share)
+    mp.mkdir(parents=True, exist_ok=True)
+    if is_mounted(mp):
+        return
+    fstype = "cifs" if share["type"] == "smb" else "nfs"
+    cmd = _sudo() + ["mount", "-t", fstype, source(share), str(mp), "-o", _options(share)]
+    rc, out = _run(cmd)
+    if rc != 0:
+        hint = ""
+        if "Unable to apply new capability set" in out:
+            hint = " (Container braucht cap_add DAC_READ_SEARCH zusätzlich zu SYS_ADMIN)"
+        elif "Operation not permitted" in out or "permission denied" in out.lower() and fstype == "nfs":
+            hint = " (Hinweis: Container braucht cap_add SYS_ADMIN und apparmor=unconfined, bei NFS zusätzlich die Freigabe für die Host-IP)"
+        if "Permission denied" in out and fstype == "cifs":
+            hint = " (Benutzername/Passwort oder Freigabename prüfen)"
+        raise RuntimeError(f"mount fehlgeschlagen (rc={rc}): {out or 'keine Ausgabe'}{hint}")
+    log.info("Freigabe %s eingebunden: %s -> %s", share["name"], source(share), mp)
+
+
+def unmount(share: dict, lazy: bool = True) -> None:
+    mp = mount_point(share)
+    if not is_mounted(mp):
+        return
+    cmd = _sudo() + ["umount"] + (["-l"] if lazy else []) + [str(mp)]
+    rc, out = _run(cmd)
+    if rc != 0:
+        raise RuntimeError(f"umount fehlgeschlagen (rc={rc}): {out}")
+    log.info("Freigabe %s getrennt", share["name"])
+
+
+def _set_error(share_id: int, err: str | None) -> None:
+    if err:
+        from . import events
+        events.record("share", f"Freigabe {share_id}: {err[:160]}")
+    db.ex("UPDATE shares SET last_error = ? WHERE id = ?", (err, share_id))
+
+
+def try_mount(share: dict) -> str | None:
+    """Mount and record the result; returns the error text or None."""
+    try:
+        mount(share)
+        _set_error(share["id"], None)
+        return None
+    except RuntimeError as e:
+        log.warning("Freigabe %s: %s", share["name"], e)
+        _set_error(share["id"], str(e))
+        return str(e)
+
+
+def mount_all() -> None:
+    if not db.q1("SELECT 1 FROM shares WHERE enabled = 1"):
+        return
+    cap = capability()
+    if not cap["mount_capable"]:
+        log.warning("Netzwerkfreigaben konfiguriert, aber Container kann nicht mounten: %s", "; ".join(cap["problems"]))
+    for s in db.q("SELECT * FROM shares WHERE enabled = 1 ORDER BY id"):
+        try_mount(s)
+
+
+def unmount_all() -> None:
+    for s in db.q("SELECT * FROM shares"):
+        try:
+            unmount(s)
+        except RuntimeError as e:
+            log.warning("%s", e)
+
+
+# ------------------------------------------------------------------ CRUD
+
+def create(data: dict) -> dict:
+    slug = slugify(data["name"])
+    if db.q1("SELECT 1 FROM shares WHERE slug = ?", (slug,)):
+        raise ValueError("Eine Freigabe mit diesem Namen existiert bereits")
+    share_id = db.ex(
+        "INSERT INTO shares(name, slug, type, host, share, username, password, domain, read_only, options, enabled, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,1,?)",
+        (data["name"].strip(), slug, data["type"], data["host"].strip(), data["share"].strip(), data.get("username") or None,
+         data.get("password") or None, data.get("domain") or None, 1 if data.get("read_only", True) else 0,
+         data.get("options") or None, db.now()))
+    return get(share_id)
+
+
+def update(share: dict, data: dict) -> dict:
+    fields = {k: data[k] for k in ("name", "host", "share", "username", "domain", "options", "read_only", "type") if k in data and data[k] is not None}
+    if data.get("password"):  # empty = keep
+        fields["password"] = data["password"]
+    if "read_only" in fields:
+        fields["read_only"] = 1 if fields["read_only"] else 0
+    if fields:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        db.ex(f"UPDATE shares SET {sets} WHERE id = ?", (*fields.values(), share["id"]))
+    return get(share["id"])
+
+
+def libraries_using(share: dict) -> list[dict]:
+    mp = str(mount_point(share))
+    return db.q("""SELECT DISTINCT l.id, l.name, f.path FROM libraries l JOIN library_folders f ON f.library_id = l.id
+                   WHERE f.path = ? OR f.path LIKE ?""", (mp, mp + "/%"))
+
+
+def delete(share: dict) -> None:
+    try:
+        unmount(share)
+    except RuntimeError as e:
+        log.warning("%s", e)
+    db.ex("DELETE FROM shares WHERE id = ?", (share["id"],))
+    cred = CRED_DIR / f"{share['id']}.cred"
+    if cred.exists():
+        cred.unlink()
+    mp = mount_point(share)
+    try:
+        if mp.is_dir() and not is_mounted(mp):
+            mp.rmdir()
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ folder browser: discovery, share listing, probe mounts
+
+def list_dirs(p: Path) -> list[dict]:
+    """Subdirectories of p (hidden ones skipped); raises PermissionError."""
+    out = []
+    for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
+        try:
+            if child.is_dir() and not child.name.startswith("."):
+                out.append({"name": child.name, "path": str(child)})
+        except OSError:
+            continue
+    return out
+
+
+def known_hosts() -> list[str]:
+    return [r["host"] for r in db.q("SELECT DISTINCT host FROM shares ORDER BY host")]
+
+
+def candidate_subnets(client_ip: str | None = None) -> list[str]:
+    """/24 networks worth scanning: configured ones, those of known shares, and the browser's own network."""
+    nets: list[str] = []
+    for raw in [x.strip() for x in config.SCAN_SUBNETS.split(",") if x.strip()]:
+        try:
+            nets.append(str(ipaddress.ip_network(raw, strict=False)))
+        except ValueError:
+            log.warning("LATERNA_SCAN_SUBNETS: ungültig: %s", raw)
+    for ip in known_hosts() + ([client_ip] if client_ip else []):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            try:
+                addr = ipaddress.ip_address(socket.gethostbyname(ip))
+            except (OSError, ValueError):
+                continue
+        if addr.version == 4 and addr.is_private and not addr.is_loopback:
+            nets.append(str(ipaddress.ip_network(f"{addr}/24", strict=False)))
+    return list(dict.fromkeys(nets))
+
+
+async def _tcp_open(ip: str, port: int, timeout: float, sem: asyncio.Semaphore) -> bool:
+    async with sem:
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+            w.close()
+            return True
+        except (OSError, asyncio.TimeoutError):
+            return False
+
+
+def _resolve_name(ip: str) -> str:
+    nmb = shutil.which("nmblookup")
+    if nmb:
+        rc, out = _run([nmb, "-A", ip], timeout=4)
+        for line in out.splitlines():
+            m = re.match(r"\s+(\S+)\s+<00>\s+-\s+(?!<GROUP>)", line)
+            if m:
+                return m.group(1)
+    try:
+        return socket.gethostbyaddr(ip)[0].split(".")[0]
+    except OSError:
+        return ""
+
+
+async def scan_hosts(subnets: list[str], timeout: float = 0.6) -> list[dict]:
+    """TCP connect scan for SMB (445) and NFS (2049) across the given networks."""
+    targets = []
+    for n in subnets:
+        try:
+            net = ipaddress.ip_network(n, strict=False)
+        except ValueError:
+            continue
+        if net.num_addresses > 1024:
+            log.warning("Netzwerk-Scan: %s zu groß, übersprungen", n)
+            continue
+        targets.extend(str(h) for h in net.hosts())
+    sem = asyncio.Semaphore(256)
+    smb = await asyncio.gather(*(_tcp_open(ip, 445, timeout, sem) for ip in targets))
+    nfs = await asyncio.gather(*(_tcp_open(ip, 2049, timeout, sem) for ip in targets))
+    hits = [{"ip": ip, "smb": s, "nfs": n} for ip, s, n in zip(targets, smb, nfs) if s or n]
+    loop = asyncio.get_running_loop()
+    names = await asyncio.gather(*(asyncio.wait_for(loop.run_in_executor(None, _resolve_name, h["ip"]), 5) for h in hits),
+                                 return_exceptions=True)
+    for h, name in zip(hits, names):
+        h["name"] = name if isinstance(name, str) else ""
+    return hits
+
+
+class AuthRequired(RuntimeError):
+    pass
+
+
+def _temp_cred(spec: dict) -> Path:
+    tmp = dict(spec, id=f"tmp-{secrets.token_hex(6)}", type="smb", _probe=True)
+    return _cred_file(tmp)
+
+
+def list_smb_shares(host: str, username: str | None = None, password: str | None = None, domain: str | None = None) -> list[dict]:
+    """Disk shares on host via smbclient -L; AuthRequired when guest access is refused."""
+    exe = shutil.which("smbclient")
+    if not exe:
+        raise RuntimeError("smbclient fehlt im Image")
+    cred = None
+    cmd = [exe, "-L", host, "-g"]
+    if username or password:
+        cred = _temp_cred({"username": username, "password": password, "domain": domain})
+        cmd += ["-A", str(cred)]
+    else:
+        cmd += ["-N"]
+    try:
+        rc, out = _run(cmd, timeout=25)
+    finally:
+        if cred and cred.exists():
+            cred.unlink()
+    found = []
+    for line in out.splitlines():
+        if line.startswith("Disk|"):
+            _, name, comment = (line.split("|", 2) + [""])[:3]
+            if not name.endswith("$"):
+                found.append({"name": name, "comment": comment.strip()})
+    if found or (rc == 0 and "NT_STATUS" not in out):
+        return found
+    if any(k in out for k in ("NT_STATUS_ACCESS_DENIED", "NT_STATUS_LOGON_FAILURE", "NT_STATUS_WRONG_PASSWORD", "NT_STATUS_ACCOUNT")):
+        raise AuthRequired("Anmeldung erforderlich" if not username else "Benutzername oder Passwort falsch")
+    raise RuntimeError(out.strip().splitlines()[-1] if out.strip() else f"smbclient rc={rc}")
+
+
+def list_nfs_exports(host: str) -> list[dict]:
+    exe = shutil.which("showmount")
+    if not exe:
+        raise RuntimeError("showmount fehlt im Image (nfs-common)")
+    rc, out = _run([exe, "-e", "--no-headers", host], timeout=20)
+    if rc != 0:
+        raise RuntimeError(out.strip().splitlines()[-1] if out.strip() else f"showmount rc={rc}")
+    exports = []
+    for line in out.splitlines():
+        parts = line.split()
+        if parts and parts[0].startswith("/"):
+            exports.append({"name": parts[0], "comment": " ".join(parts[1:])})
+    return exports
+
+
+# --- probe mounts: temporary read-only mounts for browsing a share before it is saved
+
+PROBE_DIR = ".probe"
+PROBE_TTL = 15 * 60
+_probes: dict[str, dict] = {}
+_probes_lock = threading.Lock()
+
+
+def _probe_share(token: str, spec: dict) -> dict:
+    return {"id": f"probe-{token}", "name": f"probe {token}", "slug": f"{PROBE_DIR}/{token}", "type": spec["type"], "host": spec["host"],
+            "share": spec["share"], "username": spec.get("username"), "password": spec.get("password"), "domain": spec.get("domain"),
+            "options": spec.get("options"), "read_only": 1, "_probe": True}
+
+
+def probe_open(spec: dict) -> dict:
+    """Mount spec read-only under MOUNT_ROOT/.probe/<token>; returns {token, path}. Raises RuntimeError."""
+    probe_sweep()
+    token = secrets.token_urlsafe(9)
+    share = _probe_share(token, spec)
+    mount(share)
+    with _probes_lock:
+        _probes[token] = {"share": share, "created": time.time()}
+    return {"token": token, "path": str(mount_point(share))}
+
+
+def probe_get(token: str) -> dict | None:
+    with _probes_lock:
+        p = _probes.get(token)
+    return p["share"] if p else None
+
+
+def probe_close(token: str) -> None:
+    with _probes_lock:
+        p = _probes.pop(token, None)
+    if not p:
+        return
+    share = p["share"]
+    try:
+        unmount(share)
+    except RuntimeError as e:
+        log.warning("Probe %s: %s", token, e)
+    cred = CRED_DIR / f"{share['id']}.cred"
+    if cred.exists():
+        cred.unlink()
+    try:
+        mount_point(share).rmdir()
+    except OSError:
+        pass
+
+
+def probe_sweep(all_: bool = False) -> None:
+    """Drop expired probes (or all of them); also unmounts stale probe mounts from a previous run."""
+    now = time.time()
+    with _probes_lock:
+        stale = [t for t, p in _probes.items() if all_ or now - p["created"] > PROBE_TTL]
+    for t in stale:
+        probe_close(t)
+    root = config.MOUNT_ROOT / PROBE_DIR
+    if root.is_dir():
+        with _probes_lock:
+            live = set(_probes)
+        for d in root.iterdir():
+            if d.name in live:
+                continue
+            if is_mounted(d):
+                rc, out = _run(_sudo() + ["umount", "-l", str(d)])
+                if rc != 0:
+                    log.warning("Probe-Mount %s: %s", d, out)
+                    continue
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+        for f in CRED_DIR.glob("probe-*.cred") if CRED_DIR.is_dir() else []:
+            if f.stem.removeprefix("probe-") not in live:
+                f.unlink(missing_ok=True)
+        for f in CRED_DIR.glob("tmp-*.cred") if CRED_DIR.is_dir() else []:
+            f.unlink(missing_ok=True)
+
+
+def probe_browse(token: str, rel: str = "") -> dict:
+    share = probe_get(token)
+    if not share:
+        raise KeyError(token)
+    root = mount_point(share).resolve()
+    target = (root / rel.strip("/")).resolve() if rel.strip("/") else root
+    if target != root and root not in target.parents:
+        raise PermissionError("Pfad außerhalb der Freigabe")
+    if not target.is_dir():
+        raise FileNotFoundError(rel)
+    rel_now = str(target.relative_to(root)) if target != root else ""
+    dirs = [{"name": d["name"], "rel": (rel_now + "/" if rel_now else "") + d["name"]} for d in list_dirs(target)]
+    parent = None if not rel_now else (str(Path(rel_now).parent) if Path(rel_now).parent != Path(".") else "")
+    return {"token": token, "rel": rel_now, "parent": parent, "dirs": dirs}
+
+
+def unique_name(base: str, host: str) -> str:
+    base = base.strip().strip("/").split("/")[-1] or host
+    name = base
+    if db.q1("SELECT 1 FROM shares WHERE slug = ?", (slugify(name),)):
+        name = f"{base} {host}"
+    n = 2
+    while db.q1("SELECT 1 FROM shares WHERE slug = ?", (slugify(name),)):
+        name = f"{base} {host} {n}"
+        n += 1
+    return name
+
+
+def _host_key(host: str) -> str:
+    """Compare hosts by address so that 'nas.example.local' and '192.168.1.20' count as the same NAS."""
+    h = (host or "").strip().lower()
+    try:
+        return socket.gethostbyname(h)
+    except OSError:
+        return h
+
+
+def _parts(path: str) -> list[str]:
+    return [p for p in (path or "").replace("\\", "/").split("/") if p]
+
+
+def find_covering_share(spec: dict, sub: str = "") -> tuple[dict, str] | None:
+    """An existing share that already contains <share>/<sub> on the same host: (share, remaining subpath)."""
+    want = _parts(spec["share"]) + _parts(sub)
+    host = _host_key(spec["host"])
+    best = None
+    for s in db.q("SELECT * FROM shares WHERE type = ?", (spec["type"],)):
+        have = _parts(s["share"])
+        if len(have) <= len(want) and [p.lower() for p in have] == [p.lower() for p in want[:len(have)]] and _host_key(s["host"]) == host:
+            if best is None or len(have) > len(_parts(best["share"])):
+                best = s
+    if not best:
+        return None
+    return best, "/".join(want[len(_parts(best["share"])):])
+
+
+def probe_adopt(token: str, name: str | None, subpath: str = "", read_only: bool = True) -> dict:
+    """Persist the probed share permanently, mount it and return {share, path} with path = mount point + subpath.
+    If the NAS share (or a parent folder of the chosen one) is already set up, that share is reused instead."""
+    share = probe_get(token)
+    if not share:
+        raise KeyError(token)
+    sub = subpath.strip("/")
+    if ".." in Path(sub).parts:
+        raise PermissionError("ungültiger Unterordner")
+    covering = find_covering_share(share, sub)
+    if covering:
+        existing, rest = covering
+        probe_close(token)
+        if not is_mounted(mount_point(existing)):
+            err = try_mount(existing)
+            if err:
+                raise RuntimeError(err)
+        view = next(x for x in list_shares() if x["id"] == existing["id"])
+        return {"share": view, "path": str(mount_point(existing) / rest if rest else mount_point(existing)), "reused": True}
+    spec = {"name": name or unique_name(share["share"], share["host"]), "type": share["type"], "host": share["host"], "share": share["share"],
+            "username": share.get("username"), "password": share.get("password"), "domain": share.get("domain"),
+            "options": share.get("options"), "read_only": read_only}
+    probe_close(token)
+    s = create(spec)
+    err = try_mount(s)
+    if err:
+        raise RuntimeError(err)
+    path = mount_point(s) / sub if sub else mount_point(s)
+    view = next(x for x in list_shares() if x["id"] == s["id"])
+    return {"share": view, "path": str(path)}

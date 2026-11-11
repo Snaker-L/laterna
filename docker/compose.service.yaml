@@ -1,0 +1,43 @@
+# Service-Block für einen bestehenden Portainer-Stack (Variablen wie bei Sonarr/Radarr).
+# Zusätzliche Stack-Variablen: LATERNA_TMDB_API_KEY (optional)
+  ############### Laterna ###############
+  laterna:
+    image: ghcr.io/snaker-l/laterna:latest
+    container_name: ${CONTAINER_PREFIX}laterna
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=${UMASK}
+      - LATERNA_LIBRARIES=Filme:movie:/data/movies;Serien:tv:/data/tv
+      - LATERNA_TMDB_API_KEY=${LATERNA_TMDB_API_KEY}
+      - LATERNA_METADATA_LANGUAGE=de-DE
+      - LATERNA_HWACCEL=auto
+      - LATERNA_UPDATE_REPO=Snaker-L/laterna
+    volumes:
+      - ${CONFIG_PATH}/laterna/conf:/config
+      - ${CONFIG_PATH}/laterna/transcode:/transcode
+      - ${DATA_PATH}/radarr/data/movies:/data/movies:ro
+      - ${DATA_PATH}/sonarr/data/tv:/data/tv:ro
+    ports:
+      - 8096:8096
+    # Netzwerkfreigaben (SMB/NFS) aus der Laterna-Oberfläche einbinden: der Container braucht
+    # dafür Mount-Rechte. Ohne diese beiden Zeilen zeigt die Oberfläche "Einbinden nicht möglich".
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor=unconfined
+    # Hardware-Transcoding: passenden Block aktivieren
+    # Intel / AMD (VAAPI):
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # NVIDIA (nvidia-container-toolkit auf dem Host):
+    # runtime: nvidia
+    # Raspberry Pi (V4L2):
+    # devices:
+    #   - /dev/video10:/dev/video10
+    #   - /dev/video11:/dev/video11
+    networks:
+      - Multimedia_Services
+    restart: ${RESTART_POLICY}

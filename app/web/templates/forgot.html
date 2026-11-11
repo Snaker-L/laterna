@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block bodyclass %}authbody{% endblock %}
+{% block nav %}{% endblock %}
+{% block navend %}{% endblock %}
+{% block content %}
+<div class="authcard">
+  <div class="authhead"><img src="/static/logo.svg?v=4" alt="" class="authlogo sm"><h1>Passwort vergessen</h1></div>
+  {% if sent %}
+    <p class="ainfo2">Wenn es zu dieser Angabe ein Konto mit E-Mail-Adresse gibt, ist jetzt eine E-Mail mit einem Link unterwegs. Der Link gilt eine Stunde.</p>
+    <p class="asub">Keine E-Mail bekommen? Auch im Spam-Ordner nachsehen. Konten ohne hinterlegte E-Mail-Adresse kann nur der Administrator zurücksetzen.</p>
+  {% elif not mail_ok %}
+    <p class="aerror">Auf diesem Server ist der E-Mail-Versand nicht eingerichtet. Bitte wende dich an den Administrator, er kann dein Passwort zurücksetzen.</p>
+  {% else %}
+    {% if error %}<p class="aerror">{{ error }}</p>{% endif %}
+    <p class="asub" style="margin-bottom:1em">Gib deinen Benutzernamen oder deine E-Mail-Adresse ein. Du bekommst einen Link, mit dem du ein neues Passwort festlegst.</p>
+    <form method="post" action="/forgot" class="aform" id="forgotform">
+      <label for="login">E-Mail-Adresse oder Benutzername</label>
+      <input id="login" name="login" value="{{ login or '' }}" required autofocus autocomplete="username">
+      <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <input type="hidden" name="pow_salt"><input type="hidden" name="pow_expires"><input type="hidden" name="pow_signature"><input type="hidden" name="pow_nonce">
+      <label class="human" id="human"><input type="checkbox" id="humanbox"><span class="hbox"></span><span class="htext">Ich bin kein Roboter</span><span class="hstate" id="hstate"></span></label>
+      <button type="submit" class="abtn" id="forgotbtn" disabled>Link anfordern</button>
+    </form>
+  {% endif %}
+  <p class="aback"><a href="/login">Zurück zur Anmeldung</a></p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/pow.js?v={{ version }}"></script>{% endblock %}

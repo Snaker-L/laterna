@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080, user-scalable=no">
+<title>Laterna</title>
+<link rel="stylesheet" href="style.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<div id="root">
+  <div id="screen"></div>
+  <object id="av-player" type="application/avplayer"></object>
+  <div id="toast"></div>
+  <div id="splash" class="splash">
+<div class="splash-in">
+    <div class="splash-lamp">
+      <div class="splash-glow"></div>
+      <svg viewBox="0 0 64 64" class="splash-svg">
+        <defs>
+          <linearGradient id="spGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#7b3fe4"/></linearGradient>
+          <linearGradient id="spMetal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c9c9d1"/><stop offset="1" stop-color="#8d8d97"/></linearGradient>
+        </defs>
+        <g class="sp-rays" stroke="#8ab4ff" stroke-width="2" stroke-linecap="round">
+          <line x1="47" y1="26" x2="54" y2="22"/><line x1="48" y1="33" x2="56" y2="33"/><line x1="47" y1="40" x2="54" y2="44"/>
+          <line x1="17" y1="26" x2="10" y2="22"/><line x1="16" y1="33" x2="8" y2="33"/><line x1="17" y1="40" x2="10" y2="44"/>
+        </g>
+        <g class="sp-body">
+          <path d="M27 11a5 5 0 0 1 10 0" fill="none" stroke="url(#spMetal)" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M23 15h18l-3 6H26z" fill="url(#spMetal)"/>
+          <rect x="30" y="11" width="4" height="4" rx="1" fill="#c9c9d1"/>
+          <rect x="24.5" y="21" width="15" height="24" rx="2" fill="#1b1b21" stroke="url(#spMetal)" stroke-width="2"/>
+          <rect x="27" y="23.5" width="10" height="19" rx="1.2" fill="url(#spGlass)"/>
+          <rect class="sp-dark" x="27" y="23.5" width="10" height="19" rx="1.2" fill="#121218"/>
+          <path class="sp-flame" d="M28.5 27.7v10.6l7-5.3z" fill="#f3efff"/>
+          <rect x="22" y="45" width="20" height="4.5" rx="1.5" fill="url(#spMetal)"/>
+          <rect x="25" y="49.5" width="14" height="3" rx="1" fill="#8d8d97"/>
+        </g>
+      </svg>
+    </div>
+    <div class="splash-title">Licht aus. Laterna an.</div>
+    <div class="splash-sub">Alles, was du schauen willst, an einem Ort.</div>
+  </div>
+  </div>
+</div>
+<script>window.LATERNA_SERVER = "@@SERVER@@"; window.LATERNA_VERSION = "@@VERSION@@";</script>
+<script src="app.js"></script>
+</body>
+</html>

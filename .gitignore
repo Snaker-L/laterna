@@ -1,0 +1,47 @@
+# Laufzeitdaten: gehören dem jeweiligen Server, nie ins Repo
+config/
+transcode/
+*.db
+*.db-*
+*.db.bak*
+*.sqlite*
+*.log
+
+# Zugangsdaten und Schlüssel
+.env
+.env.*
+secrets.yaml
+secrets.yml
+secrets.json
+*.secret
+client_secret*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+sign/
+pass
+
+# Build-Ergebnisse (kommen als Dateien in die GitHub-Releases)
+*.apk
+*.aab
+*.wgt
+*.exe
+*.dmg
+*.AppImage
+desktop/dist/
+desktop/node_modules/
+android/build/
+android/work/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Private Stack-Dateien
+docker/multimedia-stack.*
+docker/*.local.yml
+docker/*.local.yaml
