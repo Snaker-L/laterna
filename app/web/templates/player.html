@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block bodyclass %}playerbody{% endblock %}
+{% block nav %}{% endblock %}
+{% block navend %}{% endblock %}
+{% block content %}
+<div id="player" class="player">
+  <video id="video" playsinline autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+  <img id="pframe" class="pframe" alt="" hidden>
+  <div class="overlay top">
+    <a class="back" id="back" href="#">‹ Zurück</a>
+    <div class="ptitle" id="ptitle"></div>
+    <div class="pmethod" id="pmethod"></div>
+    <button class="plock" id="btnlock" title="Bildschirm sperren" hidden><svg viewBox="0 0 24 24" width="26" height="26"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
+  </div>
+  <div class="lockov" id="lockov" hidden>
+    <div class="lockhint" id="lockhint">🔒 Gesperrt – zweimal tippen zum Entsperren</div>
+    <div class="unlock" id="unlock" hidden><div class="ulfill" id="ulfill"></div><span class="ultext">Zum Entsperren nach rechts schieben</span><div class="ulknob" id="ulknob">🔓</div></div>
+  </div>
+  <div class="overlay bottom" id="controls">
+    <div class="seekrow">
+      <span id="tcur">0:00</span>
+      <input type="range" id="seek" min="0" max="1000" value="0" step="1">
+      <span id="tdur">0:00</span>
+      <span id="tend" class="tend"></span>
+    </div>
+    <div class="buttons">
+      <button id="btnback" title="-10s (←)">« 10</button>
+      <button id="btnplay" title="Play/Pause (Leertaste)">⏸</button>
+      <button id="btnfwd" title="+10s (→)">10 »</button>
+      <button id="btnrestart" title="Von Anfang an">⟲ Von Anfang an</button>
+      <span class="spacer"></span>
+      <select id="selquality" title="Qualität"></select>
+      <select id="selaudio" title="Tonspur"></select>
+      <select id="selsub" title="Untertitel"></select>
+      <button id="btnprev" title="Vorherige Episode" hidden>◀ Vorherige</button>
+      <button id="btnnext" title="Nächste Episode" hidden>Nächste ▶</button>
+      <button id="btnfs" title="Vollbild (f)">⛶</button>
+    </div>
+  </div>
+  <div class="spinner" id="spinner"></div>
+  <div class="perror" id="perror" hidden></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/player.js?v={{ version }}"></script>{% endblock %}

@@ -1,0 +1,3 @@
+Samsung Tizen developer CA certificates (public), taken from Apps2Samsung (https://github.com/Apps2Samsung/Apps2Samsung, MIT License,
+Copyright (c) 2025 Patrick Stel). The SDB protocol and widget signing in app/tizen.py are a Python port of TizenSdb.Core
+(https://github.com/PatrickSt1991/tizen-sdb, MIT License).

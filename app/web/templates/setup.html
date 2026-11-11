@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block bodyclass %}authbody{% endblock %}
+{% block nav %}{% endblock %}
+{% block navend %}{% endblock %}
+{% block content %}
+<div class="authcard">
+  <div class="authhead"><img src="/static/logo.svg?v=4" alt="" class="authlogo sm"><h1>Willkommen bei Laterna</h1>
+    <p class="asub">Erstelle das Konto des Administrators. Danach richtest du deinen Server ein.</p></div>
+  {% if error %}<p class="aerror">{{ error }}</p>{% endif %}
+  {% set show_unconfigured = true %}{% set next = "/setup/server" %}
+  {% include "partials/social.html" %}
+  <form method="post" action="/setup" class="aform" id="signup">
+    <label for="email">E-Mail-Adresse</label>
+    <input id="email" name="email" type="email" value="{{ email or '' }}" required autocomplete="email">
+    <label for="password">Passwort erstellen <span class="pwstrength" id="pwstrength"></span></label>
+    <input id="password" name="password" type="password" required autocomplete="new-password">
+    {% include "partials/pwrules.html" %}
+    <button type="submit" class="abtn" id="signupbtn" disabled>Konto erstellen</button>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/auth.js?v={{ version }}"></script>{% endblock %}

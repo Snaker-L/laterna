@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Laterna Test</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; background: #1f2326; color: #eee; font-family: "Samsung One", "Tizen Sans", sans-serif; overflow: hidden; }
+  .wrap { padding: 90px 140px; }
+  h1 { font-size: 64px; margin: 0 0 10px; color: #8f84ff; }
+  .sub { font-size: 30px; color: #9ea2a8; margin-bottom: 60px; }
+  .row { font-size: 34px; margin: 22px 0; }
+  .ok { color: #5ec269; } .bad { color: #e0564a; } .muted { color: #9ea2a8; }
+  .keys { margin-top: 50px; font-size: 30px; color: #9ea2a8; }
+  .key { display: inline-block; background: #33363a; border-radius: 10px; padding: 12px 24px; margin: 8px 10px 0 0; color: #fff; }
+  .foot { position: absolute; bottom: 60px; left: 140px; font-size: 26px; color: #9ea2a8; }
+  img { width: 120px; height: 120px; float: right; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <img src="icon.png" alt="">
+  <h1>Laterna läuft auf diesem Fernseher</h1>
+  <div class="sub">Test-App @@VERSION@@ · Schritt 1 der Samsung-TV-Einrichtung</div>
+  <div class="row">Server: <b>@@SERVER@@</b></div>
+  <div class="row">Verbindung: <span id="conn" class="muted">wird geprüft…</span></div>
+  <div class="row">Fernseher: <span id="dev" class="muted">–</span></div>
+  <div class="keys">Fernbedienung testen – drücke ein paar Tasten:<div id="keys"></div></div>
+</div>
+<div class="foot">Zurück-Taste beendet die App.</div>
+<script src="app.js"></script>
+</body>
+</html>

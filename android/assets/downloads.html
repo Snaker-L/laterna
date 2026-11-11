@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Downloads – Laterna</title>
+<style>
+  :root{--bg:#1f2326;--bg2:#282a2d;--bg3:#33363a;--fg:#eee;--muted:#9ea2a8;--accent:#6c5ce7;--accent2:#4f8cff;--danger:#e0564a;--ok:#5cc98a}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  button{font:inherit;border:0;cursor:pointer;color:var(--fg)}
+  /* top bar like the normal interface */
+  .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:.7em;padding:.7em 1.1em;background:linear-gradient(var(--bg) 75%,#1f232600)}
+  .brand{display:flex;align-items:center;gap:.5em;font-weight:700;color:var(--accent);font-size:1.15rem}
+  .brand img{width:30px;height:30px}
+  .top .sp{flex:1}
+  .pill{background:#ffffff14;border-radius:20px;padding:.45em .95em;font-size:.9rem}
+  .pill.on{background:linear-gradient(135deg,var(--accent2),var(--accent));color:#fff}
+  main{padding:0 1.1em 7em}
+  /* offline / online notice */
+  .notice{display:flex;gap:.9em;align-items:center;background:linear-gradient(135deg,#2c2f45,#2a2d31);border:1px solid #6c5ce755;border-radius:12px;padding:.9em 1.1em;margin:.3em 0 1.2em}
+  .notice .ic{font-size:1.7rem;flex:none}
+  .notice b{display:block;margin-bottom:.1em}
+  .notice span{color:var(--muted);font-size:.9rem}
+  .notice.online{border-color:#5cc98a55;background:linear-gradient(135deg,#243a30,#2a2d31)}
+  h2{font-size:1.15rem;font-weight:600;margin:1.4em 0 .7em;display:flex;align-items:center;gap:.6em}
+  h2 small{color:var(--muted);font-weight:400;font-size:.8rem}
+  h2 .act{margin-left:auto;background:none;color:var(--accent2);font-size:.85rem;padding:.2em 0}
+  /* poster cards */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:1.1em .9em}
+  .card{position:relative;display:block;text-align:left;background:none;padding:0}
+  .poster{position:relative;aspect-ratio:2/3;border-radius:8px;overflow:hidden;background:linear-gradient(160deg,#3a3d42,#26282b);box-shadow:0 2px 10px #0006}
+  .poster img{width:100%;height:100%;object-fit:cover;display:block}
+  .poster .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:2.4rem;opacity:.35}
+  .poster .shade{position:absolute;inset:0;background:#000a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.4em;font-size:.8rem;text-align:center;padding:.5em}
+  .poster .shade.err{background:#3a1512cc;color:#ffb3ab}
+  .poster .ring{width:48px;height:48px}
+  .poster .badge{position:absolute;top:6px;right:6px;background:#000b;border-radius:12px;padding:.1em .55em;font-size:.75rem}
+  .poster .badge.ok{background:var(--ok);color:#06210f;font-weight:600}
+  .poster .bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:#ffffff30}
+  .poster .bar i{display:block;height:100%;background:var(--accent)}
+  .card .t{margin-top:.45em;font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .s{color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .chk{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;border:2px solid #fff;background:#0008;display:flex;align-items:center;justify-content:center;font-size:.9rem;z-index:2}
+  .card.sel .chk{background:var(--accent);border-color:var(--accent)}
+  .card.sel .poster{outline:3px solid var(--accent);outline-offset:-3px}
+  /* show page */
+  .showhead{display:flex;gap:1em;align-items:flex-end;margin:.4em 0 1em}
+  .showhead .poster{width:110px;flex:none}
+  .showhead h1{margin:0 0 .2em;font-size:1.4rem}
+  .showhead .m{color:var(--muted);font-size:.9rem}
+  .back{background:none;color:var(--muted);padding:.3em 0;font-size:.95rem}
+  .ep{display:flex;align-items:center;gap:.8em;background:var(--bg2);border-radius:10px;padding:.65em .8em;margin:.45em 0}
+  .ep .n{color:var(--muted);font-size:.8rem;min-width:4.4em}
+  .ep .info{flex:1;min-width:0}
+  .ep .tt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ep .st{font-size:.8rem;color:var(--muted);margin-top:.15em}
+  .ep .st.err{color:#ff8a80}
+  .ep .pb{height:3px;background:#ffffff1c;border-radius:2px;margin-top:.35em;overflow:hidden}.ep .pb i{display:block;height:100%;background:var(--accent)}
+  .ep .playb{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--accent2),var(--accent));color:#fff;font-size:1rem;padding-left:3px;flex:none}
+  .ep .x{background:none;color:var(--muted);font-size:1.2rem;padding:.3em .4em}
+  .ep .retry{background:#ffffff14;border-radius:16px;padding:.35em .8em;font-size:.82rem}
+  .ep.sel{outline:2px solid var(--accent)}
+  .ep .cb{width:24px;height:24px;border-radius:50%;border:2px solid #fff8;flex:none;display:flex;align-items:center;justify-content:center;font-size:.8rem}
+  .ep.sel .cb{background:var(--accent);border-color:var(--accent)}
+  .foot{margin-top:2em;color:var(--muted);font-size:.85rem;display:flex;flex-wrap:wrap;gap:.6em 1.4em;align-items:center}
+  .foot label{display:flex;align-items:center;gap:.5em}
+  .foot input{width:1.2em;height:1.2em;accent-color:var(--accent)}
+  .empty{text-align:center;color:var(--muted);padding:3em 1em;line-height:1.6}
+  .empty .big{font-size:3rem;opacity:.5}
+  /* selection bar + sheet */
+  .selbar{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:.5em;align-items:center;padding:.8em 1em calc(.8em + env(safe-area-inset-bottom));background:#26292df7;border-top:1px solid #ffffff1c}
+  .selbar span{flex:1;color:var(--muted)}
+  .selbar button{background:#ffffff14;border-radius:18px;padding:.5em .9em;font-size:.88rem}
+  .selbar .del{background:var(--danger);color:#fff}
+  .toast{position:fixed;left:50%;bottom:1.5em;transform:translateX(-50%);background:#000d;padding:.6em 1.1em;border-radius:20px;font-size:.9rem;z-index:9;opacity:0;transition:opacity .3s;pointer-events:none}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand"><img src="/logo.svg" alt="">Laterna</div>
+  <div class="sp"></div>
+  <button class="pill" id="selbtn" onclick="toggleSel()">Auswählen</button>
+  <button class="pill" id="libbtn" onclick="LaternaAndroid.openLibrary()">Mediathek</button>
+</div>
+<main id="main"></main>
+<div class="selbar" id="selbar" hidden><span id="selinfo">0 ausgewählt</span><button onclick="selWatched()">Gesehene</button><button onclick="selAll()">Alle</button><button class="del" onclick="delSel()">Löschen</button></div>
+<div class="toast" id="toast"></div>
+<script>
+  const OFFLINE = /[?&]offline=1/.test(location.search);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round((b || 0) / 1e6) + " MB";
+  const mins = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? `${h} Std. ${m} Min.` : `${m} Min.`; };
+  const $ = id => document.getElementById(id);
+  let data = {items: []}, last = "", selecting = false, view = null;   // view: null = overview, else show name
+  const sel = new Set();
+  if (OFFLINE) $("libbtn").textContent = "Erneut verbinden";
+  else { try { if (LaternaAndroid.isOffline()) $("libbtn").textContent = "‹ Zur Startseite"; } catch (e) {} }  // offline, opened from the saved interface
+
+  function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("show"), 2600); }
+  const posterImg = e => `<img src="/dlposter/${e.id}" alt="" onerror="this.outerHTML='<div class=ph>🎬</div>'">`;
+  function stateOf(e) {
+    if (e.state === "done") return {done: true};
+    if (e.state === "error") return {err: e.error || "Fehler"};
+    if (e.state === "preparing") return {pct: e.server_state === "running" ? e.progress || 0 : 0, txt: e.server_state === "running" ? "Wird vorbereitet" : "Wartet auf Server"};
+    return {pct: e.progress || 0, txt: e.paused === "wlan" ? "Wartet auf WLAN" : e.paused ? "Wartet auf Netz" : "Lädt"};
+  }
+  const ring = p => `<svg class="ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" fill="none" stroke="#ffffff30" stroke-width="4"/><circle cx="20" cy="20" r="16" fill="none" stroke="#8ab4ff" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(p / 100 * 100.5).toFixed(1)} 100.5" transform="rotate(-90 20 20)"/></svg>`;
+  function shade(st) {
+    if (st.done) return "";
+    if (st.err) return `<div class="shade err">⚠️<span>Fehler</span></div>`;
+    return `<div class="shade">${ring(st.pct)}<span>${st.txt}${st.pct ? " · " + Math.round(st.pct) + " %" : ""}</span></div>`;
+  }
+  const watchedBar = e => e.state === "done" && e.duration && (e.pos > 30 || e.watched) ? `<div class="bar"><i style="width:${e.watched ? 100 : Math.min(100, e.pos / e.duration * 100)}%"></i></div>` : "";
+
+  // ---------------------------------------------------------------- overview: films + shows as poster cards
+  function movieCard(e) {
+    const st = stateOf(e), on = sel.has(e.id);
+    return `<button class="card ${on ? "sel" : ""}" onclick="tapMovie(${e.id})">${selecting ? `<span class="chk">${on ? "✓" : ""}</span>` : ""}
+      <div class="poster">${posterImg(e)}${shade(st)}${e.watched ? `<span class="badge ok">✓</span>` : ""}${watchedBar(e)}</div>
+      <div class="t">${esc(e.title)}</div><div class="s">${st.done ? mins(e.duration) + " · " + gb(e.size) : st.err ? "Fehler – antippen" : esc(st.txt)}</div></button>`;
+  }
+  function showCard(name, eps) {
+    const done = eps.filter(e => e.state === "done").length, busy = eps.filter(e => e.state === "preparing" || e.state === "downloading");
+    const pct = busy.length ? busy.reduce((n, e) => n + (stateOf(e).pct || 0), 0) / busy.length : 0;
+    const on = eps.every(e => sel.has(e.id));
+    return `<button class="card ${selecting && on ? "sel" : ""}" onclick='tapShow(${JSON.stringify(name).replace(/'/g, "&#39;")})'>${selecting ? `<span class="chk">${on ? "✓" : ""}</span>` : ""}
+      <div class="poster">${posterImg(eps[0])}${busy.length ? `<div class="shade">${ring(pct)}<span>${busy.length} von ${eps.length} laden</span></div>` : ""}<span class="badge">${eps.length}</span></div>
+      <div class="t">${esc(name)}</div><div class="s">${done} Folge${done === 1 ? "" : "n"} bereit</div></button>`;
+  }
+  function shows() {
+    const m = {};
+    data.items.filter(e => e.kind === "episode").forEach(e => (m[e.show || "Serien"] = m[e.show || "Serien"] || []).push(e));
+    Object.values(m).forEach(l => l.sort((a, b) => (a.subtitle || "").localeCompare(b.subtitle || "")));
+    return m;
+  }
+  function overview() {
+    const movies = data.items.filter(e => e.kind !== "episode").sort((a, b) => a.title.localeCompare(b.title));
+    const sh = shows(), names = Object.keys(sh).sort();
+    let h = notice();
+    if (!data.items.length) {
+      return h + `<div class="empty"><div class="big">⤓</div>${OFFLINE ? "Auf diesem Gerät ist noch nichts gespeichert." : "Noch nichts heruntergeladen."}<br>Bei einem Film oder einer Serie auf <b>⤓ Offline verfügbar</b> tippen – dann kannst du hier auch ohne Internet schauen.</div>`;
+    }
+    if (movies.length) h += `<h2>Filme <small>${movies.length}</small></h2><div class="grid">${movies.map(movieCard).join("")}</div>`;
+    if (names.length) h += `<h2>Serien <small>${names.length}</small></h2><div class="grid">${names.map(n => showCard(n, sh[n])).join("")}</div>`;
+    return h + foot();
+  }
+  function notice() {
+    return OFFLINE
+      ? `<div class="notice"><div class="ic">📴</div><div><b>Du bist offline</b><span>Hier siehst du, was auf diesem Gerät gespeichert ist. Sobald wieder Internet da ist, sind automatisch alle Filme und Serien wieder verfügbar.</span></div></div>`
+      : `<div class="notice online"><div class="ic">⤓</div><div><b>Deine Downloads</b><span>Diese Filme und Folgen kannst du auch ohne Internet schauen.</span></div></div>`;
+  }
+  function foot() {
+    return `<div class="foot"><label><input type="checkbox" ${data.wifi_only ? "checked" : ""} onchange="LaternaAndroid.setWifiOnly(this.checked)"> Nur über WLAN herunterladen</label>${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${OFFLINE ? `<button class="pill" onclick="LaternaAndroid.changeServer()">Server ändern</button>` : ""}</div>`;
+  }
+
+  // ---------------------------------------------------------------- one show: its episodes
+  function showPage(name) {
+    const eps = shows()[name] || [];
+    if (!eps.length) { view = null; return overview(); }
+    const size = eps.reduce((n, e) => n + (e.size || 0), 0);
+    return `<button class="back" onclick="openView(null)">‹ Alle Downloads</button>
+      <div class="showhead"><div class="poster">${posterImg(eps[0])}</div><div><h1>${esc(name)}</h1><div class="m">${eps.length} Folge${eps.length === 1 ? "" : "n"} · ${gb(size)}</div></div></div>
+      <h2>Folgen<button class="act" onclick='${selecting ? `pickMany(${JSON.stringify(eps.map(e => e.id))})` : `delIds(${JSON.stringify(eps.map(e => e.id))}, "Alle ${eps.length} Folgen")`}'>${selecting ? (eps.every(e => sel.has(e.id)) ? "Keine auswählen" : "Alle auswählen") : "Alle löschen"}</button></h2>
+      ${eps.map(epRow).join("")}`;
+  }
+  function epRow(e) {
+    const st = stateOf(e), se = (e.subtitle || "").split(" · ").pop();
+    const status = st.done ? (e.watched ? "✓ Gesehen" : e.pos > 30 ? `Noch ${mins(e.duration - e.pos)}` : mins(e.duration))
+      : st.err ? esc(st.err) : `${st.txt} … ${Math.round(st.pct)} %`;
+    if (selecting) return `<div class="ep ${sel.has(e.id) ? "sel" : ""}" onclick="pick(${e.id})"><span class="cb">${sel.has(e.id) ? "✓" : ""}</span><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st">${status}</div></div></div>`;
+    return `<div class="ep"><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st ${st.err ? "err" : ""}">${status}</div>${!st.done && !st.err ? `<div class="pb"><i style="width:${st.pct}%"></i></div>` : ""}</div>
+      ${st.done ? `<button class="playb" onclick="LaternaAndroid.offlinePlay('${e.id}')">▶</button>` : st.err ? `<button class="retry" onclick="LaternaAndroid.offlineRetry('${e.id}')">Nochmal</button>` : ""}
+      <button class="x" onclick="delIds([${e.id}], 'Diese Folge')">✕</button></div>`;
+  }
+
+  // ---------------------------------------------------------------- actions
+  function tapMovie(id) {
+    if (selecting) return pick(id);
+    const e = data.items.find(x => x.id === id); if (!e) return;
+    if (e.state === "done") LaternaAndroid.offlinePlay(String(id));
+    else if (e.state === "error") { if (confirm(`${e.error}\n\nNochmal versuchen?`)) LaternaAndroid.offlineRetry(String(id)); }
+    else if (confirm("Download abbrechen und löschen?")) { LaternaAndroid.offlineDelete(String(id)); render(true); }
+  }
+  function tapShow(name) { if (selecting) return pickMany(shows()[name].map(e => e.id)); openView(name); }
+  function openView(v) {
+    if (v && !view) history.pushState({show: v}, "");   // Android back button: from a show back to the overview
+    else if (!v && view && history.state && history.state.show) { history.back(); return; }
+    view = v; window.scrollTo(0, 0); render(true);
+  }
+  window.addEventListener("popstate", () => { view = history.state && history.state.show || null; render(true); });
+  function toggleSel(on) {
+    selecting = on === undefined ? !selecting : on; sel.clear();
+    $("selbtn").textContent = selecting ? "Fertig" : "Auswählen"; $("selbtn").classList.toggle("on", selecting);
+    $("selbar").hidden = !selecting; render(true);
+  }
+  function pick(id) { sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
+  function pickMany(ids) { const all = ids.every(i => sel.has(i)); ids.forEach(i => all ? sel.delete(i) : sel.add(i)); render(true); }
+  function selAll() { pickMany(data.items.map(e => e.id)); }
+  function selWatched() { data.items.filter(e => e.watched).forEach(e => sel.add(e.id)); render(true); }
+  function delIds(ids, what) {
+    if (!ids.length) return;
+    const bytes = data.items.filter(e => ids.includes(e.id)).reduce((n, e) => n + (e.size || 0), 0);
+    if (!confirm(`${what} vom Gerät löschen?${bytes ? `\n${gb(bytes)} werden frei.` : ""}`)) return;
+    ids.forEach(id => { LaternaAndroid.offlineDelete(String(id)); sel.delete(id); });
+    toast(ids.length === 1 ? "Gelöscht" : `${ids.length} Downloads gelöscht`);
+    render(true);
+  }
+  function delSel() { delIds([...sel], sel.size === 1 ? "1 Download" : `${sel.size} Downloads`); if (!data.items.length) toggleSel(false); }
+
+  function render(force) {
+    try { data = JSON.parse(LaternaAndroid.offlineList()); } catch (e) { data = {items: []}; }
+    data.items = data.items || [];
+    const key = JSON.stringify(data) + view;
+    if (!force && key === last) return;
+    last = key;
+    $("selinfo").textContent = `${sel.size} ausgewählt`;
+    $("selbtn").hidden = !data.items.length;
+    const y = window.scrollY;
+    $("main").innerHTML = view ? showPage(view) : overview();
+    if (!force) window.scrollTo(0, y);
+  }
+  window.laternaOnline = () => toast("Wieder online – alle Filme und Serien sind wieder da");
+  render(true);
+  setInterval(render, 2000);
+</script>
+</body>
+</html>

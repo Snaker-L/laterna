@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block bodyclass %}authbody{% endblock %}
+{% block nav %}{% endblock %}
+{% block navend %}{% endblock %}
+{% block content %}
+<div class="authcard">
+  <div class="authhead"><img src="/static/logo.svg?v=4" alt="" class="authlogo sm"><h1>Bestätigungscode</h1>
+    <p class="asub">Gib den 6-stelligen Code aus deiner Authenticator-App ein.</p></div>
+  {% if error %}<p class="aerror">{{ error }}</p>{% endif %}
+  <form method="post" action="/login/2fa" class="aform">
+    <label for="code">Code</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+    <button type="submit" class="abtn">Bestätigen</button>
+  </form>
+  <p class="aback"><a href="/login">Abbrechen</a></p>
+</div>
+{% endblock %}
+{% block scripts %}{% endblock %}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}{{ server_name }}{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css?v={{ version }}">
+<link rel="stylesheet" href="/static/skins.css?v={{ version }}">
+<link rel="icon" href="/static/icon.svg?v=4" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-256.png?v=4">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#1f2326">
+</head>
+{# own layout of the profile; shared screens ("Wer schaut?", sign-in) look the same for everyone #}
+{% set skin = (prefs.layout if prefs and prefs.layout in ('laterna', 'netflix', 'disney', 'prime', 'joyn') and page not in ('switch', 'setup', 'wizard') else 'laterna') %}
+<body class="page-{{ page or '' }} skin-{{ skin }}{{ ' streamskin' if skin != 'laterna' else '' }} {% block bodyclass %}{% endblock %}" data-skin="{{ skin }}">
+<script>
+/* layout preview (Einstellungen > Layout & Design): ?skin=<name> shows this page in another layout, without intro, read-only */
+(function () { try {
+  var m = /[?&]skin=(laterna|netflix|disney|prime|joyn)\b/.exec(location.search);
+  if (!m || window.top === window) return;
+  var b = document.body; b.className = b.className.replace(/\bskin-\w+/, "skin-" + m[1]).replace(/\bstreamskin\b/, "") + (m[1] !== "laterna" ? " streamskin" : "") + " skinpreview"; b.setAttribute("data-skin", m[1]);
+  sessionStorage.setItem("laterna.splash", "1");
+} catch (e) {} })();
+</script>
+{% if page != "player" %}{% include "partials/splash.html" %}{% endif %}
+{% block nav %}
+<div class="shell">
+<aside class="sidebar" id="sidebar">
+  {% if user %}
+  <a class="sideprofile" href="/switch" title="Wer schaut gerade? – Profil wechseln">
+    <span class="av">{% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="">{% else %}{{ (user.display_name or user.username)[:1] | upper }}{% endif %}</span>
+    <span class="spname"><b>{{ user.display_name or user.username }}</b><small>Profil wechseln</small></span></a>
+  {% else %}
+  <a class="brand" href="/?tab=home"><img src="/static/logo.svg?v=4" alt="" class="brandlogo"><span>{{ server_name }}</span></a>
+  {% endif %}
+  <nav class="sidenav">
+    <a href="/?tab=home" class="{{ 'active' if page == 'home' else '' }}"><span class="ico">⌂</span>Start</a>
+    <a href="/search" class="{{ 'active' if page == 'search' else '' }}"><span class="ico">⌕</span>Suche</a>
+    {% if 'watchlist' not in (prefs.hidden_nav or []) %}<a href="/watchlist" class="{{ 'active' if page == 'watchlist' else '' }}"><span class="ico">🔖</span>Merkliste</a>{% endif %}
+    <div class="sidehead">Bibliotheken</div>
+    <div id="navlibs"></div>
+  </nav>
+  <div class="sidefoot">
+    {% if user %}
+    <a href="/settings" class="{{ 'active' if page == 'settings' else '' }}"><span class="ico">⚙</span>Einstellungen</a>
+    <a href="/logout" title="Abmelden"><span class="ico">⎋</span>Abmelden</a>
+    {% endif %}
+    <a href="#" id="infolink" title="Versionen anzeigen"><span class="ico">ⓘ</span>Info</a>
+  </div>
+</aside>
+<div class="content">
+<header class="topbar">
+  <button class="menubtn" id="menubtn" aria-label="Menü">☰</button>
+  <a class="topbrand" href="/?tab=home"><img src="/static/logo.svg?v=4" alt=""><span>{{ server_name }}</span></a>
+  <form class="searchform" action="/search" method="get"><input name="q" type="search" placeholder="Filme, Serien, Musik suchen…" value="{{ request.query_params.get('q', '') }}"></form>
+  <span class="topspacer"></span>
+  {% if page in ('home', 'library', 'watchlist', 'search') %}<input type="range" id="cardsize" class="cardsize" min="110" max="260" step="10" title="Kartengröße">{% endif %}
+  {% if user %}
+  {% if user.is_admin %}<a class="topicon" href="/settings#dashboard" title="Dashboard: Wird abgespielt">
+    <svg viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></a>{% endif %}
+  <button class="avatarbtn" id="avatarbtn" title="{{ user.display_name }}" aria-haspopup="menu">
+    {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="">{% else %}<span>{{ (user.display_name or user.username)[:1] | upper }}</span>{% endif %}
+    <i class="badge" id="notifbadge" hidden></i></button>
+  {% endif %}
+</header>
+{% endblock %}
+<main id="main">{% block content %}{% endblock %}</main>
+{% if user and page not in ('player', 'switch') %}
+<nav class="tabbar" id="tabbar">
+  <a href="/?tab=home" class="{{ 'on' if page == 'home' else '' }}"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Start</span></a>
+  <a href="/search" class="{{ 'on' if page == 'search' else '' }}"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M21 21l-4.3-4.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Suche</span></a>
+  <a href="#" id="tablibs" class="{{ 'on' if page == 'library' else '' }}"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h4M3 16.5h4M17 7.5h4M17 12h4M17 16.5h4" stroke="currentColor" stroke-width="1.6"/></svg><span>Mediatheken</span></a>
+  {% if 'watchlist' not in (prefs.hidden_nav or []) %}<a href="/watchlist" class="{{ 'on' if page == 'watchlist' else '' }}"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Merkliste</span></a>{% endif %}
+  <a href="/switch" class="tabprofile"><span class="av">{% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="">{% else %}{{ (user.display_name or user.username)[:1] | upper }}{% endif %}</span><span>Profil</span></a>
+</nav>
+{% endif %}
+{% block navend %}</div></div>{% endblock %}
+<script>window.LATERNA = {user: {{ user | tojson if user else 'null' }}, prefs: {{ prefs | tojson }}, providers: {{ providers | tojson }}, server: {{ server_name | tojson }}, page: "{% block page %}{{ page or '' }}{% endblock %}", pageId: {{ page_id | tojson if page_id is defined else 'null' }}};
+window.LATERNA_DL_SHARED = {{ 'true' if downloads_shared else 'false' }};</script>
+<script src="/static/skins.js?v={{ version }}"></script>
+{% block scripts %}<script src="/static/app.js?v={{ version }}"></script>{% endblock %}
+</body>
+</html>

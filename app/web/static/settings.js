@@ -1,0 +1,1616 @@
+/* Laterna settings: sidebar navigation like Plex (Konto · Laterna Web · Server), one section per hash. */
+(() => {
+  const admin = () => LATERNA.user.is_admin;
+  const allowed = r => !r || admin() || (r === "home" && (LATERNA.user.in_home || LATERNA.user.household_owner));
+  const SERVER = () => esc(LATERNA.server || "Laterna");
+  const LANGS = [["", "Standard der Datei"], ["ger", "Deutsch"], ["eng", "Englisch"], ["fre", "Französisch"], ["ita", "Italienisch"], ["spa", "Spanisch"], ["tur", "Türkisch"],
+    ["pol", "Polnisch"], ["rus", "Russisch"], ["jpn", "Japanisch"], ["kor", "Koreanisch"], ["nld", "Niederländisch"], ["por", "Portugiesisch"]];
+  const AGES = [["", "Alles – keine Einschränkung (auch FSK 18)"], ["0", "nur FSK 0 – „freigegeben ohne Altersbeschränkung“"], ["6", "bis FSK 6"], ["12", "bis FSK 12"], ["14", "bis 14 (AT)"], ["16", "bis FSK 16"], ["18", "bis FSK 18"]];
+  const ageLabel = u => u.max_age == null ? (u.block_unrated ? "nur mit Freigabe" : "") : `bis ${u.max_age === 14 ? "14" : "FSK " + u.max_age}${u.block_unrated ? ", nur mit Freigabe" : ""}`;
+  const ageFields = (u = {}) => `<label>Altersfreigabe</label><select class="agesel" style="width:100%">${AGES.map(([v, l]) => `<option value="${v}" ${String(u.max_age ?? "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <label style="color:inherit;display:flex;gap:.5em;align-items:center;margin-top:.5em"><input type="checkbox" class="ageblock" ${u.block_unrated ? "checked" : ""} style="min-width:0;width:auto"> Filme und Serien ohne bekannte Altersfreigabe ausblenden</label>
+    <p class="hint">Gilt für Filme, Serien und Videos. Die Freigaben kommen von TMDB (Land unter Mediathek › Erweitert) oder werden auf der Detailseite über „Bearbeiten“ eingetragen. Musik und Fotos sind nicht betroffen.</p>`;
+  const ageValue = m => ({max_age: m.querySelector(".agesel").value === "" ? null : +m.querySelector(".agesel").value, block_unrated: m.querySelector(".ageblock").checked});
+  const SUBMODES = [["auto", "Automatisch (nur erzwungene oder bei fremder Tonsprache)"], ["off", "Keine Untertitel"], ["forced", "Nur erzwungene Untertitel"], ["always", "Immer anzeigen"]];
+
+  // line icons (24px grid, stroke = currentColor)
+  const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</g></svg>`;
+  const IC = {
+    user: I('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>'),
+    stream: I('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M10 9l4 2-4 2z"/>'),
+    devices: I('<rect x="2" y="4" width="14" height="10" rx="1.5"/><rect x="17" y="8" width="5" height="12" rx="1.2"/><path d="M6 18h6"/>'),
+    upload: I('<path d="M12 15V4M8 8l4-4 4 4M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3"/>'),
+    lock: I('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>'),
+    home: I('<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/>'),
+    shield: I('<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>'),
+    sliders: I('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+    gauge: I('<path d="M4 18a8 8 0 1116 0"/><path d="M12 18l4-5"/>'),
+    tv: I('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/>'),
+    desktop: I('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4M7 21h10"/>'),
+    phone: I('<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>'),
+    palette: I('<path d="M12 3a9 9 0 100 18c1.1 0 1.7-.8 1.7-1.6 0-1.1-.9-1.4-.9-2.4 0-.9.7-1.5 1.6-1.5H17a4 4 0 004-4c0-4.7-4-8.5-9-8.5z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/>'),
+    bug: I('<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 8V5M9 5l1 2M15 5l-1 2M3 13h4M17 13h4M4 19l3-2M20 19l-3-2"/>'),
+    chart: I('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+    bell: I('<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>'),
+    cog: I('<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 00-2-1.2L14 3h-4l-.6 2.7a7 7 0 00-2 1.2l-2.3-1-2 3.4 2 1.5a7 7 0 000 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 002 1.2L10 21h4l.6-2.7a7 7 0 002-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>'),
+    convert: I('<path d="M4 7h13l-3-3M20 17H7l3 3"/>'),
+    flag: I('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
+    globe: I('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/>'),
+    tag: I('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.3"/>'),
+    folder: I('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
+    scan: I('<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M4 12h16"/>'),
+    network: I('<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>'),
+    cast: I('<path d="M3 17a4 4 0 014 4M3 13a8 8 0 018 8M3 9a12 12 0 0112 12"/><path d="M8 5h11a2 2 0 012 2v10a2 2 0 01-2 2h-3"/>'),
+    cpu: I('<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>'),
+    lang: I('<path d="M4 5h9M8.5 3v2M6 5c.5 4 3 7 6 8M11 5c-.5 4-3 7-6 8"/><path d="M13 21l4-10 4 10M14.5 17.5h5"/>'),
+    clock: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    film: I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>'),
+    mail: I('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
+    key: I('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>'),
+    hook: I('<path d="M9 6a3 3 0 106 0 3 3 0 00-6 0zM12 9v4l-4 5M12 13l4 5"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/>'),
+    library: I('<path d="M4 4v16M9 4v16M14 5l5 15M3 20h18"/>'),
+    zap: I('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'),
+    users: I('<circle cx="9" cy="8" r="3.5"/><path d="M2 20c1-3.5 3.8-5 7-5s6 1.5 7 5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.3 0 4 1.3 5 4"/>'),
+    wrench: I('<path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>'),
+    terminal: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>'),
+    search: I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
+    chevron: I('<path d="M9 6l6 6-6 6"/>'),
+  };
+
+  // [key, label, icon, restriction?]  restriction: true = admins only, "home" = household members (Laterna Home) and admins
+  const NAV = [
+    {id: "account", title: "Mein Konto", items: [["konto", "Profil & Sicherheit", "user"], ["meinesprachen", "Sprachen", "lang"], ["layout", "Layout & Design", "palette"], ["meinemediatheken", "Mediatheken", "library"], ["senderstudios", "Sender & Studios", "tv"], ["datenschutz", "Datenschutz", "lock"]]},
+    {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", true]]},
+    {id: "apps", title: "Apps & Fernseher", items: [["geraete", "Alle Geräte", "devices"], ["desktop", "Desktop-App", "desktop"], ["mobile", "Handy & Tablet", "phone"], ["samsungtv", "Samsung TV", "tv"], ["androidtv", "Android TV & Fire TV", "tv"]]},
+    {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
+    {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"]]},
+    {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
+      ["sprachen", "Sprachen", "lang"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"]]},
+    {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
+      ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
+    {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["email", "E-Mail", "mail"],
+      ["webhooks", "Webhooks", "hook"], ["fehlerbehebung", "Fehlerbehebung", "wrench"], ["konsole", "Konsole", "terminal"]]},
+  ];
+  if (LATERNA.user && (LATERNA.user.can_upload || LATERNA.user.is_admin))
+    NAV.splice(2, 0, {id: "upload", title: "Hochladen", items: [["hochladen", "Dateien & Ordner hochladen", "upload"]]});
+  const TITLES = {}, GROUP_OF = {};
+  NAV.forEach(g => g.items.forEach(([k, l]) => { TITLES[k] = l; GROUP_OF[k] = g; }));
+  let timers = [];
+  const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
+
+  window.SettingsPage = async function (app) {
+    const U = LATERNA.user;
+    const stored = localStorage.getItem("laterna.setnav.closed");
+    const startKey = (location.hash || "#konto").slice(1);
+    // default: only the group of the current page is open, the rest shows as a compact table of contents
+    const collapsed = new Set(stored ? JSON.parse(stored) : NAV.map(g => g.id).filter(id => !(GROUP_OF[startKey] && GROUP_OF[startKey].id === id)));
+    const visible = g => (!g.server || admin()) && g.items.some(([, , , adm]) => allowed(adm));
+    const groupHtml = g => `<div class="sg ${collapsed.has(g.id) ? "closed" : ""}" data-g="${g.id}">
+      <button class="sghead" type="button"><img class="sglogo" src="/static/logo.svg" alt="" aria-hidden="true"><span>${esc(g.title)}</span><span class="sgcount">${g.items.filter(([, , , adm]) => allowed(adm)).length}</span><i class="sgchev">${IC.chevron}</i></button>
+      <div class="sgitems">${g.items.filter(([, , , adm]) => allowed(adm)).map(([k, l, ic]) =>
+        `<a href="#${k}" data-k="${k}" data-search="${esc((l + " " + k).toLowerCase())}"><i class="si">${IC[ic] || ""}</i><span>${esc(l)}</span><b class="sbadge" data-badge="${k}" hidden></b></a>`).join("")}</div></div>`;
+    const personal = NAV.filter(g => !g.server && visible(g)), server = NAV.filter(g => g.server && visible(g));
+    const options = NAV.filter(visible).map(g => `<optgroup label="${esc(g.server ? SERVER() + " · " + g.title : g.title)}">${g.items.filter(([, , , adm]) => allowed(adm)).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</optgroup>`).join("");
+    app.className = "";
+    app.innerHTML = `<div class="setlayout"><nav class="setnav">
+        <a class="sethero" href="#konto">${avatarHtml({name: U.display_name, avatar_url: U.avatar_url}, "")}<div><b>${esc(U.display_name || U.username)}</b><small>${esc(U.email || U.username)}${U.is_admin ? " · Admin" : ""}</small></div></a>
+        <label class="setsearch">${IC.search}<input id="setq" type="search" name="laterna-settings-filter" placeholder="Einstellung suchen…" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" readonly></label>
+        <div class="setscope">Persönlich</div>${personal.map(groupHtml).join("")}
+        ${server.length ? `<div class="setscope server"><span>Server</span><b>${SERVER()}</b></div>${server.map(groupHtml).join("")}` : ""}
+        <p class="setempty hint" hidden>Nichts gefunden.</p>
+      </nav>
+      <select class="setmobile" id="setmobile">${options}</select>
+      <div class="setmain settings" id="setmain"></div></div>`;
+    const nav = app.querySelector(".setnav");
+    nav.querySelectorAll(".sghead").forEach(h => h.onclick = () => {
+      const g = h.parentElement; g.classList.toggle("closed");
+      const ids = [...nav.querySelectorAll(".sg.closed")].map(x => x.dataset.g);
+      localStorage.setItem("laterna.setnav.closed", JSON.stringify(ids));
+    });
+    // readonly until the user really focuses it: password managers fill the login name into the nearest text field
+    // (the filter) when a page contains a password input, which used to hide the whole menu
+    const sq = $("#setq");
+    sq.addEventListener("focus", () => sq.removeAttribute("readonly"));
+    sq.addEventListener("pointerdown", () => sq.removeAttribute("readonly"));
+    $("#setq").oninput = e => {
+      const me = [LATERNA.user.username, LATERNA.user.email].filter(Boolean).map(x => x.toLowerCase());
+      if (e.isTrusted === false || me.includes(e.target.value.trim().toLowerCase())) { e.target.value = ""; }
+      const q = e.target.value.trim().toLowerCase(); let any = false;
+      nav.querySelectorAll(".sg").forEach(g => {
+        let n = 0;
+        g.querySelectorAll("a").forEach(a => { const hit = !q || a.dataset.search.includes(q); a.hidden = !hit; if (hit) n++; });
+        g.hidden = !n; g.classList.toggle("searching", !!q); if (n) any = true;
+      });
+      nav.querySelectorAll(".setscope").forEach(s => s.hidden = !!q);
+      nav.querySelector(".setempty").hidden = any;
+    };
+    $("#setq").onkeydown = e => { if (e.key === "Enter") { const a = nav.querySelector(".sg a:not([hidden])"); if (a) { location.hash = a.getAttribute("href"); e.target.value = ""; e.target.oninput({target: e.target}); } } };
+    $("#setmobile").onchange = e => location.hash = "#" + e.target.value;
+    if (admin()) api("/setup/checklist").then(c => { const b = nav.querySelector('[data-badge="dashboard"]'); if (b && c.open) { b.textContent = c.open; b.hidden = false; b.title = "Offene Punkte der Einrichtung"; } }).catch(() => {});
+    if (admin()) api("/reports").then(r => { const n = r.reports.filter(x => x.status === "open").length; const b = nav.querySelector('[data-badge="probleme"]'); if (b && n) { b.textContent = n; b.hidden = false; } }).catch(() => {});
+    const show = async () => {
+      clearTimers();
+      let key = (location.hash || "#konto").slice(1).split("?")[0];
+      const item = GROUP_OF[key] && GROUP_OF[key].items.find(i => i[0] === key);
+      if (!SECTIONS[key] || (!admin() && SERVER_ONLY.has(key)) || (item && !allowed(item[3]))) key = "konto";
+      app.querySelectorAll(".setnav .sg a").forEach(a => a.classList.toggle("on", a.dataset.k === key));
+      const grp = GROUP_OF[key];
+      const gEl = grp && app.querySelector(`.sg[data-g="${grp.id}"]`); if (gEl) gEl.classList.remove("closed");
+      $("#setmobile").value = key;
+      const main = $("#setmain");
+      const crumb = grp ? (grp.server ? `${SERVER()} › ${esc(grp.title)}` : esc(grp.title)) : "";
+      main.innerHTML = `<div class="setcrumb">${crumb}</div><h1 class="sethead">${esc(TITLES[key] || "")}</h1><div id="secbody" class="loading">Lade…</div>`;
+      const body = $("#secbody");
+      body.textContent = "";
+      try { await SECTIONS[key](body); body.classList.remove("loading"); }
+      catch (e) { body.innerHTML = `<p class="bad">${esc(e.message)}</p>`; console.error(e); }
+    };
+    window.addEventListener("hashchange", show);
+    show();
+  };
+
+  // ------------------------------------------------------------ form helper (Plex-like rows + "Änderungen speichern")
+  function form(el, fields, values, onSave, opts = {}) {
+    const row = f => {
+      const v = values[f.k];
+      const id = "f_" + f.k;
+      let ctl;
+      if (f.type === "check") ctl = `<label class="frow-check"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${f.label}</label>`;
+      else if (f.type === "select") ctl = `<div class="frow-inline"><label for="${id}">${f.label}</label><select id="${id}">${f.options.map(([o, l]) => `<option value="${esc(o)}" ${String(o) === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+      else if (f.type === "textarea") ctl = `<label for="${id}">${f.label}</label><textarea id="${id}" rows="${f.rows || 3}" placeholder="${esc(f.ph || "")}">${esc(v ?? "")}</textarea>`;
+      else if (f.type === "html") ctl = f.html;
+      else ctl = `<label for="${id}">${f.label}</label><input id="${id}" type="${f.type === "number" ? "number" : "text"}" ${f.type === "password" ? 'class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false"' : ""} value="${f.type === "password" ? "" : esc(v ?? "")}" placeholder="${esc(f.ph || "")}" ${f.readonly ? "readonly" : ""}>`;
+      return `<div class="frow ${f.advanced ? "adv" : ""}">${f.head ? `<h3 class="fhead">${f.head}</h3>` : ""}${ctl}${f.hint ? `<p class="hint">${f.hint}</p>` : ""}</div>`;
+    };
+    const hasAdv = fields.some(f => f.advanced);
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `${hasAdv ? `<div class="advbar"><button class="advtoggle">Erweiterte Optionen anzeigen</button></div>` : ""}
+      <div class="fform ${hasAdv ? "hideadv" : ""}">${fields.map(row).join("")}</div>
+      <div class="fsave"><button class="primary fsavebtn" disabled>Änderungen speichern</button><span class="hint fmsg"></span></div>`;
+    el.appendChild(wrap);
+    el = wrap;
+    const formEl = wrap.querySelector(".fform"), btn = wrap.querySelector(".fsavebtn"), msg = wrap.querySelector(".fmsg");
+    const at = wrap.querySelector(".advtoggle");
+    if (at) at.onclick = () => { formEl.classList.toggle("hideadv"); at.textContent = formEl.classList.contains("hideadv") ? "Erweiterte Optionen anzeigen" : "Erweiterte Optionen ausblenden"; };
+    formEl.addEventListener("input", () => { btn.disabled = false; msg.textContent = ""; });
+    formEl.addEventListener("change", () => { btn.disabled = false; msg.textContent = ""; });
+    btn.onclick = async () => {
+      const out = {};
+      fields.filter(f => f.k && !["html"].includes(f.type) && !f.readonly).forEach(f => {
+        const e = $("#f_" + f.k, el); if (!e) return;
+        out[f.k] = f.type === "check" ? e.checked : f.type === "number" ? +e.value : e.value;
+        if (f.type === "password" && !e.value) delete out[f.k];
+      });
+      btn.disabled = true;
+      try { await onSave(out); msg.textContent = "Deine Änderungen wurden gespeichert."; msg.className = "hint fmsg ok"; if (opts.reload) setTimeout(() => location.reload(), 600); }
+      catch (e) { msg.textContent = e.message; msg.className = "hint fmsg bad"; btn.disabled = false; }
+    };
+  }
+  const savePrefs = async v => { const p = await api("/me/prefs", {method: "PUT", body: v}); Object.assign(LATERNA.prefs, p); };
+  const saveServer = v => api("/server/settings", {method: "POST", body: v});
+  const saveSettings = v => api("/settings", {method: "POST", body: v});
+  const srv = async () => (await api("/server/settings"));
+
+  // ------------------------------------------------------------ Konto
+  const SECTIONS = {};
+  const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder",
+    "sprachen", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff"]);
+
+  SECTIONS.konto = async el => {
+    const me = await api("/me/profile"), full = await api("/auth/me");
+    const P = me.prefs;
+    const rowHtml = (key, label, value, action = "Bearbeiten") => `<div class="krow" data-row="${key}"><div class="klabel">${label}</div><div class="kvalue">${value}</div>${action ? `<a href="#" class="kedit" data-edit="${key}">${action}</a>` : ""}<div class="keditor" hidden></div></div>`;
+    const linked = Object.fromEntries(me.identities.map(i => [i.provider, i]));
+    const managed = !!me.is_managed;  // a household profile: no login of its own, so no e-mail, password or 2FA - those belong to the main account
+    el.innerHTML = `<div class="kblock"><div class="kgroup">Persönliche Informationen</div>
+      ${rowHtml("avatar", "Profilbild", avatarHtml({name: me.display_name, avatar_url: me.avatar_url}, "big"))}
+      ${managed ? "" : rowHtml("username", "Benutzername", esc(me.username))}
+      ${rowHtml("full_name", managed ? "Name" : "Voller Name", me.full_name ? esc(me.full_name) : managed ? esc(me.display_name) : "<span class='muted'>Nicht eingestellt</span>")}
+      ${managed ? `<p class="hint" style="padding:.6em 1.2em">Dieses Profil gehört zum Hauptkonto deines Haushalts. E-Mail, Passwort, Zwei-Faktor und PIN werden dort bzw. unter Laterna Home verwaltet.</p>` : rowHtml("email", "E-Mail-Adresse", me.email ? esc(me.email) : "<span class='muted'>keine</span>")}
+      ${managed ? `<div class="kgroup">Anmeldung bei Seerr</div>
+      ${rowHtml("apppw", "Passwort für Seerr", me.has_app_password ? "••••••••••" : "<span class='muted'>keins – mit diesem Profil ist keine Anmeldung bei Seerr möglich</span>", me.has_app_password ? "Ändern" : "Festlegen")}
+      <p class="hint" style="padding:0 1.2em .6em">Damit meldest du dich bei Seerr (Filme &amp; Serien wünschen) unter „Mit Jellyfin anmelden“ an: Benutzername „${esc(me.display_name)}“ und dieses Passwort. Für Laterna selbst gilt es nicht.</p>` : ""}
+      ${managed ? "" : `<div class="kgroup">Sicherheit</div>
+      ${rowHtml("password", "Passwort", me.has_password ? "••••••••••" : "<span class='muted'>kein Passwort (Anmeldung über Google/Apple)</span>", me.has_password ? "Bearbeiten" : "Festlegen")}
+      ${rowHtml("twofa", "Zwei-Faktor-Authentifizierung", me.totp_enabled ? "<span class='ok'>Aktiv</span>" : "Untätig", me.totp_enabled ? "Deaktivieren" : "Einrichten")}
+      ${me.home ? rowHtml("pin", "Laterna-Home-PIN", me.has_pin ? "🔒 gesetzt" : "<span class='muted'>keine (Wechsel ohne PIN)</span>") : ""}`}
+      <div class="kgroup">Einstellungen</div>
+      ${rowHtml("lang", "Sprache", "Deutsch", "")}
+      ${rowHtml("watched", "„Gesehen“-Anzeiger", P.watched_indicator === false ? "Aus" : "Filme &amp; Serien")}
+      ${rowHtml("share", "Sichtbarkeit des Benutzerkontos &amp; Teilen von Aktivitäten", P.history_visibility === "users" ? "Abspielverlauf und Bewertungen sind für die anderen in deinem Haushalt sichtbar" : "Privat: nur du siehst deinen Abspielverlauf")}
+      ${managed ? "" : rowHtml("linked", "Verbundene Konten", [["google", "Google"], ["apple", "Apple"]].filter(([k]) => linked[k]).map(([k, l]) => `${l}: ${esc(linked[k].email || "verknüpft")}`).join("<br>") || "keine")}
+      ${managed ? "" : rowHtml("api", "API-Key", `<code>${esc(full.api_key)}</code>`, "")}
+      ${managed ? "" : `<div class="kgroup">Konto</div>
+      <div class="krow"><a href="#" class="bad" id="delacc">Laterna-Konto löschen</a></div>`}</div>`;
+    const open = (key, html, bind) => {
+      el.querySelectorAll(".keditor").forEach(e => { e.hidden = true; e.innerHTML = ""; });
+      const ed = el.querySelector(`[data-row="${key}"] .keditor`); ed.hidden = false; ed.innerHTML = html + `<div class="row"><button class="primary kok">Speichern</button><button class="kx">Abbrechen</button><span class="bad kerr"></span></div>`;
+      ed.querySelector(".kx").onclick = () => { ed.hidden = true; ed.innerHTML = ""; };
+      ed.querySelector(".kok").onclick = async () => { try { await bind(ed); location.reload(); } catch (e) { ed.querySelector(".kerr").textContent = e.message; } };
+      return ed;
+    };
+    const sel = (id, opts, v) => `<select id="${id}">${opts.map(([o, l]) => `<option value="${o}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    const editors = {
+      avatar: () => avatarPicker({display_name: me.display_name, avatar_url: me.avatar_url}, true, () => location.reload()),
+      username: () => open("username", `<input id="v" value="${esc(me.username)}">`, ed => api("/me/profile", {method: "PUT", body: {username: $("#v", ed).value}})),
+      full_name: () => open("full_name", `<input id="v" value="${esc(me.full_name || "")}">`, ed => api("/me/profile", {method: "PUT", body: {full_name: $("#v", ed).value}})),
+      email: () => open("email", `<input id="v" type="email" value="${esc(me.email || "")}">`, ed => api("/me/profile", {method: "PUT", body: {email: $("#v", ed).value}})),
+      password: () => open("password", `<input id="v" type="password" placeholder="Neues Passwort" autocomplete="new-password"><p class="hint">Mindestens: ${full.password_rules.map(esc).join(", ")}</p>`,
+        ed => api("/auth/password", {method: "POST", body: {password: $("#v", ed).value}})),
+      apppw: () => open("apppw", `<input id="v" type="password" placeholder="Neues Passwort für Seerr" autocomplete="new-password"><p class="hint">Mindestens: ${full.password_rules.map(esc).join(", ")}. Leer lassen und speichern = Passwort entfernen.</p>`,
+        ed => api("/me/app-password", {method: "POST", body: {password: $("#v", ed).value}})),
+      pin: () => open("pin", `<input id="v" inputmode="numeric" maxlength="4" placeholder="4 Ziffern, leer = entfernen">`, ed => api("/me/pin", {method: "PUT", body: {pin: $("#v", ed).value}})),
+      audio: () => open("audio", `<div class="cols"><div><label>Bevorzugte Tonsprache</label>${sel("al", LANGS, P.audio_lang)}</div><div><label>Untertitel-Modus</label>${sel("sm", SUBMODES, P.sub_mode)}</div>
+        <div><label>Bevorzugte Untertitelsprache</label>${sel("sl", LANGS, P.sub_lang)}</div></div>`, ed => savePrefs({audio_lang: $("#al", ed).value, sub_mode: $("#sm", ed).value, sub_lang: $("#sl", ed).value})),
+      watched: () => open("watched", sel("v", [["1", "Filme & Serien (Häkchen und Zähler auf Postern)"], ["0", "Aus"]], P.watched_indicator === false ? "0" : "1"), ed => savePrefs({watched_indicator: $("#v", ed).value === "1"})),
+      share: () => open("share", sel("v", [["private", "Privat"], ["users", "Für die anderen in meinem Haushalt sichtbar"]], P.history_visibility), ed => savePrefs({history_visibility: $("#v", ed).value, history_prompt_done: true})),
+      linked: () => { const ed = open("linked", `<div class="row">${[["google", "Google"], ["apple", "Apple"]].filter(([k]) => full.providers[k] || linked[k]).map(([k, l]) => linked[k]
+          ? `<span>${l}: <b>${esc(linked[k].email || "verknüpft")}</b></span><button data-unlink="${k}">Trennen</button>` : `<a href="/auth/${k}/start?link=1&next=/settings%23konto"><button>Mit ${l} verknüpfen</button></a>`).join("") || "<span class='muted'>Google/Apple sind auf diesem Server nicht eingerichtet.</span>"}</div>`, async () => {});
+        ed.querySelector(".kok").hidden = true;
+        ed.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { alert(e.message); } }); },
+      twofa: async () => {
+        if (me.totp_enabled) { open("twofa", `<input id="v" inputmode="numeric" placeholder="Aktueller 6-stelliger Code">`, ed => api("/me/2fa/disable", {method: "POST", body: {code: $("#v", ed).value}})); return; }
+        const s = await api("/me/2fa/setup", {method: "POST"});
+        open("twofa", `<div class="twofa"><img src="${s.qr}" alt="QR-Code" width="200" height="200"><div><p>1. QR-Code mit einer Authenticator-App scannen (Google Authenticator, Microsoft Authenticator, Aegis, 1Password …).</p>
+          <p class="hint">Oder den Schlüssel eintippen: <code>${esc(s.secret)}</code></p><p>2. Den angezeigten Code eingeben:</p><input id="v" inputmode="numeric" maxlength="7" placeholder="123456"></div></div>`,
+          ed => api("/me/2fa/enable", {method: "POST", body: {code: $("#v", ed).value}}));
+      },
+    };
+    el.querySelectorAll("[data-edit]").forEach(a => a.onclick = e => { e.preventDefault(); editors[a.dataset.edit] && editors[a.dataset.edit](); });
+    if ($("#delacc", el)) $("#delacc", el).onclick = async e => {
+      e.preventDefault();
+      const pw = me.has_password ? prompt("Konto endgültig löschen? Abspielverlauf, Merkliste und Bewertungen gehen verloren.\nZur Bestätigung dein Passwort:") : (confirm("Konto endgültig löschen?") ? "" : null);
+      if (pw === null) return;
+      try { await api("/me/delete", {method: "POST", body: {password: pw}}); location.href = "/login"; } catch (err) { alert(err.message); }
+    };
+  };
+
+  // Devices as cards: symbol by kind, own name (pencil), who uses it, last activity; "Abmelden" disconnects it
+  const devKind = d => /Fernseher|Android TV|Fire TV|Samsung-Fernseher/.test(d.name) ? "tv" : /Android|iPhone|iPad/.test(d.name) ? "phone" : /Desktop/.test(d.name) ? "desktop" : "globe";
+  const deviceCards = (devs, withUser) => `<div class="devgrid">${devs.map(d => {
+    const online = d.last_seen && Date.now() / 1000 - d.last_seen < 300;
+    return `<div class="devcard${d.current ? " cur" : ""}"><div class="devhead"><span class="devico">${IC[devKind(d)] || IC.devices}</span>
+      <div class="devtitle"><b>${esc(d.label || d.name)}</b> <button class="linkbtn" data-ren="${d.id}" data-cur="${esc(d.label || "")}" data-auto="${esc(d.name)}" title="Gerät benennen">✎</button>
+        <div class="hint">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div></div>
+      ${d.watching ? `<div class="devwatch"><span class="watchplay">▶</span><div class="watchinfo">${d.watching.kind === "episode"
+        ? `${d.watching.show ? `<span>Serie: <b>${esc(d.watching.show)}</b></span>` : ""}${d.watching.episode ? `<span>Folge: <b>${esc(d.watching.episode)}</b></span>` : ""}<span>Name: <b>${esc(d.watching.name)}</b></span>`
+        : `<span>${({movie: "Film", other: "Video", video: "Video", track: "Titel", music: "Titel", photo: "Foto"})[d.watching.kind] || "Titel"}: <b>${esc(d.watching.name)}</b></span>`}</div></div>` : ""}
+      <div class="devmeta">${d.app_version ? `<span class="devver ${d.update_status === "outdated" ? "bad" : d.update_status === "current" ? "ok" : ""}" title="${d.update_status === "outdated" ? "Neuere Version " + esc(d.latest_version || "") + " verfügbar – bitte aktualisieren" : d.update_status === "current" ? "Neueste Version installiert" : "Installierte Version"}">${d.update_status === "outdated" ? "⬆" : d.update_status === "current" ? "✓" : "⬢"} v${esc(d.app_version)}${d.update_status === "outdated" && d.latest_version ? " · Update auf " + esc(d.latest_version) : ""}</span>` : ""}${withUser ? `<span>👤 ${esc(d.user)}${d.profile ? " (Profil)" : ""}</span>` : ""}<span>🌐 ${esc(d.ip || "–")}${d.ip_scope ? ` <span class="ipscope ${d.ip_scope}">(${d.ip_scope})</span>` : ""}</span>${d.client_ip && d.client_ip !== d.ip ? ` <span>📡 ${esc(d.client_ip)} <span class="ipscope extern">(extern, Gerät)</span></span>` : ""}${d.client_internal_ip ? ` <span>🏠 ${esc(d.client_internal_ip)} <span class="ipscope intern">(intern, Gerät)</span></span>` : ""}<span>📅 seit ${fmtDay(d.created_at)}</span></div>
+      ${admin() ? `<div class="row">${d.current ? `<button class="danger" data-here="1">Hier abmelden</button>` : `<button class="danger" data-rm="${d.id}" data-name="${esc(d.label || d.name)}">Abmelden</button>`}</div>` : ""}</div>`;
+  }).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}</div>`;
+  const signOutHere = async () => {
+    if (!confirm("Von diesem Gerät abmelden?")) return;
+    try { await api("/auth/logout", {method: "POST"}); } catch {}
+    try { sessionStorage.removeItem("laterna.splash"); } catch {}
+    location.href = "/login";
+  };
+  const bindDevices = (el, base, reload) => {
+    el.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { if (!confirm(`„${b.dataset.name}“ abmelden?`)) return; await api(`${base}/${b.dataset.rm}`, {method: "DELETE"}); reload(); });
+    el.querySelectorAll("[data-here]").forEach(b => b.onclick = signOutHere);
+    el.querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
+      const v = prompt(`Name für dieses Gerät, damit man weiß, wer es verwendet (z. B. „Handy Natascha“). Leer = „${b.dataset.auto}“.`, b.dataset.cur);
+      if (v === null) return;
+      try { await api(`${base}/${b.dataset.ren}`, {method: "PATCH", body: {label: v}}); reload(); } catch (e) { alert(e.message); }
+    });
+  };
+  SECTIONS.geraete = async el => {
+    const render = async () => {
+      const devs = await api("/me/devices"), withUser = devs.some(d => d.user_id !== LATERNA.user.id);
+      el.innerHTML = `<p class="hint">Alle Browser, Apps und Fernseher, auf denen ${withUser ? "du oder deine Profile" : "du"} angemeldet ${withUser ? "seid" : "bist"}. Mit ✎ gibst du einem Gerät einen Namen, damit du weißt, wer es verwendet. ${admin() ? "„Abmelden“ trennt das Gerät; dort muss man sich danach neu anmelden bzw. den Fernseher neu koppeln." : "Abmelden kann Geräte nur der Administrator."}</p>${deviceCards(devs, withUser)}`;
+      bindDevices(el, "/me/devices", render);
+    };
+    await render();
+    timers.push(setInterval(() => render().catch(() => {}), 12000));
+  };
+
+  // Admin: every device of every account, grouped by household
+  SECTIONS.allegeraete = async el => {
+    const render = async () => {
+      const devs = await api("/admin/devices"), groups = {};
+      devs.forEach(d => (groups[d.household] = groups[d.household] || []).push(d));
+      el.innerHTML = `<p class="hint">Alle angemeldeten Geräte aller Benutzer und Profile (${devs.length}). „Abmelden“ trennt das Gerät sofort.</p>
+      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, list]) => `<h3 class="devgh">${esc(hh)} <span class="hint">${list.length} Gerät${list.length === 1 ? "" : "e"}</span></h3>${deviceCards(list, true)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}`;
+      bindDevices(el, "/admin/devices", render);
+    };
+    await render();
+    timers.push(setInterval(() => render().catch(() => {}), 12000));
+  };
+
+  // Mein Konto › Sender & Studios: the order of the two logo rows on the start page (all devices, also the TV)
+  SECTIONS.senderstudios = async el => {
+    let d = await api("/me/tile-order");
+    let mode = d.mode, nets = d.networks.map(t => t.name), studs = d.studios.map(t => t.name);
+    const info = {net: {}, stud: {}};  // a name can be both a network and a studio (Nickelodeon) with different counts
+    d.networks.forEach(t => info.net[t.name] = t); d.studios.forEach(t => info.stud[t.name] = t);
+    let saveT = null;
+    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("/me/prefs", {method: "PUT", body: {tile_order: mode, network_order: nets, studio_order: studs}}).then(() => toast("Gespeichert")).catch(e => alert(e.message)), 400); };
+    const list = (key, names) => `<div class="tolist" data-list="${key}">${names.map((n, i) => {
+      const t = info[key][n] || {name: n};
+      return `<div class="torow" draggable="true" data-i="${i}"><span class="tohandle" title="Ziehen zum Verschieben">⠿</span>
+        <span class="tologo">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(n)}</b>`}</span><span class="toname">${esc(n)} <span class="hint">${t.count || 0} Titel</span></span>
+        <button class="linkbtn" data-mv="-1" ${i ? "" : "disabled"} title="Nach vorne">▲</button><button class="linkbtn" data-mv="1" ${i < names.length - 1 ? "" : "disabled"} title="Nach hinten">▼</button></div>`;
+    }).join("") || `<p class="hint">Keine.</p>`}</div>`;
+    const render = () => {
+      el.innerHTML = `<p class="hint">Reihenfolge der Logo-Reihen „Sender“ und „Studios“ auf deiner Startseite – gilt für dein Profil auf allen Geräten, auch am Fernseher.</p>
+        <label class="frow-check"><input type="radio" name="tomode" value="auto" ${mode === "auto" ? "checked" : ""}> Automatisch – die mit den meisten Titeln zuerst</label>
+        <label class="frow-check"><input type="radio" name="tomode" value="manual" ${mode === "manual" ? "checked" : ""}> Eigene Reihenfolge</label>
+        ${mode === "manual" ? `<p class="hint">Ziehen oder mit ▲▼ verschieben. Neue Sender und Studios kommen automatisch ans Ende.</p>
+        <h3>Sender <button class="linkbtn" data-reset="net">Automatische Reihenfolge übernehmen</button></h3>${list("net", nets)}
+        <h3>Studios <button class="linkbtn" data-reset="stud">Automatische Reihenfolge übernehmen</button></h3>${list("stud", studs)}` : ""}`;
+      el.querySelectorAll('[name="tomode"]').forEach(r => r.onchange = () => { mode = r.value; save(); render(); });
+      el.querySelectorAll("[data-reset]").forEach(b => b.onclick = () => { if (b.dataset.reset === "net") nets = d.networks_auto.slice(); else studs = d.studios_auto.slice(); save(); render(); });
+      el.querySelectorAll(".tolist").forEach(box => {
+        const arr = () => box.dataset.list === "net" ? nets : studs;
+        const move = (from, to) => { const a = arr(); if (to < 0 || to >= a.length || from === to) return; a.splice(to, 0, a.splice(from, 1)[0]); save(); render(); };
+        box.querySelectorAll("[data-mv]").forEach(b => b.onclick = () => { const i = +b.closest(".torow").dataset.i; move(i, i + +b.dataset.mv); });
+        let dragI = null;
+        box.querySelectorAll(".torow").forEach(r => {
+          r.ondragstart = e => { dragI = +r.dataset.i; r.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; };
+          r.ondragend = () => r.classList.remove("drag");
+          r.ondragover = e => { e.preventDefault(); r.classList.add("over"); };
+          r.ondragleave = () => r.classList.remove("over");
+          r.ondrop = e => { e.preventDefault(); r.classList.remove("over"); if (dragI !== null) move(dragI, +r.dataset.i); dragI = null; };
+        });
+      });
+    };
+    render();
+  };
+
+  // Admin: what the phone/tablet apps have downloaded ("Offline verfügbar"), per device and profile
+  SECTIONS.downloads = async el => {
+    const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round((b || 0) / 1e6) + " MB";
+    const stLabel = r => r.state === "done" ? (r.watched ? "✓ gesehen" : r.pos > 30 ? "angefangen" : "bereit") : r.state === "error" ? "⚠ Fehler" : r.state === "preparing" ? "wird vorbereitet" : "lädt";
+    const name = r => r.type === "episode" ? `${esc(r.show_title || "")} <span class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</span>` : `${esc(r.title)}${r.year ? ` <span class="hint">(${r.year})</span>` : ""}`;
+    const render = async () => {
+      const {devices, shared} = await api("/offline/admin");
+      el.innerHTML = `<label class="frow-check" style="margin:0 0 1em"><input type="checkbox" id="dlshared" ${shared ? "checked" : ""}> Downloads für alle Profile eines Geräts sichtbar</label>
+      <p class="hint" style="margin-top:-.6em">Aus (Standard): Jedes Profil sieht nur die Filme und Folgen, die es selbst heruntergeladen hat. Lädt ein zweites Profil denselben Titel, wird die Datei nicht doppelt gespeichert; gelöscht wird sie erst, wenn kein Profil sie mehr hat. Ein: Alle Profile sehen alle Downloads des Geräts.</p>
+      <p class="hint">Was die Laterna-App auf Handys und Tablets offline gespeichert hat. Die App meldet ihren Stand beim Start, beim Zurückkehren in die App, nach jedem fertigen oder gelöschten Download und wenn sie wieder online ist; auf dem Gerät gelöschte Downloads verschwinden dann hier.</p>
+      ${devices.map(d => {
+        const users = [...new Set(d.items.flatMap(r => r.owner_names || [r.user_name]).filter(Boolean))];
+        return `<div class="dlbox"><div class="dlboxhead"><b>${esc(d.device_name || "Unbekanntes Gerät")}</b>
+          <span class="hint">${d.items.length} Titel · ${gb(d.total_size)} · zuletzt ${fmtAgo(d.last_seen)} · angemeldet: ${esc(d.user_name || "?")}${d.app_version ? " · App " + esc(d.app_version) : ""}</span>
+          <span style="flex:1"></span><button data-forget="${esc(d.device_id)}" title="Gerät aus der Liste entfernen (meldet sich bei der nächsten Synchronisierung wieder)">Entfernen</button></div>
+          ${d.items.length ? `<table class="tvtable dltable"><tr><th>Titel</th><th>Profil</th><th>Qualität</th><th>Größe</th><th>Status</th><th>Seit</th></tr>
+          ${d.items.map(r => `<tr><td>${name(r)}</td><td>${esc((r.owner_names || []).join(", ") || r.user_name || "?")}</td><td>${r.quality ? esc(r.quality) + "p" : ""}</td><td>${r.size ? gb(r.size) : ""}</td><td>${stLabel(r)}</td><td>${fmtAgo(r.added_at)}</td></tr>`).join("")}</table>`
+          : `<p class="hint">Keine Downloads auf diesem Gerät.</p>`}${users.length > 1 ? `<p class="hint">Profile: ${users.map(esc).join(", ")}</p>` : ""}</div>`;
+      }).join("") || `<p class="hint">Noch keine Geräte gemeldet. Die Handy-/Tablet-App ab Version 1.0.51 meldet (Besitzer pro Profil ab 1.0.57) ihre Downloads.</p>`}`;
+      el.querySelector("#dlshared").onchange = async e => { await api("/offline/settings", {method: "PUT", body: {shared: e.target.checked}}); toast(e.target.checked ? "Downloads für alle Profile sichtbar" : "Jedes Profil sieht nur seine Downloads"); };
+      el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => { if (!confirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
+    };
+    await render();
+    timers.push(setInterval(() => render().catch(() => {}), 30000));
+  };
+
+  // Profile picture: ready-made pictures (work everywhere, also chosen on the TV) or an own upload
+  async function avatarPicker(u, mine, done) {
+    const base = mine ? "/me/avatar" : `/home/managed/${u.id}/avatar`;
+    const groups = await api("/avatars/presets" + (mine ? "" : `?for_id=${u.id}`)).catch(() => []);
+    const m = modal(`<h2>Profilbild für ${esc(u.display_name)}</h2>
+      <div class="avgroups">${groups.map(g => `<h3 class="avgh">${esc(g.group)}</h3><div class="avrow">${g.items.map(p => `<div class="avcellw"><button class="avpick" data-preset="${esc(p.id)}" title="${esc(p.label ? p.label + (p.name ? " (" + p.name + ")" : "") : "")}"><img src="${esc(p.url)}" alt="" loading="lazy">${p.label ? `<span>${esc(p.label)}</span>` : ""}</button>${p.id.startsWith("upload:") ? `<button class="danger libdel" data-delup="${esc(p.id.slice(7))}" title="Foto löschen">✕</button>` : ""}</div>`).join("")}</div>`).join("")}</div>
+      <h3 style="margin:1.2em 0 .4em">Eigenes Bild hochladen</h3><p class="hint" style="margin-top:0">JPG, PNG oder WebP, wird quadratisch zugeschnitten. Am Fernseher erscheint es genauso.</p>
+      <div class="row"><input type="file" id="avf" accept="image/*"><button class="primary" id="avok">Hochladen</button></div>
+      <div class="row" style="margin-top:1.2em;justify-content:flex-end">${u.avatar_url ? '<button class="danger" id="avrm">Bild entfernen</button>' : ""}<button id="avx">Schließen</button></div>`, "avmodal");
+    const finish = () => { m.remove(); done(); };
+    m.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => {
+      if (!confirm("Dieses Foto endgültig löschen?")) return;
+      try { await api(`${mine ? "/me/avatar" : `/home/managed/${u.id}/avatar`}/uploads/${b.dataset.delup}.jpg`, {method: "DELETE"}); b.parentElement.remove(); } catch (e) { alert(e.message); }
+    });
+    $("#avx", m).onclick = () => m.remove();
+    m.querySelectorAll("[data-preset]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(base + "/preset", {method: "POST", body: {preset: b.dataset.preset}}); finish(); } catch (e) { b.disabled = false; alert(e.message); } });
+    $("#avok", m).onclick = async () => {
+      const f = $("#avf", m).files[0]; if (!f) return alert("Bitte ein Bild auswählen");
+      const fd = new FormData(); fd.append("file", f);
+      const r = await fetch("/api" + base, {method: "POST", body: fd});
+      if (!r.ok) return alert((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
+      finish();
+    };
+    const rm = $("#avrm", m); if (rm) rm.onclick = async () => { await api(base, {method: "DELETE"}); finish(); };
+  }
+
+  SECTIONS.home = async el => {
+    const own = LATERNA.user.household_owner;  // account outside Laterna Home with a household of its own
+    if (!own && !LATERNA.user.in_home && !admin()) { el.innerHTML = `<p>Du bist kein Mitglied von Laterna Home. Der Administrator kann dich unter Einstellungen › Benutzer aufnehmen.</p>`; return; }
+    const users = await api("/home/users"), canCreate = admin() || own, libs = canCreate ? await api(admin() ? "/libraries?all=1" : "/libraries") : [];
+    const guest = users.find(u => u.is_guest);
+    const intro = own
+      ? `<p>Dein eigener Haushalt: Lege Profile an, zum Beispiel für deine Kinder. Nur du siehst diese Profile und kannst zu ihnen wechseln, auch am Fernseher bei „Wer schaut?“. Mediatheken, Altersfreigabe und PIN bestimmst du selbst. Ein Profil bekommt nie mehr als dein eigenes Konto.</p>`
+      : `<p>Laterna Home erlaubt das schnelle Umschalten zwischen den Benutzern deines Haushalts. Erstelle „verwaltete Benutzer“ für Kinder oder Mitbewohner: Sie brauchen weder E-Mail noch Passwort, optional schützt eine 4-stellige PIN. Zugriffsberechtigungen kannst du pro Benutzer festlegen.</p>`;
+    el.innerHTML = `${intro}
+      <div class="homebox"><div class="homehead"><b>${own ? "Mein Haushalt" : "Mein Laterna Home"}</b>${canCreate ? `<span><button id="addmanaged">${own ? "Profil erstellen" : "Verwalteten (Mit)benutzer erstellen"}</button>${admin() ? ` <button id="guest">${guest ? "Gast deaktivieren" : "Gast aktivieren"}</button>` : ""}</span>` : ""}</div>
+      ${users.map(u => `<div class="homeuser">${u.can_manage || u.id === LATERNA.user.id ? `<button class="avwrap" data-av="${u.id}" title="Profilbild ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<i class="avedit">✎</i></button>` : avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<b>${esc(u.display_name)}</b>
+        <span class="muted">${u.is_admin ? "👑 Laterna Home Admin" : u.is_guest ? "Gast" : u.is_managed ? (own ? "Profil" : "Verwalteter Benutzer") : own ? "👑 Du" : "Mitglied"}</span>
+        <span>${u.has_pin ? "<span class='ok'>🔒 PIN erforderlich</span>" : "<span class='muted'>ohne PIN</span>"}${ageLabel(u) ? `<br><span class="hint">🔞 ${esc(ageLabel(u))}</span>` : ""}</span>
+        <span class="hact">${u.can_manage ? `<button data-acc="${u.id}">Bearbeiten</button> <button data-pin="${u.id}">PIN</button> <button class="danger" data-del="${u.id}" title="Profil löschen">✕</button>` : ""}</span></div>`).join("")}</div>
+      ${own ? `<p class="hint">Tipp: Gib deinem eigenen Konto eine PIN (Mein Konto › Profil &amp; Sicherheit), damit Kinder nicht ohne weiteres zu dir zurückwechseln.</p>` : ""}
+      <p class="hint">Wechseln: Avatar oben rechts › „Benutzer wechseln“. Mit Laterna Web › Allgemein › „Automatisch anmelden“ aus fragt Laterna beim Start, wer schaut.</p>
+      ${admin() ? `<div class="homebox" style="margin-top:1.5em"><div class="homehead"><b>Bilder für alle</b><span><label class="btnlike"><input type="file" id="libup" accept="image/*" multiple hidden>Bilder hinzufügen</label></span></div>
+        <p class="hint" style="padding:0 1.2em">Diese Bilder können alle Benutzer und Profile als Profilbild wählen (Reihe „Von Laterna bereitgestellt“), auch am Fernseher. Lade nur Bilder hoch, an denen du die Rechte hast, zum Beispiel eigene Fotos oder Zeichnungen.</p>
+        <div class="avrow" id="libgrid" style="padding:0 1.2em 1em"></div></div>` : ""}`;
+    el.querySelectorAll("[data-av]").forEach(b => b.onclick = () => {
+      const u = users.find(x => x.id === +b.dataset.av), mine = u.id === LATERNA.user.id;
+      avatarPicker(u, mine, () => mine ? location.reload() : SECTIONS.home(el));
+    });
+    if (admin()) {
+      const libRender = async () => {
+        const groups = await api("/avatars/presets").catch(() => []), lib = (groups.find(g => g.group === "Von Laterna bereitgestellt") || {items: []}).items;
+        $("#libgrid", el).innerHTML = lib.map(p => `<div class="avpick" style="position:relative"><img src="${esc(p.url)}" alt=""><button class="danger libdel" data-lib="${esc(p.id.split(":")[1])}" title="Entfernen">✕</button></div>`).join("") || `<span class="muted">Noch keine eigenen Bilder.</span>`;
+        el.querySelectorAll("[data-lib]").forEach(b => b.onclick = async () => { if (!confirm("Bild für alle entfernen? (Wer es schon als Profilbild hat, behält es.)")) return; await api(`/avatars/library/${b.dataset.lib}`, {method: "DELETE"}); libRender(); });
+      };
+      libRender();
+      $("#libup", el).onchange = async e => {
+        for (const f of e.target.files) {
+          const fd = new FormData(); fd.append("file", f);
+          const r = await fetch("/api/avatars/library", {method: "POST", body: fd});
+          if (!r.ok) alert(f.name + ": " + ((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen"));
+        }
+        e.target.value = ""; libRender(); toast("Bilder hinzugefügt");
+      };
+    }
+    if (!canCreate) return;
+    const fromSwitch = new URLSearchParams(location.search).get("add") === "profile";  // came from "Wer schaut gerade?" › Profil hinzufügen: go back there afterwards
+    if (fromSwitch) { history.replaceState(null, "", "/settings#home"); setTimeout(() => $("#addmanaged", el).click(), 50); }
+    $("#addmanaged", el).onclick = () => {
+      const m = modal(`<h2>${own ? "Profil erstellen" : "Verwalteten Benutzer erstellen"}</h2><div class="settings"><label>Name</label><input id="mn" style="width:100%"><label>PIN (optional, 4 Ziffern)</label><input id="mp" inputmode="numeric" maxlength="4">
+        <label>Mediatheken</label>${libs.map(l => `<label style="color:inherit"><input type="checkbox" class="ml" value="${l.id}" checked style="min-width:0;width:auto"> ${esc(l.name)}</label>`).join("")}
+        ${ageFields()}<p class="hint">Nach „Erstellen“ wählst du gleich ein Profilbild.</p></div>
+        <div class="row" style="margin-top:1em"><button class="primary" id="mok">Erstellen</button><button id="mx">Abbrechen</button></div>`);
+      $("#mx", m).onclick = () => { m.remove(); if (fromSwitch) location.href = "/switch"; };
+      // "Weiter" on the phone keyboard creates the profile right away (a tap on the button would first just close the keyboard)
+      for (const id of ["#mn", "#mp"]) $(id, m).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); $("#mok", m).click(); } };
+      $("#mok", m).onclick = async () => {
+        const all = [...m.querySelectorAll(".ml")], chosen = all.filter(c => c.checked).map(c => +c.value), name = $("#mn", m).value.trim();
+        try {
+          const r = await api("/home/managed", {method: "POST", body: {name, pin: $("#mp", m).value, allowed_libraries: chosen.length === all.length ? null : chosen, ...ageValue(m)}});
+          m.remove();
+          avatarPicker({id: r.id, display_name: name, avatar_url: null}, false, () => { if (fromSwitch) location.href = "/switch"; else SECTIONS.home(el); });  // picture right away, like on the TV
+        } catch (e) { alert(e.message); }
+      };
+    };
+    if (admin()) $("#guest", el).onclick = async () => { await api(`/home/guest?enable=${!guest}`, {method: "POST"}); SECTIONS.home(el); };
+    el.querySelectorAll("[data-pin]").forEach(b => b.onclick = async () => { const p = prompt("Neue PIN (4 Ziffern, leer = entfernen):"); if (p === null) return;
+      try { await api(`/home/managed/${b.dataset.pin}`, {method: "PUT", body: {pin: p}}); SECTIONS.home(el); } catch (e) { alert(e.message); } });
+    el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => profileDialog(users.find(u => u.id === +b.dataset.acc), libs, () => SECTIONS.home(el)));
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Profil entfernen?")) { await api(`/home/managed/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.home(el); } });
+  };
+
+  // Mediatheken and age rating of a profile, for whoever runs the household (admin or account owner)
+  function profileDialog(u, libs, done) {
+    const allowed = u.allowed_libraries;
+    const m = modal(`<h2>${esc(u.display_name)} bearbeiten</h2><div class="settings"><label>Name</label><input id="pn" value="${esc(u.display_name)}" maxlength="40" style="width:100%">
+      <label>Mediatheken</label>${libs.map(l => `<label style="color:inherit;display:flex;gap:.5em;align-items:center">
+      <input type="checkbox" class="al" value="${l.id}" ${!allowed || allowed.includes(l.id) ? "checked" : ""} style="min-width:0;width:auto"> ${libIcon(l.type)} ${esc(l.name)}</label>`).join("")}
+      ${ageFields(u)}</div>
+      <div class="row" style="margin-top:1em"><button class="primary" id="aok">Speichern</button><button id="ax">Abbrechen</button></div>`);
+    $("#ax", m).onclick = () => m.remove();
+    $("#aok", m).onclick = async () => {
+      const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
+      const body = {name: $("#pn", m).value, all_libraries: chosen.length === all.length, allowed_libraries: chosen, ...ageValue(m)};
+      try { await api(`/home/managed/${u.id}`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+    };
+  }
+
+  async function libraryUsersDialog(libId, libName, done) {
+    const users = await api("/users/access");
+    const sees = u => !u.allowed_libraries || u.allowed_libraries.includes(libId);
+    const m = modal(`<h2>„${esc(libName)}“ — sichtbar für</h2><div class="settings">
+      <label style="color:inherit;display:flex;gap:.5em;align-items:center;font-weight:600"><input type="checkbox" id="uall" style="min-width:0;width:auto"> Alle Benutzer</label>
+      <div style="margin-top:.6em;display:flex;flex-direction:column;gap:.35em">${users.map(u => `<label style="color:inherit;display:flex;gap:.5em;align-items:center"><input type="checkbox" class="uvis" value="${u.id}" ${sees(u) ? "checked" : ""} style="min-width:0;width:auto"> ${esc(u.display_name)}${u.is_managed ? " (Profil)" : ""}${u.is_admin ? " (Administrator)" : ""}${u.id === LATERNA.user?.id ? " – du" : ""}</label>`).join("") || "<p class='hint'>Keine weiteren Benutzer vorhanden.</p>"}</div>
+      <p class="hint">Auch Administratoren können sich hier ausnehmen: die Mediathek verschwindet dann aus ihrer Startseite, Suche und den Apps. In den Einstellungen bleibt sie zum Verwalten sichtbar.</p></div>
+      <div class="row" style="margin-top:1em"><button class="primary" id="uok">Speichern</button><button id="ux">Abbrechen</button></div>`);
+    const boxes = () => [...m.querySelectorAll(".uvis")];
+    const all = $("#uall", m);
+    const sync = () => { all.checked = boxes().length > 0 && boxes().every(b => b.checked); };
+    sync();
+    all.onclick = () => boxes().forEach(b => b.checked = all.checked);
+    boxes().forEach(b => b.onchange = sync);
+    $("#ux", m).onclick = () => m.remove();
+    $("#uok", m).onclick = async () => {
+      const chosen = boxes().filter(b => b.checked).map(b => +b.value);
+      const body = {user_ids: chosen.length === boxes().length ? null : chosen};
+      try { await api(`/libraries/${libId}/users`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+    };
+  }
+
+  async function accessDialog(userId, done) {
+    const [users, libs] = await Promise.all([api("/users/access"), api("/libraries?all=1")]);
+    const u = users.find(x => x.id === userId);
+    const allowed = u.allowed_libraries;
+    const m = modal(`<h2>Zugriff für ${esc(u.display_name)}</h2><div class="settings"><label>Mediatheken</label>${libs.map(l => `<label style="color:inherit;display:flex;gap:.5em;align-items:center">
+      <input type="checkbox" class="al" value="${l.id}" ${!allowed || allowed.includes(l.id) ? "checked" : ""} style="min-width:0;width:auto"> ${libIcon(l.type)} ${esc(l.name)}</label>`).join("")}
+      ${ageFields(u)}
+      <label style="margin-top:1em">Abspielverlauf teilen</label><select id="ahv" style="width:100%"><option value="private" ${u.history_visibility !== "users" ? "selected" : ""}>Privat – nur der Benutzer selbst (und du als Admin)</option><option value="users" ${u.history_visibility === "users" ? "selected" : ""}>Für die anderen im Haushalt sichtbar („Gesehen von …“, Bewertungen, Aktivität)</option></select>
+      <p class="hint" style="margin-top:.3em">Das ist dieselbe Einstellung, die der Benutzer unter Mein Konto bzw. Datenschutz selbst wählen kann.</p>
+      ${!u.is_managed ? `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>
+      <label style="color:inherit;margin-top:1em;display:block">Darf Dateien hochladen in</label>
+      <select id="aup" style="width:100%"><option value="">— kein Upload —</option>${libs.map(l => `<option value="${l.id}" ${u.upload_library_id === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>` : ""}</div>
+      <div class="row" style="margin-top:1em"><button class="primary" id="aok">Speichern</button><button id="ax">Abbrechen</button></div>`);
+    $("#ax", m).onclick = () => m.remove();
+    $("#aok", m).onclick = async () => {
+      const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
+      const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...ageValue(m), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
+      try { await api(`/users/${userId}/access`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+    };
+  }
+
+  // Admin: every account's profile picture and saved photos, to clean up
+  SECTIONS.profilbilder = async el => {
+    const list = await api("/admin/avatars");
+    const total = list.reduce((n, u) => n + u.current_size + u.uploads.reduce((m, p) => m + p.size, 0), 0);
+    const groups = {};
+    list.forEach(u => (groups[u.household] = groups[u.household] || []).push(u));
+    el.innerHTML = `<p class="hint">Alle Profilbilder und gespeicherten Fotos der Benutzer und Profile. Zusammen ${fmtBytes(total) || "0 B"}. Gelöschte Fotos sind endgültig weg; das aktuelle Bild zu löschen setzt den Anfangsbuchstaben zurück.</p>
+      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, us]) => `<h3>${esc(hh)}</h3><div class="homebox">${us.map(u => `
+        <div class="pbrow"><div class="pbname"><b>${esc(u.name)}</b><br><span class="hint">${u.is_managed ? "Profil" : "Konto"}</span></div>
+          <div class="avcellw">${u.current ? `<img class="pbcur" src="${esc(u.current)}" alt="" title="Aktuelles Bild"><button class="danger libdel" data-delcur="${u.id}" title="Aktuelles Bild entfernen">✕</button>` : `<span class="muted">kein Bild</span>`}</div>
+          <div class="avrow">${u.uploads.map(p => `<div class="avcellw"><img class="pbup" src="${esc(p.url)}" alt="" loading="lazy" title="${fmtBytes(p.size)}"><button class="danger libdel" data-delup="${u.id}/${esc(p.name)}" title="Foto löschen">✕</button></div>`).join("") || `<span class="muted">keine gespeicherten Fotos</span>`}</div></div>`).join("")}</div>`).join("")}`;
+    el.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => { if (!confirm("Foto endgültig löschen?")) return; const [uid, name] = b.dataset.delup.split("/"); await api(`/admin/avatars/${uid}/uploads/${name}`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+    el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!confirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+  };
+
+  SECTIONS.zugriff = async el => {
+    const [users, libs] = await Promise.all([api("/users/access"), api("/libraries?all=1")]);
+    // Laterna Home first, then one block per outside account with its profiles
+    const groups = [];
+    for (const u of users) { let g = groups.find(x => x.key === u.household); if (!g) groups.push(g = {key: u.household, owner: u.household_owner_name, users: []}); g.users.push(u); }
+    groups.sort((a, b) => (b.key === "main") - (a.key === "main") || String(a.owner).localeCompare(String(b.owner)));
+    groups.forEach(g => g.users.sort((a, b) => b.is_admin - a.is_admin || b.owner - a.owner || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)));
+    el.innerHTML = `<p class="hint">Lege fest, welche Mediatheken jeder Benutzer sieht und bis zu welcher Altersfreigabe. Administratoren haben keine Altersgrenze, können Mediatheken aber für sich ausblenden.</p><table><tr><th>Benutzer</th>${libs.map(l => `<th>${libIcon(l.type)} ${esc(l.name)}</th>`).join("")}<th>Altersfreigabe</th><th></th></tr>
+      ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? `🏠 Laterna Home (dein Haushalt)` : `👤 Haushalt von ${esc(g.owner || "?")}`}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}${u.is_admin ? " 👑" : ""}
+        <br><span class="hint">${u.is_admin ? "Admin" : u.is_guest ? "Gast" : u.owner ? "führt diesen Haushalt" : u.is_managed ? (g.key === "main" ? "Verwalteter Benutzer" : "Profil von " + esc(g.owner || "?")) : "Mitglied"}</span></td>${libs.map(l => `<td>${u.is_admin || !u.allowed_libraries || u.allowed_libraries.includes(l.id) ? "<span class='ok'>✓</span>" : "<span class='muted'>–</span>"}</td>`).join("")}
+      <td>${u.is_admin ? "<span class='muted'>alle</span>" : esc(ageLabel(u) || "alle")}</td>
+      <td>${u.is_admin ? "" : `<button data-acc="${u.id}">Bearbeiten</button>`}</td></tr>`).join("")).join("")}</table>`;
+    el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.zugriff(el)));
+  };
+
+  // Own languages: apply to this account/profile on every device (browser, apps, TV)
+  SECTIONS.meinesprachen = async el => {
+    const [P, S] = await Promise.all([api("/me/prefs"), api("/me/server-languages").catch(() => ({}))]);
+    const lang = v => (LANGS.find(l => l[0] === v) || ["", v])[1];
+    const mode = v => ((SUBMODES.find(m => m[0] === (v || "auto")) || SUBMODES[0])[1]).replace(/ \(.*\)$/, "");
+    const serverAudio = S.auto_select === false ? "keine Vorgabe, Spur der Datei" : S.audio ? lang(S.audio) : "Spur der Datei";
+    const serverSub = S.auto_select === false ? "Automatisch" : mode(S.sub_mode);
+    const serverSubLang = S.sub_lang ? lang(S.sub_lang) : null;
+    form(el, [
+      {type: "html", html: `<p class="hint">Gilt nur für dich (${esc(LATERNA.user.display_name)}) und auf allen Geräten: im Browser, in den Apps und am Fernseher. Jedes Profil stellt das für sich selbst ein.</p>
+        <p class="hint">Am Server eingestellt: Ton <b>${esc(serverAudio)}</b> · Untertitel <b>${esc(serverSub)}</b>${serverSubLang ? ` in <b>${esc(serverSubLang)}</b>` : ""}</p>`},
+      {k: "audio_lang", type: "select", label: "Bevorzugte Tonsprache", options: [["", `Wie am Server eingestellt (${serverAudio})`], ...LANGS.filter(l => l[0])]},
+      {k: "sub_mode", type: "select", label: "Untertitel", options: [["auto", `Wie am Server eingestellt (${serverSub})`], ["smart", "Automatisch (nur erzwungene oder bei fremder Tonsprache)"], ...SUBMODES.filter(m => m[0] !== "auto")]},
+      {k: "sub_lang", type: "select", label: "Bevorzugte Sprache für Untertitel", options: [["", serverSubLang ? `Wie am Server eingestellt (${serverSubLang})` : "Wie die Tonsprache"], ...LANGS.filter(l => l[0])]},
+    ], {audio_lang: P.audio_lang || "", sub_mode: P.sub_mode || "auto", sub_lang: P.sub_lang || ""}, v => savePrefs(v));
+  };
+
+  // Own layout: how Laterna looks for this profile, on every device (browser, desktop app, phone app, TV).
+  // The preview is the real start page in a scaled frame (?skin=…), so it shows the own posters and rows.
+  const LAYOUTS = [
+    {k: "laterna", name: "Laterna", tag: "Standard", desc: "Die gewohnte Laterna-Ansicht: Seitenleiste mit den Mediatheken, Banner mit Rahmen, Poster-Reihen.", c: ["#1f2326", "#282a2d", "#6c5ce7"]},
+    {k: "netflix", name: "Netflix", tag: "Schwarz & Rot", desc: "Leiste oben, großes Banner über die ganze Breite, schmale Querformat-Kacheln, die beim Darüberfahren wachsen.", c: ["#141414", "#2f2f2f", "#e50914"]},
+    {k: "disney", name: "Disney+", tag: "Tiefblau", desc: "Dunkelblauer Verlauf, Banner als gerahmte Folie, große Kacheln für Sender & Studios, weißer Rahmen beim Auswählen.", c: ["#040714", "#1a2151", "#0089ec"]},
+    {k: "prime", name: "Amazon Prime", tag: "Nachtblau", desc: "Nachtblau mit hellblauen Akzenten, Reiter als Knöpfe in der Leiste oben, abgerundetes Banner, Hochformat-Poster.", c: ["#0f171e", "#232f3e", "#1a98ff"]},
+    {k: "joyn", name: "Joyn", tag: "Schwarz & Weiß", desc: "Schwarz-weiß mit Glas-Effekt; die Farben kommen aus dem Bild im Banner und leuchten hinter der Seite.", c: ["#000000", "#232323", "#ffffff"]},
+  ];
+  SECTIONS.layout = async el => {
+    const P = await api("/me/prefs");
+    const active = P.layout || "laterna";
+    let pick = active, device = "desktop";
+    el.innerHTML = `<p class="hint">Wähle, wie Laterna für dich (${esc(LATERNA.user.display_name)}) aussieht. Das gilt auf allen Geräten: im Browser, in der Desktop-App, am Handy und am Fernseher. Jedes Profil wählt sein eigenes Layout. Anmeldung und „Wer schaut?“ sehen für alle gleich aus.</p>
+      <div class="lypick">${LAYOUTS.map(L => `<button class="lyopt" data-ly="${L.k}" type="button">
+        <span class="lymini sk-${L.k}" style="--a:${L.c[0]};--b:${L.c[1]};--c:${L.c[2]}"><i class="lmbar"></i><i class="lmhero"></i><i class="lmrow"><b></b><b></b><b></b><b></b></i></span>
+        <span class="lytext"><b>${esc(L.name)}</b><small>${esc(L.tag)}</small></span>${L.k === active ? `<span class="lyactive">Aktiv</span>` : ""}</button>`).join("")}</div>
+      <div class="lyprevhead"><h3 class="fhead" id="lyname"></h3><span class="lydev"><button type="button" data-dev="desktop">${IC.desktop} Computer</button><button type="button" data-dev="phone">${IC.phone} Handy</button></span></div>
+      <p class="hint" id="lydesc"></p>
+      <div class="lyprev" id="lyprev"><div class="lyframe" id="lyframe"><iframe id="lyif" title="Vorschau" tabindex="-1" loading="eager"></iframe><div class="lyload" id="lyload">Vorschau wird geladen…</div></div></div>
+      <div class="fsave"><button class="primary" id="lysave" disabled>Layout übernehmen</button><span class="hint fmsg" id="lymsg"></span></div>`;
+    const ifr = $("#lyif", el), frame = $("#lyframe", el), box = $("#lyprev", el), load = $("#lyload", el);
+    const fit = () => {
+      const W = device === "phone" ? 390 : 1440, H = device === "phone" ? 800 : 860;
+      const sc = Math.min(device === "phone" ? .8 : 1, box.clientWidth / W);
+      frame.style.width = W + "px"; frame.style.height = H + "px"; frame.style.transform = `scale(${sc})`;
+      box.style.height = Math.round(H * sc) + "px"; box.classList.toggle("phone", device === "phone");
+    };
+    const show = () => {
+      const L = LAYOUTS.find(x => x.k === pick);
+      el.querySelectorAll(".lyopt").forEach(b => b.classList.toggle("on", b.dataset.ly === pick));
+      el.querySelectorAll("[data-dev]").forEach(b => b.classList.toggle("on", b.dataset.dev === device));
+      $("#lyname", el).textContent = "Vorschau: " + L.name + (pick === active ? " (aktiv)" : "");
+      $("#lydesc", el).textContent = L.desc;
+      $("#lysave", el).disabled = pick === active;
+      load.hidden = false;
+      fit();
+      ifr.src = `/?tab=home&skin=${pick}&preview=${Date.now()}`;
+    };
+    ifr.onload = () => { load.hidden = true; };
+    el.querySelectorAll(".lyopt").forEach(b => b.onclick = () => { pick = b.dataset.ly; show(); });
+    el.querySelectorAll("[data-dev]").forEach(b => b.onclick = () => { device = b.dataset.dev; show(); });
+    const ro = new ResizeObserver(fit); ro.observe(box);
+    $("#lysave", el).onclick = async () => {
+      try { await savePrefs({layout: pick}); $("#lymsg", el).textContent = "Gespeichert, Laterna wird neu geladen…"; setTimeout(() => location.reload(), 500); }
+      catch (e) { $("#lymsg", el).textContent = e.message; }
+    };
+    show();
+  };
+
+  // Own libraries: only show or hide (sidebar, start page, TV menu); what someone may see at all is set by the admin
+  SECTIONS.meinemediatheken = async el => {
+    const [libs, P] = await Promise.all([api("/libraries"), api("/me/prefs")]);
+    const hidden = new Set(P.hidden_nav || []);
+    el.innerHTML = `<p class="hint">Wähle, welche Mediatheken du in der Seitenleiste, auf der Startseite und im Menü am Fernseher sehen willst. Das gilt nur für dich (${esc(LATERNA.user.display_name)}).</p>
+      <div class="homebox">${libs.map(l => `<label class="mlrow"><span class="mlico">${libIcon(l.type)}</span><span><b>${esc(l.name)}</b>${admin() && l.path ? `<span class="hint">${esc(l.path)}</span>` : ""}</span>
+        <input type="checkbox" class="mlv" data-k="lib:${l.id}" ${hidden.has("lib:" + l.id) ? "" : "checked"}></label>`).join("") || `<p class="muted" style="padding:1em">Keine Mediatheken freigegeben.</p>`}</div>`;
+    el.querySelectorAll(".mlv").forEach(c => c.onchange = async () => {
+      const next = new Set(P.hidden_nav || []);
+      el.querySelectorAll(".mlv").forEach(x => { if (x.checked) next.delete(x.dataset.k); else next.add(x.dataset.k); });
+      P.hidden_nav = [...next];
+      try { await api("/me/prefs", {method: "PUT", body: {hidden_nav: P.hidden_nav}}); LATERNA.prefs.hidden_nav = P.hidden_nav; if (typeof loadNav === "function") loadNav(); toast("Gespeichert"); } catch (e) { alert(e.message); }
+    });
+  };
+
+  SECTIONS.datenschutz = async el => {
+    form(el, [
+      {k: "history_visibility", type: "select", label: "Mein Abspielverlauf", options: [["private", "Privat"], ["users", "Für die anderen in meinem Haushalt sichtbar"]],
+        hint: "Bestimmt, ob die anderen in deinem Haushalt auf Detailseiten „Gesehen von …“, deine Bewertungen und deine Einträge im Reiter „Aktivität“ sehen. Der Administrator sieht als Server-Verwalter immer alle Aktivitäten."},
+      {type: "html", html: `<p class="hint">Laterna sendet keine Nutzungsdaten nach außen. Poster und Beschreibungen kommen von TMDB, wenn ein Schlüssel eingetragen ist. Dabei sieht TMDB nur, welche Titel nachgeschlagen werden, nicht wer schaut.</p>`},
+    ], LATERNA.prefs, v => savePrefs({...v, history_prompt_done: true}));
+  };
+
+  // ------------------------------------------------------------ Laterna Web (per user, stored in the account)
+  SECTIONS["web-allgemein"] = async el => {
+    el.insertAdjacentHTML("beforeend", `<p>Version ${esc(document.querySelector('link[href*="app.css"]').href.split("v=")[1] || "")}</p>`);
+    form(el, [
+      {k: "auto_login", type: "check", label: "Automatisch anmelden", hint: "Beim Start nicht fragen, welcher Laterna-Home-Benutzer schaut."},
+      {k: "remember_tab", type: "check", label: "Reiter merken", hint: "Den zuletzt gewählten Reiter der Startseite merken."},
+      {k: "start_tab", type: "select", label: "Startreiter", options: [["home", "Startseite"], ["trending", "Angesagt"], ["activity", "Aktivität"], ["profile", "Mein Profil"]]},
+      {k: "theme_music", type: "check", label: "Titelmusik spielen", hint: "Spielt auf der Seite einer Serie deren Titelmusik, wenn im Serienordner eine theme.mp3 liegt."},
+      {k: "time_format", type: "select", label: "Zeitdarstellung", options: [["24", "24-Stunden"], ["12", "12-Stunden"]]},
+    ], LATERNA.prefs, savePrefs);
+    el.insertAdjacentHTML("beforeend", `<hr><p><button id="resetcustom">Anpassungen zurücksetzen</button></p><p class="hint">Seitenleiste, Kartengröße und Startreiter auf die Standardbelegung zurücksetzen.</p>`);
+    $("#resetcustom", el).onclick = async () => { await api("/me/prefs/reset", {method: "POST", body: {scope: "custom"}}); localStorage.removeItem("laterna.hometab"); location.reload(); };
+  };
+  SECTIONS["web-qualitaet"] = async el => {
+    const q = [["auto", "Automatisch (Original wenn möglich)"], ["original", "Maximum (Original)"], ["1080p", "1080p (8 Mbit/s)"], ["720p", "720p (4 Mbit/s)"], ["480p", "480p (1,5 Mbit/s)"], ["360p", "360p (0,8 Mbit/s)"]];
+    form(el, [
+      {head: "Internet-Streaming", k: "quality_remote", type: "select", label: "Video-Qualität", options: [["original", "Maximum"], ["8000", "8 Mbit/s, 1080p"], ["4000", "4 Mbit/s, 720p"], ["1500", "1,5 Mbit/s, 480p"], ["800", "0,8 Mbit/s, 360p"]],
+        hint: "Standardbitrate, wenn du von außerhalb des Heimnetzes schaust. Ist sie zu hoch, startet die Wiedergabe verzögert und stockt öfter."},
+      {k: "direct_small", type: "check", label: "Kleinere Videos in Original-Qualität wiedergeben", hint: "Hat ein Video eine niedrigere Bitrate als oben gewählt, wird es ohne Konvertierung abgespielt."},
+      {head: "Heimnetzwerk-Streaming", k: "quality", type: "select", label: "Video-Qualität im Heimnetz", options: q, hint: "„Automatisch“: kompatible Videos im Originalformat, inkompatible werden in 1080p konvertiert."},
+    ], LATERNA.prefs, savePrefs);
+  };
+  SECTIONS["web-debug"] = async el => {
+    form(el, [
+      {k: "debug_level", type: "select", label: "Debug-Level", options: [["off", "Deaktiviert"], ["error", "Fehler an den Server melden"], ["info", "Ausführlich"]],
+        hint: `Browser-Fehler landen dann im Server-Protokoll${admin() ? ' (<a href="#konsole" style="color:var(--accent)">Konsole</a>)' : ""}.`},
+      {k: "direct_play", type: "check", label: "Direct Play", hint: "Kompatible Medien ohne Konvertierung abspielen. Die meisten Browser spielen MP4 mit H.264 und AAC direkt."},
+      {k: "direct_stream", type: "check", label: "Direct Stream", hint: "Erlaubt dem Server, kompatible Videospuren beim Konvertieren nur umzupacken statt neu zu kodieren."},
+    ], LATERNA.prefs, savePrefs);
+    el.insertAdjacentHTML("beforeend", `<hr><p><button class="danger" id="resetall">Auf Standards zurücksetzen</button></p><p class="hint">Alle Laterna-Web-Einstellungen und Anpassungen dieses Kontos auf den Ausgangszustand zurücksetzen.</p>`);
+    $("#resetall", el).onclick = async () => { if (!confirm("Alle Web-Einstellungen zurücksetzen?")) return; await api("/me/prefs/reset", {method: "POST", body: {scope: "all"}}); location.reload(); };
+  };
+  SECTIONS["web-wiedergabe"] = async el => {
+    form(el, [
+      {head: "Ton &amp; Untertitel", k: "normalize_downmix", type: "check", label: "Mehrkanal-Ton Downmix normalisieren", hint: "Lautstärke begrenzen, um Übersteuern beim Heruntermischen von Surround in Stereo zu vermeiden."},
+      {k: "sub_color", type: "select", label: "Untertitelfarbe", options: [["white", "Weiß"], ["yellow", "Gelb"], ["cyan", "Cyan"], ["green", "Grün"]]},
+      {k: "sub_position", type: "select", label: "Untertitelposition", options: [["bottom", "Unten"], ["top", "Oben"]]},
+      {k: "sub_size", type: "select", label: "Untertitelgröße", options: [["small", "Klein"], ["normal", "Normal"], ["large", "Groß"], ["huge", "Sehr groß"]]},
+      {k: "sub_burn", type: "select", label: "Untertitel einbrennen", options: [["auto", "Automatisch"], ["always", "Immer"], ["never", "Nur Bild-basierte (PGS/VobSub)"]],
+        hint: "Text-Untertitel zeigt der Browser selbst an. Bild-basierte Untertitel muss der Server ins Video einbrennen. Das kostet Rechenleistung."},
+    ], LATERNA.prefs, savePrefs);
+  };
+
+  // ------------------------------------------------------------ Server: Status
+  const TYPE_COLORS = {movie: "#3987e5", episode: "#d95926", track: "#199e70", video: "#c98500"};
+  const TYPE_NAMES = {movie: "Filme", episode: "Episoden", track: "Musik", video: "Videos"};
+  // Einrichtungs-Checkliste: was einer Installation noch fehlt (offene Pflicht-/Empfohlen-Punkte zuerst)
+  const LEVEL = {required: "Erforderlich", recommended: "Empfohlen", optional: "Optional"};
+  async function setupChecklist(box) {
+    const c = await api("/setup/checklist");
+    const todo = c.items.filter(i => !i.ok), done = c.items.filter(i => i.ok);
+    const order = {required: 0, recommended: 1, optional: 2};
+    todo.sort((a, b) => order[a.level] - order[b.level]);
+    const row = i => `<li class="ck ${i.ok ? "ok" : i.level}"><span class="ckico">${i.ok ? "✓" : i.level === "optional" ? "○" : "!"}</span>
+      <div><b>${esc(i.title)}</b> ${i.ok ? "" : `<span class="cklevel">${LEVEL[i.level]}</span>`}<br><span class="hint">${esc(i.text)}</span></div>
+      ${i.ok ? "" : `<a class="ckgo" href="${esc(i.link)}">Einrichten</a>`}</li>`;
+    const allDone = !c.open;
+    box.innerHTML = `<details class="setupck" ${allDone ? "" : "open"}><summary><h3 class="fhead">Einrichtung ${allDone ? '<span class="ok">✓ vollständig</span>' : `<span class="bad">${c.open} offen</span>`}</h3></summary>
+      <ul class="cklist">${todo.map(row).join("")}${done.map(row).join("")}</ul></details>`;
+  }
+
+  SECTIONS.dashboard = async el => {
+    el.innerHTML = `<div id="setupck"></div><div id="dashbody"></div>`;
+    const ck = $("#setupck", el);
+    setupChecklist(ck).catch(() => { ck.innerHTML = ""; });
+    el = $("#dashbody", el);
+    const render = async () => {
+      const d = await api("/dashboard");
+      const days = [], byDay = {};
+      for (let i = d.days - 1; i >= 0; i--) { const t = new Date(Date.now() - i * 86400000); days.push(t.toISOString().slice(0, 10)); }
+      d.per_day.forEach(r => { (byDay[r.day] = byDay[r.day] || {})[r.type] = r.n; });
+      const types = Object.keys(TYPE_COLORS).filter(t => d.per_day.some(r => r.type === t));
+      const max = Math.max(1, ...days.map(day => types.reduce((a, t) => a + ((byDay[day] || {})[t] || 0), 0)));
+      const W = 640, H = 180, bw = (W - 40) / days.length;
+      const bars = days.map((day, i) => { let y = H - 20; return types.map(t => { const n = (byDay[day] || {})[t] || 0; if (!n) return ""; const h = Math.max(2, n / max * (H - 40)); y -= h;
+        return `<rect x="${30 + i * bw + 2}" y="${y + 1}" width="${Math.max(2, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${TYPE_COLORS[t]}"><title>${day}: ${n} ${TYPE_NAMES[t]}</title></rect>`; }).join(""); }).join("");
+      const axis = days.map((day, i) => i % Math.ceil(days.length / 7) === 0 ? `<text x="${30 + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${day.slice(8, 10)}.${day.slice(5, 7)}.</text>` : "").join("");
+      const hbars = (rows, label) => { const mx = Math.max(1, ...rows.map(r => r.n)); return rows.map(r => `<div class="hb"><span class="hbl" title="${esc(r[label])}">${esc(r[label])}</span><span class="hbt"><i style="width:${r.n / mx * 100}%"></i></span><span class="hbn">${r.n}</span></div>`).join("") || "<p class='hint'>Noch keine Daten.</p>"; };
+      el.innerHTML = `<h3 class="fhead">Wird abgespielt</h3>${d.sessions.length ? `<div class="nowplaying">${d.sessions.map(s => `<div class="np"><div class="npimg"><img src="/api/items/${s.item_id}/image/thumb" alt="" onerror="this.remove()"></div>
+          <div><b>${esc(s.title)}</b><br><span class="muted">${esc(s.user)} · ${s.method === "transcode" ? `Transcode ${esc(s.quality)} (${esc(s.hw)})` : "Direct Play"}</span><br><span class="muted">${fmtDur(s.position)} · ${fmtBytes(s.bytes_sent)}</span></div>
+          <button data-stop="${s.id}" title="Wiedergabe beenden">✕</button></div>`).join("")}</div>` : `<div class="npempty">Derzeit wird nichts gespielt</div>`}
+        ${d.scan.running ? `<p class="hint">🔍 Scan läuft: ${esc(d.scan.library || "")} ${esc(d.scan.progress || "")}</p>` : ""}
+        <h3 class="fhead">Wiedergaben der letzten ${d.days} Tage</h3>
+        ${types.length ? `<div class="legend">${types.map(t => `<span><i style="background:${TYPE_COLORS[t]}"></i>${TYPE_NAMES[t]}</span>`).join("")}</div>
+          <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Wiedergaben pro Tag"><line x1="30" x2="${W - 10}" y1="${H - 20}" y2="${H - 20}" class="base"/>
+          <text x="24" y="20" text-anchor="end">${max}</text><text x="24" y="${H - 20}" text-anchor="end">0</text>${bars}${axis}</svg>
+          <details><summary class="hint">Als Tabelle</summary><table><tr><th>Tag</th>${types.map(t => `<th>${TYPE_NAMES[t]}</th>`).join("")}</tr>${days.filter(day => byDay[day]).map(day => `<tr><td>${day}</td>${types.map(t => `<td>${(byDay[day] || {})[t] || 0}</td>`).join("")}</tr>`).join("")}</table></details>`
+          : "<p class='hint'>Noch keine Wiedergaben. Die Statistik füllt sich ab jetzt.</p>"}
+        <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${hbars(d.top_items, "title")}</div><div><h3 class="fhead">Aktivste Benutzer</h3>${hbars(d.top_users, "username")}</div></div>`;
+      el.querySelectorAll("[data-stop]").forEach(b => b.onclick = async () => { await api(`/sessions/${b.dataset.stop}`, {method: "DELETE"}); render(); });
+    };
+    await render();
+    timers.push(setInterval(() => render().catch(() => {}), 5000));
+  };
+
+  SECTIONS.benachrichtigungen = async el => {
+    let page = 1;
+    const render = async () => {
+      const d = await api(`/events?page=${page}`);
+      el.innerHTML = `<div class="evbar"><span>Seite ${d.page} v. ${d.pages}</span><span><button id="evp" ${d.page <= 1 ? "disabled" : ""}>‹</button><button id="evn" ${d.page >= d.pages ? "disabled" : ""}>›</button></span></div>
+        ${d.events.map(e => `<div class="ev"><span>${e.icon}</span><span class="muted">${fmtTime(e.t)}</span><span>${esc(e.text)}</span></div>`).join("") || "<p class='hint'>Noch keine Ereignisse.</p>"}`;
+      $("#evp", el).onclick = () => { page--; render(); }; $("#evn", el).onclick = () => { page++; render(); };
+    };
+    await render(); timers.push(setInterval(() => page === 1 && render().catch(() => {}), 5000));
+  };
+
+  const convTable = (rows, done) => rows.length ? `<table><tr><th>Titel</th><th>Profil</th><th>Status</th><th>${done ? "Größe" : "Fortschritt"}</th><th></th></tr>${rows.map(r => `<tr><td><a href="/item/${r.item_id}">${esc(r.title)}</a></td><td>${esc(r.profile)}</td>
+    <td>${({queued: "wartet", running: "<span class='ok'>läuft</span>", done: "fertig", error: `<span class='bad' title="${esc(r.error || "")}">Fehler</span>`})[r.status]}</td>
+    <td>${done ? fmtBytes(r.size) : `<span class="hbt" style="display:inline-block;width:160px"><i style="width:${r.progress}%"></i></span> ${Math.round(r.progress)} %`}</td><td><button class="danger" data-rmopt="${r.id}">${done ? "Löschen" : "Abbrechen"}</button></td></tr>`).join("")}</table>` : "";
+  const bindConv = (el, again) => el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); again(); });
+  SECTIONS.konvertierungen = async el => {
+    const render = async () => { const d = await api("/conversions"); const rows = d.items.filter(r => r.status !== "done");
+      el.innerHTML = convTable(rows, false) || `<div class="empty">Konvertierungen bedingt durch Medienoptimierungen werden hier angezeigt.<br>Verwalte deine optimierten Versionen unter <a href="#optimiert" style="color:var(--accent)">Offline & Downloads</a>.</div>`; bindConv(el, render); };
+    await render(); timers.push(setInterval(() => render().catch(() => {}), 3000));
+  };
+  // Offline copies the server prepares for the phone/tablet app (+ other optimized versions below)
+  SECTIONS.optimiert = async el => {
+    const when = t => t ? new Date(t * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "–";
+    const inH = t => { const h = (t - Date.now() / 1000) / 3600; return h <= 0 ? "bei der nächsten Prüfung" : h < 1 ? "in " + Math.max(1, Math.round(h * 60)) + " Min." : "in " + Math.round(h) + " Std."; };
+    const title = r => r.type === "episode"
+      ? `<a href="/item/${r.item_id}"><b>${esc(r.show_title || "")}</b></a><div class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</div>`
+      : `<a href="/item/${r.item_id}"><b>${esc(r.title)}</b></a>${r.year ? `<div class="hint">Film · ${r.year}</div>` : ""}`;
+    const qual = p => ({offline720: "Handy/Tablet 720p", offline1080: "Handy/Tablet 1080p"})[p] || p;
+    const stat = r => ({queued: "wartet", running: `<span class='ok'>wird erstellt · ${Math.round(r.progress)} %</span>`, done: "fertig", error: `<span class='bad' title="${esc(r.error || "")}">Fehler</span>`})[r.status] || r.status;
+    const render = async () => {
+      const [c, conv] = await Promise.all([api("/offline/copies"), api("/conversions")]);
+      const other = conv.items.filter(r => r.status === "done" && !/^offline/.test(r.profile));
+      const total = c.copies.reduce((n, r) => n + (r.size || 0), 0);
+      el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird ${c.keep_hours} Std. nach dem letzten Herunterladen automatisch gelöscht – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht auch unter <a href="#downloads" style="color:var(--accent)">Downloads auf Geräten</a>.</p>
+      ${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>
+      <table class="tvtable dltable"><tr><th>Titel</th><th>Qualität</th><th>Angefordert von</th><th>Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
+      ${c.copies.map(r => {
+        const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
+        const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint">noch auf keinem Gerät</span>`;
+        const last = r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
+        return `<tr><td>${title(r)}</td><td>${qual(r.profile)}</td><td>${req}</td><td>${dev}</td><td>${when(last)}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
+          <td>${r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : ""}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+      }).join("")}</table>` : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
+      ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
+      el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm("Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
+    };
+    await render();
+    timers.push(setInterval(() => render().catch(() => {}), 15000));
+  };
+
+  SECTIONS.probleme = async el => {
+    const d = await api("/reports");
+    el.innerHTML = d.reports.length ? `<table><tr><th>Titel</th><th>Problem</th><th>Beschreibung</th><th>Von</th><th>Datum</th><th>Status</th>${admin() ? "<th></th>" : ""}</tr>
+      ${d.reports.map(r => `<tr class="${r.status === "done" ? "muted" : ""}"><td><a href="/item/${r.item_id}">${esc(r.title || "?")}</a></td><td>${esc(r.kind_label)}</td><td>${esc(r.message || "")}</td><td>${esc((r.username || "?").split("@")[0])}</td>
+      <td>${fmtDate(r.created_at)}</td><td>${r.status === "done" ? "erledigt" : "<span class='bad'>offen</span>"}</td>${admin() ? `<td><button data-done="${r.id}" data-s="${r.status === "done" ? "open" : "done"}">${r.status === "done" ? "Wieder öffnen" : "Erledigt"}</button> <button class="danger" data-rdel="${r.id}">✕</button></td>` : ""}</tr>`).join("")}</table>`
+      : `<div class="empty"><b>🚩</b>Keine gemeldeten Probleme. Melden geht auf jeder Detailseite über „⋯ › Problem melden“.</div>`;
+    el.querySelectorAll("[data-done]").forEach(b => b.onclick = async () => { await api(`/reports/${b.dataset.done}`, {method: "PUT", body: {status: b.dataset.s}}); SECTIONS.probleme(el); });
+    el.querySelectorAll("[data-rdel]").forEach(b => b.onclick = async () => { await api(`/reports/${b.dataset.rdel}`, {method: "DELETE"}); SECTIONS.probleme(el); });
+  };
+
+  // ------------------------------------------------------------ Server: Einstellungen
+  SECTIONS.allgemein = async el => {
+    const [s, st] = await Promise.all([srv(), api("/settings")]);
+    el.innerHTML = `<div class="ownerbox">${avatarHtml({name: s.owner.username}, "big")}<div><span class="muted">Server im Benutzerkonto von</span><br><b>${esc(s.owner.email || s.owner.username)}</b></div></div>
+      <div id="updbox"><p>Version ${esc(s.version)}</p></div>`;
+    const showUpdate = async force => {
+      const u = await api("/system/update" + (force ? "?force=1" : "")).catch(() => null), box = $("#updbox", el);
+      if (!u || !box) return;
+      const state = !u.repo ? `<span class="hint">Keine Update-Quelle eingestellt (LATERNA_UPDATE_REPO).</span>`
+        : u.error ? `<span class="hint">${esc(u.error)}</span>`
+        : u.newer ? `<span class="bad">Neue Version ${esc(u.latest)} verfügbar</span>${u.url ? ` · <a href="${esc(u.url)}" target="_blank" rel="noopener">Änderungen ansehen</a>` : ""}`
+        : `<span class="ok">✓ aktuell</span>`;
+      box.innerHTML = `<p>Version ${esc(u.current)} ${state} ${u.repo ? '<button id="updcheck">Jetzt prüfen</button>' : ""}</p>
+        <details ${u.newer ? "open" : ""}><summary class="hint">So wird aktualisiert</summary><p class="hint">Laterna aktualisiert sich nicht selbst. Im Ordner mit der
+        <code>docker-compose.yml</code> ausführen: <code>docker compose pull &amp;&amp; docker compose up -d</code> (Portainer: Stack › „Pull and redeploy“).
+        Datenbank, Einstellungen und Poster liegen im Ordner <code>/config</code> und bleiben erhalten, die Datenbank wird beim Start automatisch angepasst.</p></details>`;
+      const b = $("#updcheck", box); if (b) b.onclick = () => { b.disabled = true; showUpdate(true); };
+    };
+    showUpdate(false);
+    form(el, [
+      {k: "server_name", label: "Anzeigename", hint: "Mit diesem Namen erscheint der Server in Laterna, in Mails und als App-Name."},
+      {k: "log_debug", type: "check", label: "Aktiviere „Debug“-Meldungen in der Server-Logdatei", hint: "„Debug“ erhöht die Details in den Protokollen und hilft bei der Fehlersuche."},
+      {k: "log_verbose", type: "check", label: "Ausführliches Protokoll aktivieren", hint: "Zusätzlich jede HTTP-Anfrage an TMDB und Co. In den meisten Fällen nicht hilfreich.", advanced: true},
+    ], {...s.values, server_name: st.server_name || ""}, async v => { await saveSettings({server_name: v.server_name}); delete v.server_name; await saveServer(v); });
+  };
+
+  SECTIONS.fernzugriff = async el => {
+    const render = async () => {
+      const [r, st] = await Promise.all([api("/server/remote-status"), api("/settings")]);
+      const state = !r.enabled ? ["bad", "Fernzugriff deaktiviert", "Laterna beantwortet nur Anfragen aus dem Heimnetz und VPN."]
+        : r.reachable ? ["ok", "Vollständig von außerhalb deines Netzwerks verfügbar", `Erreichbar unter ${esc(r.public_url)}`]
+        : r.public_url ? ["bad", "Nicht außerhalb deines Netzwerks verfügbar", `${esc(r.public_url)} antwortet nicht (${esc(r.detail)}).`]
+        : ["muted", "Fernzugriff erlaubt, aber keine öffentliche Adresse eingetragen", "Trage unten die Adresse ein, unter der Laterna aus dem Internet erreichbar ist."];
+      el.innerHTML = `<div class="remotebox"><span class="globe">🌐</span><div><h3 class="${state[0]}">${state[1]}</h3><p class="hint">${state[2]}</p>
+        <button id="rtoggle">${r.enabled ? "Fernzugriff deaktivieren" : "Fernzugriff aktivieren"}</button></div></div><hr>
+        <div class="remoteline"><img src="/static/logo.svg" alt="" width="54"><span class="muted">Privat</span> <b>${esc(r.private)}</b> <span class="${r.enabled ? "ok" : "bad"}">⟵</span>
+        <span class="muted">Öffentlich</span> <b>${esc(r.public_ip || "?")}${r.public_port ? ":" + esc(r.public_port) : ""}</b> <span class="${r.reachable ? "ok" : "bad"}">${r.reachable ? "✓" : "✕"}</span> <span class="muted">🌍 Internet</span></div>
+        <p class="hint">Dein Browser kommt von ${esc(r.client || "?")}.</p>`;
+      form(el, [
+        {k: "public_url", label: "Öffentliche Adresse", ph: "https://laterna.deine-domain.at", hint: "Unter dieser Adresse ist Laterna von außen erreichbar, meist über einen Reverse Proxy wie Nginx Proxy Manager. Sie wird für Einladungslinks und die Google/Apple-Anmeldung verwendet."},
+        {k: "public_port", label: "Öffentlichen Port manuell definieren", ph: "443", hint: "Nur zur Anzeige und Prüfung: der Port, den dein Router bzw. Proxy nach außen öffnet. Unter Umständen musst du außerdem deinen Router konfigurieren."},
+        {k: "session_days", type: "number", head: "Anmeldung", label: "Angemeldet bleiben (Tage)", hint: "So lange bleibt ein Gerät ohne erneute Anmeldung angemeldet (1–365). Gilt für neue Anmeldungen."},
+        {k: "secure_cookies", type: "check", label: "Anmelde-Cookies nur über HTTPS senden", hint: "Empfohlen, wenn Laterna von außen über HTTPS erreichbar ist. Zugriffe über einfaches HTTP im Heimnetz funktionieren weiter."},
+      ], (sv => ({public_url: st.public_url || "", public_port: sv.public_port, session_days: sv.session_days, secure_cookies: sv.secure_cookies}))((await srv()).values),
+      async v => { await saveSettings({public_url: v.public_url}); delete v.public_url; await saveServer(v); render(); });
+      el.insertAdjacentHTML("beforeend", `<p><button id="retry">Erneut prüfen</button></p>`);
+      $("#retry", el).onclick = () => { el.innerHTML = "<p class='hint'>Prüfe…</p>"; render(); };
+      $("#rtoggle", el).onclick = async () => { await saveSettings({remote_access: r.enabled ? "0" : "1"}); render(); };
+    };
+    await render();
+  };
+
+  // Was Laterna je Diensttyp nutzt (Übersicht + Liste)
+  const SERVICE_USE = {
+    sonarr: "Richtige Serie bei gleichen Namen, TheTVDB-Folgendaten (Titel, Text, Bild) wo TMDB eine Folge nicht kennt, fehlende Folgen (gelbes Dreieck)",
+    radarr: "Richtiger Film bei gleichen Namen (TMDB-ID aus Radarr)",
+    lidarr: "Künstlerfotos und -hintergründe, fehlende Alben/Titel (gelbes Dreieck)",
+    whisparr: "Titel, Poster und Beschreibung für Inhalte, die TMDB nicht kennt – immer ab 18",
+    listenarr: "Cover und Beschreibung von Hörbüchern (Mediatheken mit Hörbuch-Symbol)",
+  };
+  SECTIONS.agenten = async el => {
+    const st = await api("/settings");
+    const svcs = st.services || [], types = st.service_types || {};
+    el.innerHTML = `<p>Metadaten-Agenten liefern Titel, Beschreibungen, Poster und Bewertungen. Welcher Agent für eine Mediathek gilt, stellst du in der Mediathek unter „Erweitert“ ein.</p>
+      <div class="agentlist"><div class="agenthead">Metadaten-Provider</div>
+      <div class="agent"><b>The Movie Database (TMDB)</b><span class="muted">Filme, Serien, Besetzung, Trailer, Altersfreigaben</span>${st.tmdb_active ? "<span class='ok'>aktiv</span>" : "<span class='bad'>kein Key</span>"}</div>
+      <div class="agent"><b>Lokale Medien</b><span class="muted">NFO-Dateien, poster.jpg, fanart.jpg, IDs im Ordnernamen ({tmdb-…}, {tvdb-…}, {imdb-…})</span><span class="tag">Beitragender</span></div>
+      <div class="agent"><b>Musik-Tags</b><span class="muted">Interpret, Album, Titel, Cover aus den Audiodateien</span><span class="tag">Bordagent</span></div>
+      ${svcs.map(s => `<div class="agent"><b>${esc(s.name)}</b><span class="muted">${esc(SERVICE_USE[s.type] || "")}</span><span class="ok">aktiv</span></div>`).join("")}
+      <div class="agent"><b>Ordnerstruktur</b><span class="muted">Fotos und Andere Videos</span><span class="tag">Bordagent</span></div></div>
+      <p class="hint">This product uses the TMDB API but is not endorsed or certified by TMDB. Daten und Bilder: <a href="https://www.themoviedb.org" target="_blank" rel="noopener">The Movie Database (TMDB)</a>.</p>`;
+    form(el, [
+      {k: "tmdb_api_key", type: "password", label: `TMDB-API-Key ${st.tmdb_api_key_env ? "(per Umgebungsvariable gesetzt)" : ""}`, ph: st.tmdb_api_key ? "gespeichert – leer lassen = unverändert" : "API-Key (v3) von themoviedb.org",
+        hint: 'Kostenlos unter <a href="https://www.themoviedb.org/settings/api" target="_blank" style="color:var(--accent)">themoviedb.org › Einstellungen › API</a>. Ohne Key zeigt Laterna Standbilder statt Postern.'},
+      {k: "metadata_language", type: "select", label: "Standardsprache der Metadaten", options: [["", "de-DE (Standard)"], ...LANGUAGES]},
+    ], {metadata_language: st.metadata_language || ""}, saveSettings, {reload: true});
+
+    // ---- Dienste: beliebig viele, auch mehrere vom selben Typ
+    const box = document.createElement("div");
+    box.innerHTML = `<h2 class="fhead" style="margin-top:1.6em">Dienste</h2>
+      <p class="hint">Optional: Programme, die deine Medien verwalten. Laterna fragt sie per API ab – Adresse mit Port und den API-Key aus dem Dienst (meist <i>Settings › General › API Key</i>). Mehrere vom selben Typ sind möglich (z. B. ein zweites Sonarr für Anime).</p>
+      <div class="svclist"></div>
+      <div class="svcedit" hidden></div>
+      <p><button type="button" class="svcadd">+ Dienst hinzufügen</button></p>`;
+    el.appendChild(box);
+    const list = $(".svclist", box), edit = $(".svcedit", box);
+    const draw = () => {
+      list.innerHTML = svcs.length ? `<table class="svctable" style="width:100%;border-collapse:collapse">${svcs.map(s => `<tr data-id="${esc(s.id)}" style="border-bottom:1px solid var(--line,#333)">
+          <td style="padding:.5em .4em"><b>${esc(s.name)}</b><br><span class="muted">${esc(s.label)}</span></td>
+          <td style="padding:.5em .4em;word-break:break-all"><span class="muted">${esc(s.url)}</span></td>
+          <td style="padding:.5em .4em;white-space:nowrap;text-align:right"><span class="svcicon" style="font-size:1.3em;margin-right:.5em;cursor:default"></span>
+            <button type="button" class="svctest">Testen</button> <button type="button" class="svcedt">Bearbeiten</button> <button type="button" class="svcdel">Entfernen</button></td></tr>`).join("")}</table>`
+        : `<p class="muted">Noch kein Dienst eingetragen.</p>`;
+      list.querySelectorAll("tr[data-id]").forEach(tr => {
+        const s = svcs.find(x => x.id === tr.dataset.id), icon = tr.querySelector(".svcicon");
+        tr.querySelector(".svctest").onclick = () => runTest({id: s.id, type: s.type}, icon);
+        tr.querySelector(".svcedt").onclick = () => openEdit(s);
+        tr.querySelector(".svcdel").onclick = async () => {
+          if (!confirm(`${s.name} entfernen?`)) return;
+          await api(`/services/${encodeURIComponent(s.id)}`, {method: "DELETE"});
+          svcs.splice(svcs.indexOf(s), 1); draw();
+        };
+      });
+    };
+    const runTest = async (body, icon) => {
+      icon.textContent = "⏳"; icon.style.color = ""; icon.title = "prüfe …";
+      let r;
+      try { r = await api("/services/test", {method: "POST", body}); } catch (e) { r = {ok: false, error: e.message}; }
+      if (r.ok) { icon.textContent = "✓"; icon.style.color = "#2ecc71"; icon.title = `Verbindung klappt${r.version ? `: Version ${r.version}` : ""}, ${r.count} ${r.unit}`; }
+      else { icon.textContent = "✗"; icon.style.color = "var(--danger)"; icon.title = r.error; }
+      return r;
+    };
+    const openEdit = s => {
+      const isNew = !s;
+      s = s || {type: "sonarr", name: "", url: ""};
+      edit.hidden = false;
+      edit.innerHTML = `<div style="border:1px solid var(--line,#444);border-radius:8px;padding:.8em 1em;margin:.6em 0">
+        <h3 class="fhead" style="margin-top:0">${isNew ? "Dienst hinzufügen" : "Dienst bearbeiten"}</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:.5em 1em;align-items:flex-end">
+          <div class="frow" style="flex:0 1 10em;margin:0"><label for="sv_type">Typ</label><select id="sv_type">${Object.entries(types).map(([k, t]) => `<option value="${k}" ${k === s.type ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
+          <div class="frow" style="flex:1 1 10em;margin:0"><label for="sv_name">Name</label><input id="sv_name" value="${esc(s.name || "")}" placeholder="z. B. Sonarr Anime"></div>
+          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_url">Adresse</label><input id="sv_url" value="${esc(s.url || "")}" placeholder=""></div>
+          <div class="frow" style="flex:2 1 14em;margin:0"><label for="sv_key">API-Key</label><input id="sv_key" class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="${s.key_set ? "gespeichert – leer lassen = unverändert" : "aus dem Dienst: Settings › General › API Key"}"></div>
+        </div>
+        <p class="hint sv_use" style="margin:.5em 0"></p>
+        <p style="display:flex;gap:.5em;align-items:center;margin:.4em 0 0"><button type="button" class="primary sv_save">Speichern</button><button type="button" class="sv_test">Verbindung testen</button><button type="button" class="sv_cancel">Abbrechen</button>
+          <span class="sv_icon" style="font-size:1.4em;cursor:default"></span><span class="hint sv_msg"></span></p></div>`;
+      const typeSel = $("#sv_type", edit), urlIn = $("#sv_url", edit), use = $(".sv_use", edit);
+      const syncType = () => { const t = types[typeSel.value] || {}; urlIn.placeholder = `z. B. http://192.168.1.10:${t.port || ""}`; use.textContent = "Laterna nutzt: " + (SERVICE_USE[typeSel.value] || ""); };
+      typeSel.onchange = syncType; syncType();
+      const body = () => ({id: isNew ? null : s.id, type: typeSel.value, name: $("#sv_name", edit).value, url: urlIn.value, api_key: $("#sv_key", edit).value});
+      $(".sv_cancel", edit).onclick = () => { edit.hidden = true; edit.innerHTML = ""; };
+      $(".sv_test", edit).onclick = async () => { const r = await runTest(body(), $(".sv_icon", edit)); $(".sv_msg", edit).textContent = r.ok ? "" : r.error; };
+      $(".sv_save", edit).onclick = async () => {
+        const msg = $(".sv_msg", edit);
+        try {
+          const saved = await api("/services", {method: "POST", body: body()});
+          const row = {...saved, key_set: true, label: (types[saved.type] || {}).label || saved.type};
+          const i = svcs.findIndex(x => x.id === saved.id);
+          if (i >= 0) svcs[i] = row; else svcs.push(row);
+          edit.hidden = true; edit.innerHTML = ""; draw();
+        } catch (e) { msg.textContent = e.message; msg.className = "hint sv_msg bad"; }
+      };
+      edit.scrollIntoView({block: "nearest"});
+    };
+    $(".svcadd", box).onclick = () => openEdit(null);
+    draw();
+  };
+
+  SECTIONS.mediathek = async el => {
+    const s = await srv();
+    form(el, [
+      {k: "scan_auto_changes", type: "check", label: "Meine Mediathek automatisch durchsuchen", hint: "Laterna prüft jede Minute die Ordner auf Änderungen und liest nur geänderte Filme und Serien neu ein. Das funktioniert auch auf SMB- und NFS-Freigaben."},
+      {type: "html", html: `<label>Sofort-Aktualisierung durch Sonarr / Radarr</label><input readonly value="${esc(location.origin + s.arr_hook)}" onclick="this.select()"><p class="hint">In Sonarr bzw. Radarr unter Settings › Connect › „+“ › Webhook eintragen (Methode POST; Ereignisse On Import, On Upgrade, On Rename, On Delete). Laterna liest dann den betroffenen Film- bzw. Serienordner sofort neu ein.</p>`},
+      {k: "scan_periodic", type: "check", label: "Meine Mediathek regelmäßig durchsuchen"},
+      {k: "scan_interval_hours", type: "select", label: "Intervall für Mediatheksuche", options: [["1", "stündlich"], ["2", "alle 2 Stunden"], ["6", "alle 6 Stunden"], ["12", "alle 12 Stunden"], ["24", "täglich"]]},
+      {k: "empty_trash", type: "check", label: "Papierkorb nach jedem Scan automatisch leeren", hint: "Einträge, deren Dateien verschwunden sind, werden entfernt. Ohne Haken bleiben sie als „fehlt“ markiert, etwa wenn ein NAS kurz offline war."},
+      {k: "allow_media_deletion", type: "check", label: "Medien dürfen gelöscht werden", hint: "Administratoren dürfen Dateien über „⋯ › Datei löschen“ vom Datenträger entfernen. Geht nur bei schreibbar eingebundenen Freigaben."},
+      {k: "continue_weeks", type: "number", label: "Zu berücksichtigende Wochen für „Weiterschauen“", hint: "Medien, die seit so vielen Wochen nicht gespielt wurden, erscheinen nicht mehr in „Weiterschauen“."},
+      {k: "continue_max", type: "number", label: "Maximale Anzahl an Elementen in „Weiterschauen“"},
+      {k: "watched_threshold", type: "select", label: "„Gesehen“-Fortschrittsgrenze", options: [80, 85, 90, 92, 95, 100].map(n => [String(n), n + " %"]), hint: "Ab diesem Fortschritt gilt ein Video als „gesehen“."},
+      {k: "thumbnails", type: "select", label: "Standbilder als Vorschau erzeugen", options: [["frames", "Ja, bei Bedarf"], ["never", "nie"]], advanced: true, hint: "Ohne Poster zeigt Laterna ein Standbild aus dem Video. Das Erzeugen kostet kurz Rechenzeit."},
+      {k: "scanner_low_priority", type: "check", label: "Scanner-Aufgaben auf einer niedrigeren Priorität laufen lassen", advanced: true},
+    ], {...s.values, scan_interval_hours: String(s.values.scan_interval_hours), watched_threshold: String(s.values.watched_threshold)},
+      v => saveServer({...v, scan_interval_hours: +v.scan_interval_hours, watched_threshold: +v.watched_threshold}));
+  };
+
+  SECTIONS.netzwerk = async el => {
+    const [s, sh] = await Promise.all([srv(), api("/shares")]);
+    const cap = sh.capability;
+    el.innerHTML = `<h3 class="fhead">Netzwerkfreigaben (NFS / SMB)</h3>${cap.mount_capable ? "" : `<p class="bad">Einbinden nicht möglich: ${cap.problems.map(esc).join(" · ")}</p>`}
+      <div class="row"><button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button></div>
+      <table><tr><th>Name</th><th>Quelle</th><th>Eingebunden unter</th><th>Status</th><th></th></tr>${sh.shares.map(x => `<tr><td>${esc(x.name)}</td><td>${x.type.toUpperCase()} <code>${esc(x.source)}</code></td><td><code>${esc(x.mount_point)}</code></td>
+        <td>${x.mounted ? "<span class='ok'>eingebunden</span>" : `<span class='bad' title="${esc(x.last_error || "")}">getrennt</span>`}</td>
+        <td>${x.mounted ? `<button data-assign="${esc(x.mount_point)}">Unterordner zuordnen</button> <button data-unmount="${x.id}">Trennen</button>` : `<button data-mount="${x.id}">Einbinden</button>`} <button data-edit="${x.id}">Bearbeiten</button> <button class="danger" data-del="${x.id}">✕</button></td></tr>`).join("") || "<tr><td colspan='5' class='hint'>Noch keine Freigabe.</td></tr>"}</table><hr>`;
+    form(el, [
+      {k: "lan_networks", label: "Zusätzliche LAN-Netzwerke", ph: "z. B. 10.8.0.0/24", hint: "Durch Komma getrennte Netzwerke, die zusätzlich zu den privaten Adressbereichen als Heimnetz gelten (für Fernzugriff und Qualität)."},
+      {k: "no_auth_networks", label: "Liste der IP-Adressen und Netzwerke, die keine Authentifizierung benötigen", ph: "z. B. 192.168.200.50/32",
+        hint: "<span class='bad'>Vorsicht:</span> Geräte aus diesen Netzwerken sind ohne Anmeldung als Administrator angemeldet. Nur für vertrauenswürdige Geräte wie einen Smart-TV-Browser verwenden."},
+      {k: "webhooks_enabled", type: "check", label: "Webhooks aktiviert", hint: "Erlaube dem Server, Ereignisse an externe Dienste zu senden (siehe Webhooks)."},
+    ], s.values, saveServer);
+    $("#netbrowse", el).onclick = () => browseDialog(null, {shareOnly: true});
+    $("#manualshare", el).onclick = () => {
+      const m = modal(`<h2>Freigabe manuell eintragen</h2><div class="settings"><label>Name</label><input id="n" style="width:100%"><label>Typ</label><select id="t" style="width:100%"><option value="smb">SMB / CIFS</option><option value="nfs">NFS</option></select>
+        <label>Host oder IP</label><input id="h" style="width:100%"><label>Freigabe bzw. Exportpfad</label><input id="s" style="width:100%"><label>Benutzer (SMB)</label><input id="u" style="width:100%"><label>Passwort (SMB)</label><input id="p" type="password" style="width:100%">
+        <label style="color:inherit"><input type="checkbox" id="ro" checked style="min-width:0;width:auto"> nur lesen</label></div><div class="row"><button class="primary" id="ok">Einbinden</button><button id="x">Abbrechen</button></div>`);
+      $("#x", m).onclick = () => m.remove();
+      $("#ok", m).onclick = async () => { try { const r = await api("/shares", {method: "POST", body: {name: $("#n", m).value, type: $("#t", m).value, host: $("#h", m).value, share: $("#s", m).value, username: $("#u", m).value || null, password: $("#p", m).value || null, read_only: $("#ro", m).checked}});
+        if (r.error) alert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error); m.remove(); SECTIONS.netzwerk(el); } catch (e) { alert(e.message); } };
+    };
+    el.querySelectorAll("[data-mount]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/shares/${b.dataset.mount}/mount`, {method: "POST"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); });
+    el.querySelectorAll("[data-unmount]").forEach(b => b.onclick = async () => { try { await api(`/shares/${b.dataset.unmount}/unmount`, {method: "POST"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Freigabe trennen und entfernen?")) { try { await api(`/shares/${b.dataset.del}`, {method: "DELETE"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); } });
+    el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => shareDialog(sh.shares.find(x => x.id === +b.dataset.edit), () => SECTIONS.netzwerk(el)));
+    el.querySelectorAll("[data-assign]").forEach(b => b.onclick = () => assignDialog(b.dataset.assign, {onSaved: () => SECTIONS.netzwerk(el)}));
+  };
+
+  SECTIONS.dlna = async el => {
+    clearTimers();
+    const [s, st, libs] = await Promise.all([srv(), api("/dlna/status"), api("/libraries?all=1")]);
+    const chosen = new Set((s.values.dlna_libraries || "").split(",").filter(Boolean).map(Number));
+    const all = !chosen.size;
+    el.innerHTML = `<div class="remotebox"><span class="globe">📺</span><div>
+      <h3 class="${st.running ? "ok" : s.values.dlna_enabled ? "bad" : "muted"}">${st.running ? `DLNA-Server läuft als „${esc(st.name)}“` : s.values.dlna_enabled ? "DLNA-Server konnte nicht starten" : "DLNA-Server ist aus"}</h3>
+      <p class="hint">${st.running ? `Erreichbar unter <code>http://${esc(st.ip)}:${st.port}/dlna/description.xml</code>. Fernseher und Receiver im Heimnetz finden Laterna in ihrer Quellen- oder Medienauswahl.`
+        : st.error ? esc(st.error) : "Smart-TVs (z. B. Samsung, LG, Sony), AV-Receiver, Konsolen und Apps wie VLC oder Kodi können Laterna dann ohne App durchsuchen und abspielen."}</p></div></div>
+      ${st.ip && /^172\.(1[7-9]|2\d|30)\./.test(st.ip) ? `<p class="bad">Die Adresse ${esc(st.ip)} gehört zu einem Docker-Netz. Für DLNA muss der Container im Host-Netzwerk laufen (network_mode: host).</p>` : ""}
+      <p class="hint">DLNA kennt keine Anmeldung: jedes Gerät im Heimnetz sieht die unten gewählten Mediatheken. Gesehen-Status und Weiterschauen werden über DLNA nicht erfasst. Laterna spielt die Originaldateien ab, der Fernseher entscheidet, was er kann.</p>
+      ${st.clients.length ? `<h3 class="fhead">Gesehene Geräte</h3><table><tr><th>Adresse</th><th>Zuletzt</th><th>Aktivität</th></tr>${st.clients.map(c => `<tr><td>${esc(c.ip)}</td><td>${fmtAgo(c.last)}</td><td class="hint">${c.what.map(esc).join(", ")}</td></tr>`).join("")}</table>` : ""}`;
+    form(el, [
+      {k: "dlna_enabled", type: "check", label: "DLNA-Server aktivieren", hint: "Erlaubt dem Server das Streamen von Medien zu DLNA-Geräten im Heimnetz (Digital Living Network Alliance)."},
+      {k: "dlna_name", label: "Name im Netzwerk", ph: LATERNA.server || "Laterna", hint: "So erscheint Laterna auf dem Fernseher. Leer = Servername."},
+      {type: "html", html: `<label>Freigegebene Mediatheken</label>${libs.map(l => `<label class="frow-check"><input type="checkbox" class="dlib" value="${l.id}" ${all || chosen.has(l.id) ? "checked" : ""}> ${libIcon(l.type)} ${esc(l.name)}${l.options.visibility === "hidden" && all ? " <span class='hint'>(ausgeblendet, standardmäßig nicht freigegeben)</span>" : ""}</label>`).join("")}`},
+      {k: "dlna_max_age", type: "select", label: "Altersfreigabe für DLNA", options: AGES, hint: "Filme und Serien über dieser Freigabe erscheinen auf DLNA-Geräten nicht, z. B. für den Fernseher im Kinderzimmer."},
+    ], {...s.values, dlna_max_age: String(s.values.dlna_max_age ?? "")}, async v => {
+      const boxes = [...el.querySelectorAll(".dlib")], picked = boxes.filter(b => b.checked).map(b => b.value);
+      await saveServer({...v, dlna_libraries: picked.length === boxes.length ? "" : picked.join(",") || "0"});
+      setTimeout(() => SECTIONS.dlna(el.closest("#secbody") || el), 1200);
+    });
+    el.querySelectorAll(".dlib").forEach(b => b.onchange = () => { const btn = el.querySelector(".fsavebtn"); if (btn) btn.disabled = false; });
+    timers.push(setInterval(async () => { try { const x = await api("/dlna/status"); if (x.clients.length !== st.clients.length) SECTIONS.dlna(el); } catch {} }, 10000));
+  };
+
+  SECTIONS.desktop = async el => {
+    clearTimers();
+    const d0 = await api("/desktop"), d = {...d0, files: d0.files.filter(f => f.platform !== "android")};
+    const ua = navigator.userAgent, inApp = /LaternaDesktop\//.test(ua);
+    // Browsers do not reveal Apple Silicon vs. Intel, so on a Mac both downloads are highlighted
+    const os = /Windows/.test(ua) ? "windows" : /Macintosh|Mac OS X/.test(ua) ? "mac" : /Linux/.test(ua) && !/Android/.test(ua) ? "linux" : "";
+    const isMine = f => !!os && f.platform.startsWith(os + "-");
+    if (!d.files.length) { el.innerHTML = `<p>Die Desktop-App ist auf diesem Server noch nicht bereitgestellt.</p>`; return; }
+    const sorted = [...d.files].sort((a, b) => isMine(b) - isMine(a));
+    const has = p => d.files.some(f => f.platform.startsWith(p));
+    const base = d.public_url || location.origin;
+    // not "irm | iex": Windows PowerShell 5.1 may run piped text line by line; a script block runs the whole script
+    const cmdWin = `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm '${base}/desktop/install.ps1') -join [char]10))"`;
+    const cmdUnix = `curl -fsSL '${base}/desktop/install.sh' | sh`;
+    const cmdBox = (id, title, how, cmd, mine) => `<div class="tvlogin"${mine ? "" : ' style="opacity:.85"'}><p><b>${title}</b>${mine ? ' <span class="ok">· dein System</span>' : ""}<br><span class="hint">${how}</span></p>
+      <div class="copyrow"><code id="${id}">${esc(cmd)}</code><button data-copy="${id}">Kopieren</button></div></div>`;
+    const boxes = [
+      has("windows") && {mine: os === "windows", html: cmdBox("dcwin", "Windows", "Startmenü › „PowerShell“ öffnen, Befehl einfügen (Rechtsklick) und Enter drücken.", cmdWin, os === "windows")},
+      (has("mac") || has("linux")) && {mine: os === "mac" || os === "linux", html: cmdBox("dcunix", "macOS / Linux", "Terminal öffnen, Befehl einfügen und Enter drücken.", cmdUnix, os === "mac" || os === "linux")},
+    ].filter(Boolean).sort((a, b) => b.mine - a.mine).map(b => b.html).join("");
+    el.innerHTML = `<p>Laterna als eigenes Programm für Windows, macOS und Linux: ein eigenes Fenster mit Symbol in der Taskleiste bzw. im Dock, Vollbild, Medientasten und Updates, die sich von selbst installieren.</p>
+      ${inApp ? `<p class="ok">Du verwendest gerade die Desktop-App (${esc((ua.match(/LaternaDesktop\/([\d.]+)/) || [])[1] || "")}).</p>` : ""}
+      <h3>Installieren (empfohlen)</h3>
+      <p>Ein Befehl lädt die App, installiert sie ohne Warnmeldungen von Windows bzw. macOS und trägt diesen Server (<code>${esc(base)}</code>) gleich ein. Admin-Rechte sind nicht nötig.
+        ${d.public_url ? "Das funktioniert zu Hause und unterwegs." : admin() ? `<span class="warn">Es ist keine öffentliche Adresse eingetragen, deshalb funktioniert das nur im Heimnetz. Eintragen unter <a href="#fernzugriff" style="color:var(--accent)">Fernzugriff</a>.</span>` : "Das funktioniert nur im Heimnetz dieses Servers."}</p>
+      ${boxes}
+      <div class="dlbig"><h3>Oder die Datei direkt herunterladen</h3>
+      <p>Direkt im Browser geladene Dateien kennt Windows bzw. macOS nicht und warnt beim ersten Start, weil die App nicht bei Microsoft/Apple zertifiziert ist.</p>
+      <table class="tvtable"><tr><th>System</th><th>Datei</th><th></th></tr>${sorted.map(f => `<tr><td><b>${esc(f.label)}</b>${isMine(f) ? ` <span class="ok">· dein System</span>` : ""}</td>
+        <td><span class="hint">${esc(f.name)} · ${fmtBytes(f.size)}</span></td><td><button data-dl="${esc(f.url)}">Herunterladen</button></td></tr>`).join("")}</table>
+      <ul class="helplist">
+        <li><b>Windows:</b> <code>Laterna-Setup-…exe</code> starten. Bei der SmartScreen-Warnung auf <i>Weitere Informationen</i> › <i>Trotzdem ausführen</i> klicken.</li>
+        <li><b>macOS:</b> Zip öffnen und <i>Laterna</i> in <i>Programme</i> ziehen. Beim ersten Start <i>Fertig</i> klicken, dann <i>Systemeinstellungen</i> › <i>Datenschutz &amp; Sicherheit</i> › <i>Dennoch öffnen</i>. Apple Silicon = M1 und neuer, ältere Macs = Intel (Apple-Menü › <i>Über diesen Mac</i>).</li>
+        <li><b>Linux:</b> ausführbar machen (<code>chmod +x Laterna-*.AppImage</code>) und starten. Manche Distributionen brauchen <code>libfuse2</code>.</li></ul>
+      <p>Beim ersten Start einmal die Adresse <code>${esc(base)}</code> eingeben.</p></div>
+      <p class="hint">Version ${esc(d.version)} · Server wechseln: Menü <i>Laterna</i> › <i>Server wechseln</i> (Windows/Linux: Menü mit der Alt-Taste einblenden) oder Strg+Umschalt+S, am Mac im Menü <i>Server</i>.</p>`;
+    el.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, el).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { prompt("Befehl:", t); } });
+    el.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => { location.href = b.dataset.dl; });
+  };
+
+  SECTIONS.mobile = async el => {
+    clearTimers();
+    const [d, apk, webq] = await Promise.all([api("/desktop"), api("/apps/qr?target=apk"), api("/apps/qr?target=web")]);
+    const a = d.files.find(f => f.platform === "android");
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+    const card = (title, mine, body) => `<div class="tvcard"><h3 style="margin-top:0">${title}${mine ? ' <span class="ok" style="font-weight:400">· dein Gerät</span>' : ""}</h3>${body}</div>`;
+    const androidCard = card("Android (Handy & Tablet)", android, a ? `<div class="qrrow"><img class="qr" src="${apk.svg}" alt="QR-Code"><div>
+        <ol class="tvlist"><li>QR-Code mit dem Handy scannen oder im Browser <code>${esc(apk.url)}</code> öffnen.</li>
+        <li>Die Datei <b>${esc(a.name)}</b> öffnen. Android fragt einmal, ob der Browser Apps installieren darf: <i>Einstellungen</i> › <i>Zulassen</i>.</li>
+        <li>Laterna öffnen und anmelden. Der Server ist schon eingetragen.</li></ol>
+        ${android ? `<p><button class="primary" data-dl="${esc(a.url)}">Jetzt herunterladen</button></p>` : ""}
+        <p class="hint">Version ${esc(d.android_version)} · ${fmtBytes(a.size)} · ab Android 5. Neue Versionen meldet die App selbst.</p></div></div>`
+      : `<p>Die Android-App ist auf diesem Server noch nicht bereitgestellt.</p>`);
+    const iosCard = card("iPhone & iPad", ios, `<div class="qrrow"><img class="qr" src="${webq.svg}" alt="QR-Code"><div>
+        <ol class="tvlist"><li>QR-Code mit der Kamera scannen oder <code>${esc(webq.url)}</code> in <b>Safari</b> öffnen und anmelden.</li>
+        <li>Unten auf <b>Teilen</b> (Quadrat mit Pfeil) tippen, dann <b>Zum Home-Bildschirm</b>.</li>
+        <li>Laterna startet von dort wie eine App: ohne Adressleiste, im Vollbild. Updates kommen automatisch mit dem Server.</li></ol>
+        <p class="hint">Eine App im App Store bräuchte ein Apple-Entwicklerkonto und einen Mac zum Bauen; die Web-App kann dasselbe.</p></div></div>`);
+    el.innerHTML = `<p>Laterna auf Handy und Tablet: als App für Android und als Web-App für iPhone und iPad. Beides funktioniert zu Hause und unterwegs über <code>${esc(d.public_url || location.origin)}</code>.</p>
+      <div class="tvcards">${ios ? iosCard + androidCard : androidCard + iosCard}</div>`;
+    el.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => { location.href = b.dataset.dl; });
+  };
+
+  SECTIONS.androidtv = async el => {
+    clearTimers();
+    const [d, apk] = await Promise.all([api("/desktop"), api("/apps/qr?target=apk")]);
+    const a = d.files.find(f => f.platform === "android");
+    if (!a) { el.innerHTML = `<p>Die Android-App ist auf diesem Server noch nicht bereitgestellt.</p>`; return; }
+    const short = apk.url.replace(/^https?:\/\//, "");
+    el.innerHTML = `<p>Die Laterna-App für Android läuft auch auf Fernsehern und Sticks mit <b>Android TV, Google TV</b> (Sony, Philips, TCL, Hisense, Chromecast mit Google TV, Nvidia Shield …) und <b>Amazon Fire TV</b>. Dort zeigt sie die gleiche Fernseh-Oberfläche wie die Samsung-App, bedient mit der Fernbedienung.</p>
+      <div class="tvcards">
+      <div class="tvcard"><h3 style="margin-top:0">Amazon Fire TV</h3><ol class="tvlist">
+        <li>Im Amazon Appstore die App <b>Downloader</b> (von AFTVnews) installieren.</li>
+        <li><i>Einstellungen</i> › <i>Mein Fire TV</i> › <i>Entwickleroptionen</i> › <i>Apps unbekannter Herkunft installieren</i> › <b>Downloader</b> einschalten. Fehlen die Entwickleroptionen: unter <i>Mein Fire TV</i> › <i>Info</i> siebenmal auf den Gerätenamen klicken.</li>
+        <li>Downloader öffnen und als Adresse <code class="big">${esc(short)}</code> eingeben, dann <i>Installieren</i>.</li></ol></div>
+      <div class="tvcard"><h3 style="margin-top:0">Android TV / Google TV</h3><ol class="tvlist">
+        <li>Im Play Store die App <b>Downloader</b> (von AFTVnews) installieren.</li>
+        <li><i>Einstellungen</i> › <i>Apps</i> › <i>Sicherheit &amp; Einschränkungen</i> › <i>Unbekannte Quellen</i> › <b>Downloader</b> erlauben. Bei Google TV vorher unter <i>System</i> › <i>Info</i> siebenmal auf <i>Android TV OS-Build</i> klicken.</li>
+        <li>Downloader öffnen und als Adresse <code class="big">${esc(short)}</code> eingeben, dann <i>Installieren</i>.</li></ol></div></div>
+      <p>Beim ersten Start zeigt der Fernseher einen <b>6-stelligen Code</b>: <code>${esc(d.public_url || location.origin)}/link</code> öffnen, anmelden und den Code eingeben. Neue Versionen meldet die App selbst. Server ändern: Menü-Taste der Fernbedienung.</p>
+      <p class="hint">Version ${esc(d.android_version)} · ${esc(a.name)} · ${fmtBytes(a.size)}</p>
+      <details class="tvhelp" open><summary>Und andere Fernseher?</summary><ul class="helplist">
+        <li><b>Samsung (Tizen):</b> eigene App, siehe <a href="#samsungtv" style="color:var(--accent)">Samsung TV</a>.</li>
+        <li><b>LG (webOS):</b> eigene Apps gehen nur über den LG-Entwicklermodus, der nach 50 Stunden abläuft und ein LG-Entwicklerkonto braucht. Bis dahin: <a href="#dlna" style="color:var(--accent)">DLNA</a> (LG findet Laterna unter <i>Medienwiedergabe</i>) oder ein Fire-TV- bzw. Google-TV-Stick.</li>
+        <li><b>Apple TV:</b> braucht eine App aus dem App Store (Mac und Apple-Entwicklerkonto). Bis dahin vom iPhone per AirPlay oder mit einer DLNA-App wie VLC oder Infuse.</li>
+        <li><b>Alle anderen Smart-TVs und Receiver:</b> <a href="#dlna" style="color:var(--accent)">DLNA</a>.</li></ul></details>`;
+  };
+
+  SECTIONS.samsungtv = async el => {
+    clearTimers();
+    const st = await api("/tizen/status");
+    const cert = st.certificate, me = LATERNA.user;
+    const step = (n, title, done, body) => `<div class="tvstep ${done ? "done" : ""}"><div class="tvnum">${done ? "✓" : n}</div><div class="tvbody"><h3>${title}</h3>${body}</div></div>`;
+    // "device::UE55KU6170::0" -> "Samsung UE55KU6170"
+    const tvName = t => t.model ? t.model : (t.banner || "").split("::").filter(x => x && x !== "device" && !/^\d+$/.test(x)).map(x => "Samsung " + x)[0] || "Samsung TV";
+    const ready = t => t.covered && t.developer_mode;
+    const tvCard = t => {
+      const inst = (t.apps || {}).laterna, test = (t.apps || {}).test, outdated = inst && inst.version !== st.version;
+      const errBox = t.last_error ? `<p class="bad" style="font-size:.9rem">Letzte Installation fehlgeschlagen: ${esc(t.last_error)}</p>` : "";
+      if (t.remote) {
+        const rstate = !t.covered ? `<span class="bad">Noch kein Samsung-Zertifikat: den Helfer erneut starten, er führt durch die Anmeldung.</span>`
+          : !inst ? `<span class="muted">Noch nicht installiert: Helfer starten.</span>`
+          : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}. Zum Aktualisieren den Helfer erneut starten.</span>` : `<span class="ok">Laterna ${esc(inst.version)} ist aktuell</span>`;
+      return `<div class="tvcard"><div class="tvcardhead">${IC.tv}<div style="flex:1"><b>${esc(t.label || tvName(t))}</b> <button class="linkbtn" data-label="${esc(t.ip)}" data-cur="${esc(t.label || "")}" title="Namen vergeben, z. B. Wohnzimmer">✎ Name</button><br>
+          <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}über den Helfer auf deinem PC · Tizen ${esc(t.platform_version || "?")}</span></div></div>
+          <p>${rstate}</p>${errBox}<div class="row">${!admin() ? `<span class="hint">Installieren und Aktualisieren übernimmt der Administrator.</span>` : ""}<button ${admin() ? "" : "hidden"} class="${!inst || outdated ? "primary" : ""}" data-helper="1">${!inst ? "Mit Helfer installieren" : outdated ? "Mit Helfer aktualisieren" : "Mit Helfer neu installieren"}</button>
+          ${t.can_remove ? `<button class="danger" data-rmtv="${esc(t.ip)}" title="Fernseher aus Laterna entfernen (die App am Fernseher bleibt)">Aus Laterna entfernen</button>` : ""}</div></div>`;
+      }
+      const state = !t.developer_mode ? `<span class="bad">Nicht erreichbar: Fernseher eingeschaltet? Entwicklermodus noch an?</span>`
+        : !t.covered ? `<span class="bad">Noch nicht im Samsung-Zertifikat: unten unter „Einrichtung“ erneut bei Samsung anmelden.</span>`
+        : !inst ? `<span class="muted">Bereit zur Installation</span>`
+        : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}</span>` : `<span class="ok">Laterna ${esc(inst.version)} ist aktuell</span>`;
+      const main = !inst ? "Laterna installieren" : outdated ? "Auf " + st.version + " aktualisieren" : "Neu installieren";
+      return `<div class="tvcard"><div class="tvcardhead">${IC.tv}<div style="flex:1"><b>${esc(t.label || tvName(t))}</b> <button class="linkbtn" data-label="${esc(t.ip)}" data-cur="${esc(t.label || "")}" title="Namen vergeben, z. B. Wohnzimmer">✎ Name</button><br>
+        <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}${esc(t.ip)} · Tizen ${esc(t.platform_version || "?")}${t.added_by_name ? ` · eingerichtet von ${t.added_by_me ? "dir" : esc(t.added_by_name)}` : ""}</span></div></div>
+        <p>${state}</p>${errBox}
+        <div class="row">${!admin() ? `<span class="hint">Installieren und Aktualisieren übernimmt der Administrator.</span>` : `<button class="${!inst || outdated ? "primary" : ""}" data-inst="${esc(t.ip)}" data-app="laterna" ${ready(t) ? "" : "disabled"}>${esc(main)}</button>`}
+          ${inst && t.can_remove ? `<button data-uninst="${esc(t.ip)}" data-app="laterna">Vom Fernseher entfernen</button>` : ""}
+          ${test && t.can_remove ? `<button data-uninst="${esc(t.ip)}" data-app="test" title="Die Test-App wird nicht mehr gebraucht">Test-App entfernen</button>` : ""}
+          ${t.can_remove ? `<button class="danger" data-rmtv="${esc(t.ip)}" title="Fernseher aus Laterna entfernen (die App am Fernseher bleibt)">Aus Laterna entfernen</button>` : ""}</div></div>`;
+    };
+    const setupDone = st.tvs.length > 0 && !!cert && st.tvs.every(t => t.covered);
+    // Users outside the server's network: a helper on a PC in the TV's network installs the app
+    const helperGuide = `<div class="tvcard" id="tvhelper" style="border-left:4px solid var(--accent)"><h3 style="margin-top:0">Fernseher bei dir zu Hause einrichten</h3>
+      <p>Du bist gerade nicht im Netzwerk dieses Servers. Damit Laterna trotzdem auf deinen Samsung-Fernseher kommt, übernimmt ein kleiner <b>Helfer auf einem PC in deinem Netzwerk</b> die Installation. Er braucht keine Installation und keine Admin-Rechte und läuft nur, solange das Fenster offen ist.</p>
+      <ol class="tvlist">
+        <li><b>Entwicklermodus am Fernseher einschalten:</b> Apps öffnen, auf der Fernbedienung <b>1 2 3 4 5</b> drücken, <b>Developer mode</b> auf <b>On</b> und als <b>Host PC IP</b> die IP-Adresse des PCs eintragen, auf dem du den Helfer startest. Der Helfer zeigt sie dir an. Danach den Fernseher ganz aus- und wieder einschalten (Ein/Aus-Taste lange drücken).</li>
+        <li><b>Helfer auf dem PC starten:</b> <button class="primary" id="tvremote">Befehl für den Helfer anzeigen</button><div id="tvremotebox"></div></li>
+        <li>Der Helfer findet den Fernseher, führt beim ersten Mal durch die <b>Samsung-Anmeldung</b> (im Browser, dafür brauchst du ein kostenloses Samsung-Konto) und installiert Laterna.</li>
+        <li>Am Fernseher erscheint ein <b>6-stelliger Code</b>: <code>${esc(location.origin)}/link</code> öffnen und eingeben.</li></ol>
+      <p class="hint">Updates: Die TV-App zeigt an, wenn eine neue Version da ist. Dann den Helfer einfach erneut starten. Kein PC zur Hand? Ein Fire-TV- oder Google-TV-Stick am Fernseher geht ganz ohne Helfer: <a href="#androidtv" style="color:var(--accent)">Android TV &amp; Fire TV</a>.</p></div>`;
+    const autoBox = admin() ? `<label class="frow-check" style="margin:.4em 0 1em"><input type="checkbox" id="tvauto" ${st.auto_update ? "checked" : ""}> Laterna am Fernseher automatisch aktualisieren</label>
+      <p class="hint" style="margin-top:-.6em">Die TV-App fragt bei jedem Start nach einer neuen Version. Laterna installiert sie dann selbst und die App startet neu, nie mitten in einem Film. Voraussetzung: Entwicklermodus noch an.</p>` : "";
+    const anyInstalled = st.tvs.some(t => (t.apps || {}).laterna);
+    const steps = `
+      ${step(1, "Entwicklermodus am Fernseher einschalten", st.tvs.some(t => t.developer_mode), `<ol class="tvlist">
+        <li>Fernseher einschalten und die <b>Apps</b>-Übersicht öffnen (Smart Hub › Apps).</li>
+        <li>Auf der Fernbedienung nacheinander <b>1 2 3 4 5</b> drücken. Ein Fenster „Developer Mode“ erscheint. Bei Fernbedienungen ohne Zifferntasten über die Bildschirm-Zifferntaste <i>123</i> eingeben.</li>
+        <li><b>Developer mode</b> auf <b>On</b> stellen und als <b>Host PC IP</b> diese Adresse eintragen: <code class="big">${esc(st.server_ip || location.hostname)}</code></li>
+        <li>Mit <b>OK</b> bestätigen und den Fernseher <b>ganz ausschalten und wieder einschalten</b> (Ein/Aus-Taste der Fernbedienung lange drücken, bis das Samsung-Logo erscheint).</li>
+        <li>Nach dem Neustart steht oben im Apps-Bereich „Developer Mode“.</li></ol>`)}
+      ${step(2, "Fernseher mit Laterna verbinden", st.tvs.length > 0, `<p>Laterna liest dabei die Geräte-ID (DUID), auf die Samsung das Zertifikat ausstellt.</p>
+        <div class="row"><button class="primary" id="tvscan">Fernseher im Netzwerk suchen</button><input id="tvip" placeholder="oder IP-Adresse, z. B. 192.168.201.7" style="min-width:260px"><button id="tvadd">Verbinden</button></div>
+        <div id="tvfound"></div>`)}
+      ${step(3, "Bei Samsung anmelden und Zertifikat holen", setupDone, `<p>Samsung erlaubt eigene Apps nur mit einem kostenlosen Entwicklerzertifikat, das an die Fernseher gebunden ist. Dafür braucht es ein <b>Samsung-Konto</b> (das gleiche wie für Smart Hub, oder neu unter account.samsung.com).</p>
+        ${cert ? `<p class="ok">Zertifikat vorhanden für ${cert.duids.length} Fernseher${cert.email ? ` (${esc(cert.email)})` : ""}, gültig bis ${fmtDay(cert.valid_until)}.${st.tvs.every(t => t.covered) ? "" : " <span class='bad'>Neu verbundene Fernseher sind noch nicht enthalten: bitte erneut anmelden.</span>"}</p>` : ""}
+        <p>Die Samsung-Anmeldung schickt ihr Ergebnis an <code>localhost:4794</code> auf <b>deinem</b> Computer. Ein kleiner Helfer nimmt es dort entgegen und reicht es an Laterna weiter. Er läuft nur einmal, braucht keine Installation und keine Admin-Rechte.</p>
+        <p><button class="${setupDone ? "" : "primary"}" id="tvlogin" ${st.tvs.length ? "" : "disabled"}>${cert ? "Erneut anmelden / Zertifikat erneuern" : "Anmeldung starten"}</button></p><div id="tvloginbox"></div>`)}`;
+    el.innerHTML = `<p>Laterna als App auf Samsung-Fernsehern mit Tizen (ab 2015): Startseite, Mediatheken, Serien und Wiedergabe mit dem Samsung-Player.${st.local ? " Im Netzwerk dieses Servers installiert Laterna die App direkt; für Fernseher in einem anderen Netzwerk übernimmt ein kleiner Helfer auf einem PC dort die Installation." : ""}</p>
+      ${st.tvs.length ? `<h3>${st.space === "home" ? "Fernseher in deinem Haushalt" : "Deine Fernseher"}</h3><div class="tvcards">${st.tvs.map(tvCard).join("")}</div>${autoBox}<div id="tvjob"></div>
+        ${anyInstalled ? `<p class="hint">Anmelden am Fernseher: Beim ersten Start zeigt die App einen <b>6-stelligen Code</b>. Öffne <code>${esc(location.origin)}/link</code>, du bist dort schon als <b>${esc(me.display_name)}</b> angemeldet, und gib den Code ein. Danach fragt der Fernseher „Wer schaut?“.</p>` : ""}` : `<div id="tvjob"></div>`}
+      ${(st.others || []).length ? `<details class="tvhelp"><summary>Fernseher anderer Benutzer (${st.others.length}, nur für Admins sichtbar)</summary><table class="tvtable"><tr><th>Fernseher</th><th>Benutzer</th><th>Status</th><th></th></tr>
+        ${st.others.map(t => `<tr><td><b>${esc(t.label || tvName(t))}</b><br><span class="hint">${esc(t.ip)}</span></td><td>${esc(t.added_by_name || "?")}</td><td>${t.developer_mode ? "<span class='ok'>erreichbar</span>" : "<span class='muted'>nicht erreichbar</span>"}</td>
+        <td><button class="danger" data-rmtv="${esc(t.ip)}">Aus Laterna entfernen</button></td></tr>`).join("")}</table></details>` : ""}
+      ${!st.local || st.tvs.some(t => t.remote) ? helperGuide : ""}
+      ${!st.local ? "" : setupDone ? `<details class="tvhelp tvsetup"><summary>Einrichtung · weiteren Fernseher hinzufügen</summary>${steps}</details>` : `<h3>Einrichtung</h3>${steps}`}
+      <details class="tvhelp"><summary>Probleme?</summary><ul class="helplist">
+        <li><b>Nicht erreichbar:</b> Entwicklermodus aus, falsche Host-PC-IP oder der Fernseher wurde danach nicht neu gestartet. Manche Modelle vergessen den Modus nach einem Firmware-Update.</li>
+        <li><b>„Geräte-ID nicht lesbar“:</b> Fernseher kurz ausschalten und erneut verbinden. Alte Modelle antworten beim ersten Versuch oft nicht.</li>
+        <li><b>Installation abgelehnt (118):</b> Eine Version mit anderem Zertifikat ist schon installiert: am Fernseher unter Apps löschen. Oder der Fernseher ist zu alt für die App.</li>
+        <li><b>Zertifikat erst später gültig:</b> Samsung stellt Zertifikate manchmal mit Startzeit in der Zukunft aus. Ein paar Minuten warten.</li>
+        <li><b>Helfer startet nicht:</b> Unter Windows im Startmenü „PowerShell“ öffnen und den Befehl dort einfügen. Alternativ unten „Ohne Helfer“ verwenden.</li></ul></details>`;
+    const ta = $("#tvauto", el); if (ta) ta.onchange = async () => { try { await api("/tizen/settings", {method: "POST", body: {auto_update: ta.checked}}); toast(ta.checked ? "Automatische Updates an" : "Automatische Updates aus"); } catch (e) { alert(e.message); } };
+    el.querySelectorAll("[data-label]").forEach(b => b.onclick = async () => {
+      const v = prompt("Name für diesen Fernseher (z. B. Wohnzimmer, Kinderzimmer Anna). Leer = Modellname.", b.dataset.cur);
+      if (v === null) return;
+      try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.label)}`, {method: "PATCH", body: {label: v}}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); }
+    });
+    const showHelper = async () => {
+      const box = $("#tvremotebox", el); if (!box) return;
+      let R; try { R = await api("/tizen/remote", {method: "POST"}); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      box.innerHTML = `<div class="tvlogin"><p><b>Windows:</b> Startmenü › „PowerShell“ öffnen, Befehl einfügen (Rechtsklick) und Enter:</p>
+        <div class="copyrow"><code id="rcwin">${esc(R.windows)}</code><button data-copy="rcwin">Kopieren</button></div>
+        <p><b>macOS / Linux:</b> Terminal öffnen, einfügen und Enter:</p><div class="copyrow"><code id="rcunix">${esc(R.unix)}</code><button data-copy="rcunix">Kopieren</button></div>
+        <p class="hint">Der Befehl gilt eine Stunde. Diese Seite aktualisiert sich, sobald der Fernseher eingerichtet ist.</p></div>`;
+      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, box).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { prompt("Befehl:", t); } });
+      const sig = JSON.stringify(st.tvs.map(t => [t.duid, (t.apps || {}).laterna]));
+      timers.push(setInterval(async () => { try { const n = await api("/tizen/status"); if (JSON.stringify(n.tvs.map(t => [t.duid, (t.apps || {}).laterna])) !== sig) { toast("Fernseher aktualisiert"); SECTIONS.samsungtv(el); } } catch {} }, 5000));
+    };
+    const rb = $("#tvremote", el); if (rb) rb.onclick = showHelper;
+    el.querySelectorAll("[data-helper]").forEach(b => b.onclick = () => { const h = $("#tvhelper", el); if (h) { h.scrollIntoView({behavior: "smooth", block: "start"}); showHelper(); } });
+    const bindTable = () => {
+      el.querySelectorAll("[data-inst]").forEach(b => b.onclick = () => install(b.dataset.inst, b.dataset.app));
+      el.querySelectorAll("[data-uninst]").forEach(b => b.onclick = async () => { if (!confirm(`${st.apps[b.dataset.app].name} vom Fernseher entfernen?`)) return; try { await api("/tizen/uninstall", {method: "POST", body: {ip: b.dataset.uninst, app: b.dataset.app}}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); } });
+      el.querySelectorAll("[data-rmtv]").forEach(b => b.onclick = async () => { if (!confirm("Fernseher aus Laterna entfernen? (Die App auf dem Fernseher bleibt.)")) return; try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.rmtv)}`, {method: "DELETE"}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); } });
+    };
+    bindTable();
+    const addTv = async ip => { const box = $("#tvfound", el); box.innerHTML = `<p class="hint">Verbinde mit ${esc(ip)}…</p>`;
+      try { await api("/tizen/tvs", {method: "POST", body: {ip}}); SECTIONS.samsungtv(el); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; } };
+    if (st.local) {
+    $("#tvadd", el).onclick = () => { const ip = $("#tvip", el).value.trim(); if (ip) addTv(ip); };
+    $("#tvscan", el).onclick = async () => {
+      const box = $("#tvfound", el); box.innerHTML = "<p class='hint'>Suche Samsung-Fernseher (3 Sekunden)…</p>";
+      try {
+        const found = await api("/tizen/discover", {method: "POST"});
+        box.innerHTML = found.length ? `<table><tr><th>Gefunden</th><th>Entwicklermodus</th><th></th></tr>${found.map(f => `<tr><td><b>${esc(f.name)}</b> <span class="hint">${esc(f.model)} · ${esc(f.ip)}</span></td>
+          <td>${f.developer_mode ? "<span class='ok'>an</span>" : "<span class='bad'>aus (Schritt 1)</span>"}</td><td>${f.known ? "<span class='ok'>verbunden</span>" : `<button data-addip="${esc(f.ip)}" ${f.developer_mode ? "" : "disabled"}>Verbinden</button>`}</td></tr>`).join("")}</table>`
+          : "<p class='hint'>Kein Samsung-Fernseher gefunden. Ist er eingeschaltet und im selben Netz? Sonst die IP-Adresse oben eintragen (am TV unter Einstellungen › Allgemein › Netzwerk › Netzwerkstatus).</p>";
+        box.querySelectorAll("[data-addip]").forEach(b => b.onclick = () => addTv(b.dataset.addip));
+      } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+    };
+    $("#tvlogin", el).onclick = async () => {
+      const box = $("#tvloginbox", el);
+      let L; try { L = await api("/tizen/login", {method: "POST"}); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      box.innerHTML = `<div class="tvlogin"><p><b>Windows:</b> Startmenü › „PowerShell“ öffnen und diesen Befehl einfügen (Rechtsklick fügt ein), dann Enter:</p>
+        <div class="copyrow"><code id="cmdwin">${esc(L.windows)}</code><button data-copy="cmdwin">Kopieren</button></div>
+        <p><b>macOS / Linux:</b> Terminal öffnen und einfügen:</p><div class="copyrow"><code id="cmdunix">${esc(L.unix)}</code><button data-copy="cmdunix">Kopieren</button></div>
+        <p>Der Helfer öffnet die Samsung-Anmeldung im Browser. Nach dem Login erscheint „Anmeldung an Laterna übergeben“, und hier geht es von selbst weiter.</p>
+        <p class="hint" id="tvlstatus">⏳ Warte auf die Samsung-Anmeldung…</p>
+        <details><summary class="hint">Ohne Helfer (fortgeschritten)</summary><ol class="tvlist"><li>Im Browser die Entwicklertools öffnen (F12), Reiter <b>Netzwerk</b>, „Log beibehalten“ (Preserve log) aktivieren.</li>
+          <li><a href="${esc(L.login_url)}" target="_blank" style="color:var(--accent)">Samsung-Anmeldung öffnen</a> und anmelden. Am Ende meldet der Browser einen Verbindungsfehler zu localhost:4794, das ist richtig.</li>
+          <li>In der Netzwerkliste den Eintrag <b>callback</b> anklicken, unter <b>Payload</b> bzw. „Anfrage“ die Ansicht „Quelle“ wählen und den Text (beginnt mit <code>state=</code>) kopieren.</li>
+          <li>Hier einfügen: <textarea id="tvpayload" rows="3" style="width:100%"></textarea><button id="tvmanual">Übernehmen</button></li></ol></details></div>`;
+      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText($("#" + b.dataset.copy, box).textContent); toast("Kopiert"); } catch { prompt("Befehl:", $("#" + b.dataset.copy, box).textContent); } });
+      $("#tvmanual", box).onclick = async () => { try { await api("/tizen/login/manual", {method: "POST", body: {ticket: L.ticket, payload: $("#tvpayload", box).value}}); } catch (e) { alert(e.message); } };
+      const poll = setInterval(async () => {
+        try {
+          const s = await api(`/tizen/login/${L.ticket}`);
+          $("#tvlstatus", box).innerHTML = `${s.status === "done" ? "✅" : s.status === "error" ? "❌" : "⏳"} ${esc(s.message)}`;
+          $("#tvlstatus", box).className = s.status === "done" ? "ok" : s.status === "error" ? "bad" : "hint";
+          if (s.status === "done") { clearInterval(poll); setTimeout(() => SECTIONS.samsungtv(el), 1500); }
+          if (s.status === "error") clearInterval(poll);
+        } catch { clearInterval(poll); }
+      }, 2000);
+      timers.push(poll);
+    };
+    }
+    const install = async (ip, appKey) => {
+      const box = $("#tvjob", el); box.innerHTML = "<pre class='tvlog'>Starte…</pre>";
+      let j; try { j = await api("/tizen/install", {method: "POST", body: {ip, app: appKey || "laterna"}}); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      const poll = setInterval(async () => {
+        const s = await api(`/tizen/jobs/${j.job}`);
+        box.innerHTML = `<pre class="tvlog ${s.status}">${esc(s.log.join("\n"))}</pre>`;
+        if (s.status !== "running") { clearInterval(poll); if (s.status === "done") { toast(`${st.apps[appKey || "laterna"].name} installiert`); setTimeout(() => SECTIONS.samsungtv(el), 2500); } }
+      }, 1200);
+      timers.push(poll);
+      box.scrollIntoView({behavior: "smooth", block: "center"});
+    };
+  };
+
+  SECTIONS.transcoder = async el => {
+    const s = await srv(), hw = s.hw;
+    el.innerHTML = `<table><tr><th>ffmpeg</th><td>${hw.ffmpeg_found ? esc(hw.ffmpeg_version) : "<span class='bad'>nicht gefunden</span>"}</td></tr><tr><th>Hardware-Beschleunigung</th><td><b>${esc(hw.selected)}</b>
+      (konfiguriert: ${esc(hw.configured)}) · VAAPI ${hw.vaapi ? "✓" : "–"} · NVENC ${hw.nvenc ? "✓" : "–"} · QSV ${hw.qsv ? "✓" : "–"} · V4L2 ${hw.v4l2m2m ? "✓" : "–"}</td></tr>
+      <tr><th>Details</th><td class="hint">${hw.details.map(esc).join("<br>")}</td></tr></table><p><button id="redetect">Hardware neu erkennen</button></p><hr>`;
+    form(el, [
+      {k: "hwaccel", type: "select", label: "Hardware-Beschleunigung", options: [["auto", "Automatisch (empfohlen)"], ["vaapi", "VAAPI (Intel/AMD)"], ["qsv", "Intel Quick Sync (QSV)"], ["nvenc", "NVIDIA NVENC"], ["v4l2m2m", "V4L2 (Raspberry Pi)"], ["software", "Aus (nur CPU)"]],
+        hint: "Automatisch nimmt den ersten funktionierenden Grafikchip. Funktioniert die gewählte Methode nicht, transcodiert Laterna auf der CPU. Der Grafikchip muss in den Container eingehängt sein (Intel/AMD: /dev/dri, NVIDIA: GPU freigeben)."},
+      {k: "transcoder_quality", type: "select", label: "Transcoder-Qualität", options: [["auto", "Automatisch"], ["speed", "Geschwindigkeit bevorzugen"], ["quality", "Qualität bevorzugen (mehr CPU)"]], hint: "Vom Software-Transcoder benutztes Qualitätsprofil."},
+      {type: "html", html: `<label>Temporäres Verzeichnis für Transcoder</label><input value="${esc(s.transcode_dir)}" readonly><p class="hint">Gesetzt über LATERNA_TRANSCODE_DIR im Container.</p>`},
+      {k: "background_preset", type: "select", label: "Hintergrund-Umcodierung x264 voreingestellt", options: [["ultrafast", "Ultraschnell"], ["superfast", "Superschnell"], ["veryfast", "Sehr schnell"], ["faster", "Schneller"], ["fast", "Schnell"], ["medium", "Mittel"], ["slow", "Langsam"]],
+        hint: "Preset für „Optimierte Versionen“. Langsamere Werte ergeben bessere Qualität und kleinere Dateien, dauern aber deutlich länger."},
+      {k: "disable_video_transcode", type: "check", label: "Deaktiviere Video-Transcodierung", hint: "Video wird nur noch direkt abgespielt oder umgepackt. Ton wird gegebenenfalls weiter konvertiert."},
+      {k: "max_transcodes", type: "select", label: "Maximale gleichzeitige Videotranskodierungen", options: [1, 2, 3, 4, 6, 8, 12, 16].map(n => [String(n), String(n)])},
+      {k: "max_background", type: "select", label: "Maximale gleichzeitige Hintergrund-Videotranskodierungen", options: [["1", "1"], ["2", "2"], ["3", "3"]], hint: "Wird nach einem Neustart wirksam."},
+    ], {...s.values, max_transcodes: String(s.values.max_transcodes), max_background: String(s.values.max_background)}, async v => { await saveServer({...v, max_transcodes: +v.max_transcodes, max_background: +v.max_background}); if ("hwaccel" in v) setTimeout(() => SECTIONS.transcoder(el), 600); });
+    $("#redetect", el).onclick = async () => { await api("/system/detect-hardware", {method: "POST"}); SECTIONS.transcoder(el); };
+  };
+
+  SECTIONS.sprachen = async el => {
+    const s = await srv();
+    form(el, [
+      {k: "auto_select_tracks", type: "check", label: "Ton- &amp; Untertitelspuren automatisch auswählen", hint: "Wenn möglich Ton- und Untertitelspuren in der bevorzugten Sprache wählen. Gilt für Benutzer ohne eigene Einstellung (Mein Konto › Sprachen)."},
+      {k: "default_audio_lang", type: "select", label: "Bevorzugte Tonsprache", options: LANGS},
+      {k: "default_sub_mode", type: "select", label: "Untertitel-Modus", options: SUBMODES},
+      {k: "default_sub_lang", type: "select", label: "Bevorzugte Sprache für Untertitel", options: LANGS},
+    ], s.values, saveServer);
+  };
+
+  SECTIONS.aufgaben = async el => {
+    const [s, m] = await Promise.all([srv(), api("/maintenance")]);
+    const hours = Array.from({length: 24}, (_, h) => [String(h), `${h}:00`]);
+    form(el, [
+      {k: "maint_start", type: "select", label: "Startzeit für Wartungsmaßnahmen", options: hours, hint: "Uhrzeit, zu der die automatische Wartung startet (einmal täglich)."},
+      {k: "maint_end", type: "select", label: "Uhrzeit, zu der laufende Wartungsmaßnahmen unterbrochen werden", options: hours},
+      {k: "backup_db", type: "check", label: "Alle 3 Tage Sicherungskopie der Datenbank erstellen"},
+      {k: "backup_dir", label: "Sicherungsverzeichnis", hint: "Verzeichnis im Container, in dem die Sicherheitskopien der Datenbank gespeichert werden."},
+      {k: "backup_keep", type: "number", label: "Anzahl aufbewahrter Sicherungen"},
+      {k: "optimize_db_weekly", type: "check", label: "Datenbank wöchentlich optimieren"},
+      {k: "clean_packages_weekly", type: "check", label: "Alte Pakete wöchentlich entfernen", hint: "Poster und Standbilder von Einträgen, die es nicht mehr gibt."},
+      {k: "clean_cache_weekly", type: "check", label: "Alte Cache-Dateien wöchentlich entfernen"},
+      {k: "maint_scan_all", type: "check", label: "Alle Mediatheken während der Wartungsmaßnahmen aktualisieren"},
+      {k: "maint_analyze", type: "check", label: "Medienanalyse während der Wartungsmaßnahmen nachholen", hint: "Dateien ohne technische Daten (Dauer, Codecs) erneut untersuchen."},
+      {k: "maint_auto_optimize", type: "check", label: "Automatisch optimieren", hint: "Wie bei den großen Streaming-Diensten: Dateien, die ein Gerät nicht direkt abspielen kann, bekommen nachts eine optimierte Version (TV 1080p). Pro Mediathek abschaltbar (Mediathek › Erweitert)."},
+      {k: "maint_refresh_meta", type: "check", label: "Erneuere Metadaten der Mediatheken regelmäßig", hint: "Titel ohne TMDB-Treffer alle drei Tage erneut suchen."},
+      {k: "optimize_dir", label: "Ordner für optimierte Versionen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine eingebundene Freigabe, z. B. /mnt/shares/nas/laterna-optimiert."},
+      {k: "optimize_min_free_gb", type: "number", label: "Mindestens freier Speicher (GB)", hint: "Konvertierungen pausieren, sobald auf dem Ziel-Laufwerk weniger frei ist – auch laufende werden abgebrochen."},
+    ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));
+    el.insertAdjacentHTML("beforeend", `<hr><h3 class="fhead">Letzte Ausführung</h3><table>${Object.entries(m.tasks).map(([k, l]) => `<tr><td>${esc(l)}</td><td>${m.last[k] ? fmtDate(m.last[k]) : "<span class='muted'>noch nie</span>"}</td></tr>`).join("")}</table>
+      <p><button id="runnow" ${m.running ? "disabled" : ""}>${m.running ? "Wartung läuft…" : "Wartung jetzt ausführen"}</button></p>
+      ${m.backups.length ? `<h3 class="fhead">Sicherungen</h3><table>${m.backups.map(b => `<tr><td><code>${esc(b.name)}</code></td><td>${fmtBytes(b.size)}</td><td>${fmtDate(b.mtime)}</td></tr>`).join("")}</table>` : ""}`);
+    $("#runnow", el).onclick = async () => { await api("/maintenance/run", {method: "POST"}); toast("Wartung gestartet"); setTimeout(() => SECTIONS.aufgaben(el.parentElement ? el : el), 1500); };
+  };
+
+  SECTIONS.extras = async el => {
+    const s = await srv();
+    form(el, [
+      {k: "preroll_paths", head: "Vor dem Film", label: "Vorspann für Filme", ph: "/data/movies/_vorspann/intro.mp4",
+        hint: "Kompletter Pfad zu einer Vorspann-Videodatei im Container. Mehrere Pfade durch Komma getrennt laufen in dieser Reihenfolge. Durch Semikolon getrennt wird zufällig einer gewählt. Browser-taugliches MP4 verwenden."},
+      {k: "extras_local", type: "check", head: "Trailer auf der Detailseite (Extras)", label: "Trailarr – lokale Trailer-Dateien", hint: "Trailer, die Trailarr in den Filmordner lädt (Ordner „Trailers“ oder Filmname-trailer.mp4)."},
+      {k: "extras_youtube", type: "check", label: "YouTube – offizielle Trailer laut TMDB", hint: "Deutsche Trailer, Englisch nur wenn es keinen deutschen gibt, höchstens drei. Werden von YouTube gestreamt."},
+    ], s.values, saveServer);
+  };
+
+  SECTIONS.email = async el => {
+    const st = await api("/settings");
+    el.innerHTML = `<p class="hint">Für Einladungen und Passwort-Mails. Status: ${st.mail_configured ? "<span class='ok'>konfiguriert</span>" : "<span class='bad'>nicht konfiguriert</span>"}</p>`;
+    form(el, [
+      {k: "mail_mode", type: "select", label: "Versandart", options: [["smtp", "Externer SMTP-Server (Mailkonto)"], ["direct", "Eingebauter Mailserver (Direktversand)"]]},
+      {k: "smtp_from", label: "Absenderadresse", ph: "laterna@deine-domain.at"},
+      {k: "smtp_host", label: "SMTP-Server", ph: "smtp.example.com"}, {k: "smtp_port", label: "Port", ph: "587"},
+      {k: "smtp_security", type: "select", label: "Verschlüsselung", options: [["starttls", "STARTTLS"], ["ssl", "SSL/TLS"], ["none", "keine"]]},
+      {k: "smtp_user", label: "Benutzer"}, {k: "smtp_password", type: "password", label: "Passwort", ph: st.smtp_has_password ? "gespeichert – leer lassen = unverändert" : ""},
+      {k: "mail_hostname", label: "HELO-Hostname (Direktversand)", advanced: true}, {k: "dkim_selector", label: "DKIM-Selector (Direktversand)", advanced: true},
+    ], {...st, mail_mode: st.mail_mode || "smtp", smtp_security: st.smtp_security || "starttls"}, saveSettings);
+    el.insertAdjacentHTML("beforeend", `<hr><div class="row"><input id="tm" placeholder="Testmail an…" style="min-width:240px"><button id="tsend">Testmail senden</button><button id="mcheck">Direktversand prüfen</button></div><div id="mres"></div>`);
+    $("#tsend", el).onclick = async () => { try { const r = await api("/settings/test-mail", {method: "POST", body: {to: $("#tm", el).value}}); toast("Gesendet über " + r.via); } catch (e) { alert(e.message); } };
+    $("#mcheck", el).onclick = async () => { const r = await api("/settings/mail-check"); $("#mres", el).innerHTML = `<p class="${r.problems.length ? "bad" : "ok"}">${r.problems.length ? r.problems.map(esc).join("<br>") : "Keine Probleme gefunden."}</p>`; };
+  };
+
+  SECTIONS.anmeldung = async el => {
+    const st = await api("/settings");
+    el.innerHTML = `<p class="hint">Benutzer melden sich mit Google oder Apple an, wenn deren E-Mail hier als Benutzer existiert oder sie ihr Konto verknüpft haben. Beide Anbieter verlangen HTTPS über die öffentliche Adresse.</p>
+      <table><tr><th>Google</th><td>${st.oauth.google.configured ? "<span class='ok'>aktiv</span>" : "<span class='bad'>aus</span>"}</td><td>Weiterleitungs-URI <code>${esc(st.oauth.google.redirect_uri)}</code></td></tr>
+      <tr><th>Apple</th><td>${st.oauth.apple.configured ? "<span class='ok'>aktiv</span>" : "<span class='bad'>aus</span>"}</td><td>Return URL <code>${esc(st.oauth.apple.redirect_uri)}</code></td></tr></table>`;
+    form(el, [
+      {head: "Google", k: "google_client_id", label: "Client-ID", hint: "Google Cloud Console › APIs &amp; Dienste › Anmeldedaten › OAuth-Client-ID (Webanwendung)."},
+      {k: "google_client_secret", type: "password", label: "Clientschlüssel", ph: st.google_client_secret_set ? "gespeichert – leer lassen = unverändert" : ""},
+      {head: "Apple", k: "apple_client_id", label: "Services ID (Client-ID)"}, {k: "apple_team_id", label: "Team-ID"}, {k: "apple_key_id", label: "Key-ID"},
+      {k: "apple_private_key", type: "textarea", label: "Privater Schlüssel (Inhalt der .p8-Datei)", ph: st.apple_private_key_set ? "gespeichert – leer lassen = unverändert" : "-----BEGIN PRIVATE KEY-----"},
+    ], {...st, apple_private_key: ""}, v => { if (!v.apple_private_key) delete v.apple_private_key; return saveSettings(v); }, {reload: true});
+  };
+
+  SECTIONS.webhooks = async el => {
+    const d = await api("/webhooks");
+    el.innerHTML = `${d.enabled ? "" : `<p class="bad">Webhooks sind unter Netzwerk deaktiviert.</p>`}<p class="hint">Laterna sendet bei Ereignissen ein JSON per POST an diese Adressen, etwa an Home Assistant (<code>/api/webhook/&lt;id&gt;</code>), n8n oder Discord-Bridges.</p>
+      <table><tr><th>URL</th><th>Ereignisse</th><th>Letzter Status</th><th></th></tr>${d.webhooks.map(w => `<tr><td><code>${esc(w.url)}</code></td><td>${w.events.length ? w.events.map(e => esc(d.events[e] || e)).join(", ") : "alle"}</td>
+        <td class="hint">${esc(w.last_status || "–")}</td><td><button data-test="${w.id}">Test</button> <button class="danger" data-del="${w.id}">✕</button></td></tr>`).join("") || "<tr><td colspan='4' class='hint'>Noch keine Webhooks.</td></tr>"}</table>
+      <h3 class="fhead">Webhook hinzufügen</h3><input id="wurl" placeholder="https://…" style="width:100%"><div class="evchecks">${Object.entries(d.events).filter(([k]) => k !== "test").map(([k, l]) => `<label><input type="checkbox" value="${k}"> ${esc(l)}</label>`).join("")}</div>
+      <p class="hint">Ohne Auswahl werden alle Ereignisse gesendet.</p><p><button class="primary" id="wadd">Hinzufügen</button></p>`;
+    $("#wadd", el).onclick = async () => { try { await api("/webhooks", {method: "POST", body: {url: $("#wurl", el).value, events: [...el.querySelectorAll(".evchecks input:checked")].map(c => c.value)}}); SECTIONS.webhooks(el); } catch (e) { alert(e.message); } };
+    el.querySelectorAll("[data-test]").forEach(b => b.onclick = async () => { const r = await api(`/webhooks/${b.dataset.test}/test`, {method: "POST"}); toast("Antwort: " + (r.status || "?")); SECTIONS.webhooks(el); });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api(`/webhooks/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.webhooks(el); });
+  };
+
+  // ------------------------------------------------------------ Server: Verwalten
+  SECTIONS.mediatheken = async el => {
+    const render = async () => {
+      const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
+      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en)</span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
+        <div class="liblist">${libs.map(l => `<div class="libline">${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
+          <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
+          ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
+          <button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-users="${l.id}" data-lname="${esc(l.name)}" title="Sichtbar für Benutzer">👥</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
+      form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
+      $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
+      const cs = $("#cancelscan", el); if (cs) cs.onclick = async () => { await api("/scan/cancel", {method: "POST"}); setTimeout(render, 800); };
+      const sa = $("#scanall", el); if (sa) sa.onclick = async () => { await api("/scan", {method: "POST"}); setTimeout(render, 500); };
+      el.querySelectorAll("[data-scan]").forEach(b => b.onclick = async () => { await api(`/libraries/${b.dataset.scan}/scan`, {method: "POST"}); setTimeout(render, 500); });
+      el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
+      el.querySelectorAll("[data-users]").forEach(b => b.onclick = () => libraryUsersDialog(+b.dataset.users, b.dataset.lname, render));
+      el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek und alle Einträge löschen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
+    };
+    await render();
+    timers.push(setInterval(async () => { try { const s = await api("/scan/status"); if (s.running || el.querySelector(".spin")) render(); } catch {} }, 4000));
+  };
+
+  SECTIONS.hochladen = async el => {
+    const targets = await api("/upload/targets");
+    if (!targets.length) {
+      el.innerHTML = `<p class="hint">Dir ist noch kein Upload-Ziel freigegeben. Bitte den Administrator, dir das Hochladen zu erlauben und eine Mediathek dafür freizugeben.</p>`;
+      return;
+    }
+    const VIDEO_EXT = /\.(mkv|mp4|m4v|avi|mov|wmv|ts|m2ts|webm|mpg|mpeg|flv|ogm|ogv|3gp|vob|divx|iso)$/i;  // mirrors config.VIDEO_EXTENSIONS
+    el.innerHTML = `<p class="hint">Lade Film- oder Seriendateien hoch – einzeln oder als ganzen Ordner (die Ordnerstruktur bleibt erhalten). Serien werden automatisch erkannt (S01E02 im Dateinamen oder Staffel-Ordner). Sie landen in der gewählten Mediathek und erscheinen nach dem Durchsuchen automatisch. Große Dateien werden bei Verbindungsabbruch fortgesetzt.</p>
+      ${targets.length > 1 ? `<div class="frow-inline" style="margin:.6em 0"><label for="uptarget">Ziel-Mediathek</label><select id="uptarget">${targets.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select></div>` : `<input type="hidden" id="uptarget" value="${targets[0].id}">`}
+      <p class="hint" id="upfree" style="margin:.1em 0 .5em"></p>
+      <label class="uparea" id="uparea"><input type="file" id="upfile" multiple accept="video/*,.mkv,.mp4,.avi,.mov,.m4v,.ts,.webm,.wmv" hidden><b>Dateien auswählen</b><span>oder Dateien und Ordner hierher ziehen</span></label>
+      <div class="row" style="margin:.5em 0 .8em"><input type="file" id="updir" webkitdirectory hidden><button type="button" id="updirbtn">📁 Ordner auswählen</button><span class="hint" style="margin:0">z. B. eine Serie mit Staffel-Ordnern</span></div>
+      <div class="uplist" id="uplist"></div>`;
+    const lib = () => +$("#uptarget", el).value;
+    const target = () => targets.find(t => t.id === lib());
+    const fmtFree = t => t && t.free != null ? `💾 ${fmtBytes(t.free)} frei${t.total ? " von " + fmtBytes(t.total) : ""}` : "";
+    const updFree = () => { const el2 = $("#upfree", el); if (el2) el2.textContent = fmtFree(target()); };
+    updFree();
+    { const sel = $("#uptarget", el); if (sel && sel.tagName === "SELECT") sel.addEventListener("change", updFree); }
+    // Film oder Serie wird erkannt, nicht gewählt: S01E02 / 1x02 im Dateinamen oder ein Staffel-Ordner im Pfad.
+    const EP_RE = /[Ss]\d{1,2}[\s._-]*[Ee]\d{1,3}|(?:^|\D)\d{1,2}x\d{1,3}(?!\d)/, SEASON_RE = /^(?:season|staffel|series|s)[\s._-]*\d{1,2}$/i;
+    const looksTv = rel => { const parts = rel.split("/"), name = parts.pop(); return parts.some(p => SEASON_RE.test(p.trim())) || EP_RE.test(name); };
+    const list = $("#uplist", el), enc = encodeURIComponent;
+    const addRow = u => {
+      const row = document.createElement("div"); row.className = "uprow";
+      const tag = (target() || {}).type === "mixed" ? ` <span class="muted">· ${u.kind === "tv" ? "Serie" : "Film"}</span>` : "";
+      row.innerHTML = `<div class="upname">${esc(u.rel)}${tag} <span class="upstat muted">wartet…</span></div><div class="upbar"><i></i></div>`;
+      list.appendChild(row);
+      return {bar: row.querySelector(".upbar i"), stat: row.querySelector(".upstat")};
+    };
+    // Upload in Stücken: jede Anfrage trägt höchstens CHUNK Bytes. So greift kein Body-Limit oder Timeout eines Reverse
+    // Proxys (NPM puffert eine ganze Anfrage, bevor Laterna sie sieht), und ein Abbruch kostet höchstens ein Stück.
+    const CHUNK = 32 * 1024 * 1024, MAX_TRIES = 40;
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const putChunk = (url, offset, blob, onProgress) => new Promise(res => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      xhr.setRequestHeader("Upload-Offset", offset);
+      xhr.timeout = 15 * 60 * 1000;
+      xhr.upload.onprogress = e => onProgress(e.loaded);
+      xhr.onload = () => { let r = {}; try { r = JSON.parse(xhr.responseText || "{}"); } catch (e) {} res({status: xhr.status, body: r}); };
+      xhr.onerror = xhr.ontimeout = xhr.onabort = () => res({status: 0, body: {}});
+      xhr.send(blob);
+    });
+    // u = {file, rel, kind}: rel is the path inside the user's upload folder ("Serie/Staffel 1/Folge.mkv" for folder uploads)
+    async function send(u, ui, speed) {
+      const file = u.file, q = `lib=${lib()}&name=${enc(u.rel)}&size=${file.size}`, url = `/api/upload/data?${q}&kind=${u.kind}`;
+      const show = (done, extra) => { const p = Math.min(100, done / file.size * 100); ui.bar.style.width = p.toFixed(1) + "%"; ui.stat.textContent = extra || `${Math.floor(p)} %${speed.rate ? " · " + fmtBytes(speed.rate) + "/s" : ""}`; };
+      let tries = 0, offset = null;
+      while (true) {
+        try {
+          if (offset === null) offset = (await api(`/upload/offset?${q}`)).offset;
+          if (offset >= file.size) { show(file.size, "fertig ✓"); return; }
+          const t0 = performance.now(), end = Math.min(file.size, offset + CHUNK);
+          const r = await putChunk(url, offset, file.slice(offset, end), loaded => show(offset + loaded));
+          if (r.status >= 200 && r.status < 300) {
+            const dt = (performance.now() - t0) / 1000; if (dt > 0.2) speed.rate = (end - offset) / dt;
+            tries = 0;
+            if (r.body.done) { show(file.size, "fertig ✓"); return; }
+            offset = r.body.received; continue;
+          }
+          if (r.status === 409) { offset = null; continue; }  // Server hat einen anderen Stand -> neu abfragen
+          if (r.status >= 400 && r.status < 500 && ![408, 413, 429].includes(r.status))
+            throw Object.assign(new Error(r.body.detail || "HTTP " + r.status), {fatal: true});  // Wiederholen hilft hier nicht
+        } catch (e) {
+          if (e.fatal || /Upload-Recht|Nur Videodateien|zu groß|Unbekannte Art/.test(e.message || "")) throw e;  // von /upload/offset
+        }
+        // Netzwerk weg, Proxy-Timeout, Serverneustart …: kurz warten, Stand neu abfragen, an der Abbruchstelle weitermachen
+        if (++tries > MAX_TRIES) throw new Error("Verbindung dauerhaft unterbrochen");
+        offset = null;
+        const wait = Math.min(30, 2 ** Math.min(tries, 5));
+        for (let s = wait; s > 0; s--) { ui.stat.textContent = `unterbrochen – neuer Versuch in ${s} s (${tries}/${MAX_TRIES})`; await sleep(1000); }
+      }
+    }
+    let active = 0, wakeLock = null;
+    const guard = e => { e.preventDefault(); e.returnValue = ""; };
+    async function busy(on) {
+      active += on ? 1 : -1;
+      if (on && active === 1) {
+        window.addEventListener("beforeunload", guard);
+        try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) { wakeLock = null; }
+      } else if (!on && active === 0) {
+        window.removeEventListener("beforeunload", guard);
+        try { await wakeLock?.release(); } catch (e) {}
+        wakeLock = null;
+      }
+    }
+    async function queue(entries) {
+      const vids = entries.filter(u => u.file.size > 0 && VIDEO_EXT.test(u.rel));
+      const skipped = entries.length - vids.length;
+      if (!vids.length) { if (skipped) toast("Keine Videodateien dabei – nichts hochgeladen."); return; }
+      // ein hochgeladener Ordner ist als Ganzes eine Serie, sobald eine Datei darin danach aussieht; einzelne Dateien je für sich
+      const tvTops = new Set(vids.filter(u => u.rel.includes("/") && looksTv(u.rel)).map(u => u.rel.split("/")[0]));
+      const rows = vids.map(u => { u.kind = (u.rel.includes("/") ? tvTops.has(u.rel.split("/")[0]) : looksTv(u.rel)) ? "tv" : "movie"; return [u, addRow(u)]; });
+      const head = document.createElement("p"); head.className = "hint"; list.prepend(head);
+      const speed = {rate: 0}; let ok = 0, failed = 0;
+      await busy(true);
+      try {
+        for (const [i, [u, ui]] of rows.entries()) {
+          head.textContent = `Datei ${i + 1} von ${rows.length} – bitte diese Seite geöffnet lassen.`;
+          try { await send(u, ui, speed); ok++; } catch (e) { failed++; ui.stat.textContent = "Fehler: " + e.message; }
+        }
+      } finally { await busy(false); }
+      head.textContent = failed ? `${ok} von ${rows.length} Dateien hochgeladen, ${failed} fehlgeschlagen – einfach erneut auswählen, bereits Übertragenes wird übersprungen.`
+                                : `Alle ${ok} Dateien hochgeladen. Die Mediathek wird gleich durchsucht.`;
+      toast((failed ? `Upload mit ${failed} Fehler(n) beendet.` : "Upload abgeschlossen – die Mediathek wird durchsucht.") + (skipped ? ` ${skipped} Datei(en) übersprungen (keine Videos).` : ""));
+    }
+    const fromFiles = files => [...files].map(f => ({file: f, rel: f.webkitRelativePath || f.name}));
+    $("#upfile", el).onchange = e => { queue(fromFiles(e.target.files)); e.target.value = ""; };
+    $("#updir", el).onchange = e => { queue(fromFiles(e.target.files)); e.target.value = ""; };
+    $("#updirbtn", el).onclick = () => $("#updir", el).click();
+    // Drag & drop: dropped folders are walked with the FileSystem entry API (entries must be read synchronously in the drop handler)
+    const readAll = reader => new Promise((res, rej) => { const acc = []; const step = () => reader.readEntries(es => { if (!es.length) return res(acc); acc.push(...es); step(); }, rej); step(); });
+    async function walk(entry, prefix, out) {
+      if (entry.isFile) out.push({file: await new Promise((res, rej) => entry.file(res, rej)), rel: prefix + entry.name});
+      else if (entry.isDirectory) for (const e of await readAll(entry.createReader())) await walk(e, prefix + entry.name + "/", out);
+    }
+    const area = $("#uparea", el);
+    area.ondragover = e => { e.preventDefault(); area.classList.add("drag"); };
+    area.ondragleave = () => area.classList.remove("drag");
+    area.ondrop = async e => {
+      e.preventDefault(); area.classList.remove("drag");
+      const entries = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+      if (!entries.length) return queue(fromFiles(e.dataTransfer.files));
+      const out = [];
+      for (const en of entries) await walk(en, "", out);
+      queue(out);
+    };
+  };
+
+  SECTIONS.benutzer = async el => {
+    const [users, st] = await Promise.all([api("/users/access"), api("/settings")]);
+    el.innerHTML = `<div class="row"><input id="nu" placeholder="Benutzername" style="min-width:160px"><input id="nm" type="email" placeholder="E-Mail" style="min-width:220px"><input id="np" type="password" placeholder="Passwort (leer = generieren)" autocomplete="new-password">
+      <label style="margin:0;color:inherit"><input type="checkbox" id="na" style="min-width:0;width:auto"> Admin</label><label style="margin:0;color:inherit"><input type="checkbox" id="ns" style="min-width:0;width:auto" ${st.mail_configured ? "checked" : "disabled"}> Zugangsdaten per Mail</label>
+      <button class="primary" id="adduser">Anlegen</button></div>
+      <table><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${users.map(u => `<tr><td>${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})} <span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span> <button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button></td>
+        <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
+        <td>${u.is_managed ? (u.is_guest ? "Gast" : u.household_owner_name ? `Profil von ${esc(u.household_owner_name)}` : "Verwaltet") : `<label style="margin:0;color:inherit"><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? "checked" : ""} ${u.id === LATERNA.user.id ? "disabled" : ""} style="min-width:0;width:auto"> Admin</label>`}</td>
+        <td>${[u.home ? "Home" : "", u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ")}</td>
+        <td>${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
+        ${u.id !== LATERNA.user.id ? `<button class="danger" data-del="${u.id}">✕</button>` : ""}</td></tr>`).join("")}</table>
+      <h3 class="fhead" style="margin-top:1.6em">Namensfilter</h3>
+      <p class="hint">Namen mit NS-Bezug, Beleidigungen und Ähnliches lehnt Laterna beim Anlegen und Umbenennen ab, auch bei Profilen und am Fernseher. Hier kannst du weitere Begriffe sperren; jeder lässt sich einzeln wieder entfernen.</p>
+      <div class="tsug" id="bnlist"></div>
+      <div class="row"><input id="bnames" style="flex:1;min-width:240px" placeholder="Begriff hinzufügen"><button id="bnsave">Hinzufügen</button></div>`;
+    let blocked = ((await srv()).blocked_names || "").split(",").map(s => s.trim()).filter(Boolean);
+    const saveBlocked = async (changed) => {
+      await saveServer({blocked_names: blocked.join(", ")});
+      renderBlocked();
+      const aff = changed ? await api("/users/affected-names") : [];
+      if (aff.length) alert(`Gespeichert.\n\nBetroffene vorhandene Namen: ${aff.map(a => a.name).join(", ")}\nSie müssen beim nächsten Öffnen von Laterna einen neuen Namen wählen, vorher geht es für sie nicht weiter.`);
+      else toast("Namensfilter gespeichert");
+    };
+    const renderBlocked = () => {
+      $("#bnlist", el).innerHTML = blocked.map((b, i) => `<span class="sgch">${esc(b)} <button class="xchip" data-bn="${i}" title="Entfernen">✕</button></span>`).join("") || `<span class="muted">Noch keine eigenen Begriffe.</span>`;
+      el.querySelectorAll("[data-bn]").forEach(x => x.onclick = async () => { blocked.splice(+x.dataset.bn, 1); try { await saveBlocked(false); } catch (e) { alert(e.message); } });
+    };
+    renderBlocked();
+    const addBlocked = async () => {
+      const v = $("#bnames", el).value.trim(); if (!v) return;
+      if (!blocked.some(b => b.toLowerCase() === v.toLowerCase())) blocked.push(v);
+      $("#bnames", el).value = "";
+      try { await saveBlocked(true); } catch (e) { alert(e.message); }
+    };
+    $("#bnsave", el).onclick = addBlocked;
+    $("#bnames", el).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } };
+    el.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
+      const cur = $(`[data-name="${b.dataset.rename}"]`, el).textContent, name = prompt("Neuer Name:", cur);
+      if (name === null || name.trim() === cur) return;
+      try { await api(`/users/${b.dataset.rename}`, {method: "PUT", body: {username: name}}); SECTIONS.benutzer(el); } catch (e) { alert(e.message); }
+    });
+    $("#adduser", el).onclick = async () => {
+      try { const r = await api("/users", {method: "POST", body: {username: $("#nu", el).value, email: $("#nm", el).value || null, password: $("#np", el).value || null, is_admin: $("#na", el).checked, send_mail: $("#ns", el).checked}});
+        alert(r.mailed ? "Benutzer angelegt, Zugangsdaten wurden per Mail gesendet." : `Benutzer angelegt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`); SECTIONS.benutzer(el); }
+      catch (e) { alert(e.message); }
+    };
+    el.querySelectorAll("[data-mail]").forEach(i => i.onchange = async () => { try { await api(`/users/${i.dataset.mail}`, {method: "PUT", body: {email: i.value}}); i.style.borderColor = "#5ec269"; } catch (e) { alert(e.message); } });
+    el.querySelectorAll("[data-admin]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.admin}`, {method: "PUT", body: {is_admin: c.checked}}); } catch (e) { alert(e.message); c.checked = !c.checked; } });
+    el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.benutzer(el)));
+    el.querySelectorAll("[data-invite]").forEach(b => b.onclick = async () => { if (!confirm("Neues Passwort erzeugen und per Mail schicken?")) return; try { await api(`/users/${b.dataset.invite}/invite`, {method: "POST"}); toast("Mail gesendet"); } catch (e) { alert(e.message); } });
+    el.querySelectorAll("[data-apppw]").forEach(b => b.onclick = async () => {
+      const pw = prompt(`Seerr-Passwort für „${b.dataset.pname}“ (Anmeldung bei Seerr unter „Mit Jellyfin anmelden“ mit Benutzername „${b.dataset.pname}“).\nLeer = Passwort entfernen:`);
+      if (pw === null) return;
+      try { await api(`/users/${b.dataset.apppw}/app-password`, {method: "POST", body: {password: pw}}); toast(pw ? "Seerr-Passwort gespeichert" : "Seerr-Passwort entfernt"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); }
+    });
+    el.querySelectorAll("[data-pw]").forEach(b => b.onclick = async () => { const pw = prompt("Neues Passwort (muss beim nächsten Login geändert werden):"); if (pw) { try { await api(`/users/${b.dataset.pw}/password`, {method: "POST", body: {password: pw}}); toast("Gespeichert"); } catch (e) { alert(e.message); } } });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Benutzer löschen?")) { await api(`/users/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.benutzer(el); } });
+  };
+
+  SECTIONS.fehlerbehebung = async el => {
+    const act = (k, label, text) => `<div class="tsrow"><button data-act="${k}">${label}</button><p class="hint">${text}</p></div>`;
+    el.innerHTML = act("optimize-db", "Datenbank optimieren", "Bereinigt die Datenbank und stellt den schnellstmöglichen Betrieb sicher. Besonders wirksam, nachdem viele Medien hinzugefügt oder entfernt wurden.")
+      + act("clean-packages", "Pakete aufräumen", "Poster, Hintergründe und Standbilder werden in „Paketen“ abgelegt. Werden Einträge gelöscht, bleiben diese erhalten. Das Aufräumen spart Speicherplatz und läuft sonst wöchentlich unter <a href='#aufgaben' style='color:var(--accent)'>Geplante Aufgaben</a>.")
+      + act("clean-cache", "Cache leeren", "Alte Transcode-Reste und fehlgeschlagene Standbilder entfernen, damit sie neu erzeugt werden.")
+      + act("backup", "Sicherung jetzt erstellen", "Legt sofort eine Kopie der Datenbank im Sicherungsverzeichnis an.")
+      + `<div class="tsrow"><span><a href="/api/troubleshoot/logs.txt"><button>Protokolle herunterladen</button></a> <a href="/api/troubleshoot/database.db"><button>Datenbank herunterladen</button></a></span>
+        <p class="hint">Protokolle und Datenbank helfen bei der Fehlersuche. <span class="bad">Die Datenbank enthält Passwörter für Freigaben und Mail, also vertraulich behandeln.</span></p></div>
+        <p class="hint">Weitere Hilfe: <a href="/api/docs" target="_blank" style="color:var(--accent)">API-Dokumentation</a> · <a href="#konsole" style="color:var(--accent)">Konsole</a></p>`;
+    el.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => { b.disabled = true; try { toast((await api(`/troubleshoot/${b.dataset.act}`, {method: "POST"})).message); } catch (e) { alert(e.message); } b.disabled = false; });
+  };
+
+  SECTIONS.konsole = async el => {
+    el.innerHTML = `<div class="row"><select id="lvl"><option value="">Alle</option><option value="INFO">Info+</option><option value="WARNING">Warnungen+</option><option value="ERROR">Fehler</option></select>
+      <input id="lq" placeholder="Filtern…" style="flex:1"><label style="margin:0;color:inherit"><input type="checkbox" id="lauto" checked style="min-width:0;width:auto"> live</label></div><div class="console" id="con"></div>`;
+    const con = $("#con", el);
+    const render = async () => {
+      const rows = await api(`/system/logs?lines=500&level=${$("#lvl", el).value}&q=${encodeURIComponent($("#lq", el).value)}`);
+      const atBottom = con.scrollTop + con.clientHeight >= con.scrollHeight - 30;
+      con.innerHTML = rows.map(r => `<div class="ll ${r.level.toLowerCase()}"><span class="lt">${new Date(r.t * 1000).toLocaleString("de-AT")}</span> <span class="lv">${r.level}</span> <span class="ln">${esc(r.name)}</span> ${esc(r.msg)}</div>`).join("");
+      if (atBottom) con.scrollTop = con.scrollHeight;
+    };
+    $("#lvl", el).onchange = render; $("#lq", el).oninput = () => setTimeout(render, 200);
+    await render(); con.scrollTop = con.scrollHeight;
+    timers.push(setInterval(() => $("#lauto", el) && $("#lauto", el).checked && render().catch(() => {}), 3000));
+  };
+})();
