@@ -2201,7 +2201,7 @@ def api_home(user: dict = Depends(auth.current_user)):
     for e in recent_episodes:
         season = db.q1("SELECT parent_id FROM items WHERE id = ?", (e["parent_id"],))
         e["show"] = db.q1("SELECT id, title, has_poster FROM items WHERE id = ?", (season["parent_id"],)) if season else None
-    libraries = api_libraries(user)
+    libraries = api_libraries(user=user)
     hidden = set((_prefs(user).get("hidden_nav") or []))  # libraries the user switched off for themselves
     per_library = []
     for lib in libraries:
