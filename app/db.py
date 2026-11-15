@@ -232,6 +232,11 @@ CREATE TABLE IF NOT EXISTS offline_requests (
     downloaded_at INTEGER,
     PRIMARY KEY (item_id, profile, user_id)
 );
+CREATE TABLE IF NOT EXISTS households (
+    key TEXT PRIMARY KEY,            -- "main" (Laterna Home) or "u<id of the account that runs it>"
+    name TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS shares (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,

@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from .. import arr, auth, completeness, services, config, db, ffmpeg, hls, lidarr, mail, metadata, names, oauth, scanner, segments, serverconf, shares, streaming, upload
+from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, lidarr, mail, metadata, names, oauth, scanner, segments, serverconf, shares, streaming, upload
 
 router = APIRouter(prefix="/api", tags=["api"])
 log = logging.getLogger("laterna.api")
@@ -2433,7 +2433,163 @@ def api_delete_user(user_id: int, user: dict = Depends(auth.admin_user)):
         raise HTTPException(400, "Eigenen Benutzer nicht löschbar")
     db.ex("DELETE FROM users WHERE home_owner = ?", (user_id,))  # the profiles of that account's household
     db.ex("DELETE FROM users WHERE id = ?", (user_id,))
+    db.ex("DELETE FROM households WHERE key = ?", (f"u{user_id}",))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- households: names and moving users between them
+# A household is "main" (Laterna Home, run by the admins) or "u<id>" (an account outside it plus its profiles).
+# Moving keeps the user row (same id): history, progress, ratings, watchlist, picture, PIN, downloads all stay.
+
+def _display(u: dict) -> str:
+    return u.get("full_name") or u["username"]
+
+
+def _household_list() -> list[dict]:
+    rows = db.q("SELECT * FROM users ORDER BY is_admin DESC, is_managed, username")
+    by_id = {u["id"]: u for u in rows}
+    out: dict[str, dict] = {}
+    for u in rows:
+        key = auth.household(u)
+        if key not in out:
+            owner = None if key == "main" else by_id.get(int(key[1:]))
+            out[key] = {"key": key, "owner_id": owner["id"] if owner else None, "owner_name": _display(owner) if owner else None,
+                        "name": auth.household_name(key, _display(owner) if owner else None),
+                        "custom_name": bool(db.q1("SELECT 1 FROM households WHERE key = ?", (key,))), "members": []}
+        out[key]["members"].append(u["id"])
+    return sorted(out.values(), key=lambda h: (h["key"] != "main", h["name"].lower()))
+
+
+@router.get("/households")
+def api_households(user: dict = Depends(auth.admin_user)):
+    return _household_list()
+
+
+@router.get("/households/mine")
+def api_my_household(user: dict = Depends(auth.current_user)):
+    key = auth.household(user)
+    return {"key": key, "name": auth.household_name(key), "can_rename": _may_rename_household(user, key)}
+
+
+def _may_rename_household(user: dict, key: str) -> bool:
+    return bool(user.get("is_admin")) or (key == f"u{user['id']}" and auth.household_owner(user))
+
+
+class HouseholdNameBody(BaseModel):
+    name: str = ""  # empty = back to the standard name
+
+
+@router.put("/households/{key}")
+def api_rename_household(key: str, body: HouseholdNameBody, user: dict = Depends(auth.current_user)):
+    if not re.fullmatch(r"main|u\d+", key):
+        raise HTTPException(404, "Haushalt nicht gefunden")
+    if key != "main" and not db.q1("SELECT 1 FROM users WHERE id = ?", (int(key[1:]),)):
+        raise HTTPException(404, "Haushalt nicht gefunden")
+    if not _may_rename_household(user, key):
+        raise HTTPException(403, "Umbenennen kann nur ein Admin oder wer den Haushalt führt")
+    name = body.name.strip()[:60]
+    if not name:
+        db.ex("DELETE FROM households WHERE key = ?", (key,))
+    else:
+        names.ensure(name)
+        if any(h["name"].lower() == name.lower() and h["key"] != key for h in _household_list()):
+            raise HTTPException(400, "Einen Haushalt mit diesem Namen gibt es schon")
+        db.ex("INSERT INTO households(key, name) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name", (key, name))
+    return {"ok": True, "name": auth.household_name(key)}
+
+
+class MoveBody(BaseModel):
+    target: str                      # "main", "u<id>" (an existing household) or "new" (own new household)
+    email: str | None = None         # needed for a new household (the user then signs in on their own)
+    login: str | None = None         # login name when a profile becomes an account (default: its shown name)
+    name: str | None = None          # name of the new household (optional)
+    send_mail: bool = True           # mail the sign-in details (new household)
+
+
+@router.post("/users/{user_id}/household")
+def api_move_user(user_id: int, body: MoveBody, request: Request, user: dict = Depends(auth.admin_user)):
+    u = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
+    if not u:
+        raise HTTPException(404, "Benutzer nicht gefunden")
+    if u["is_admin"]:
+        raise HTTPException(400, "Administratoren gehören immer zu Laterna Home – zuerst die Admin-Rechte entziehen")
+    if u.get("is_guest"):
+        raise HTTPException(400, "Der Gast gehört immer zu Laterna Home")
+    src, target = auth.household(u), body.target.strip()
+    if target == src or (target == "new" and auth.household_owner(u)):
+        raise HTTPException(400, "Der Benutzer ist schon in diesem Haushalt")
+    # an account that runs a household takes its profiles along
+    members = [m for m in db.q("SELECT * FROM users WHERE home_owner = ?", (user_id,))] if auth.household_owner(u) else []
+    moving_ids = {user_id} | {m["id"] for m in members}
+
+    if target == "new":
+        email = (body.email or u.get("email") or "").strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(400, "Für einen eigenen Haushalt braucht der Benutzer eine gültige E-Mail-Adresse")
+        if db.q1("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id != ?", (email, user_id)):
+            raise HTTPException(400, "Diese E-Mail-Adresse gehört schon einem anderen Benutzer")
+        if body.send_mail and not mail.configured():
+            raise HTTPException(400, "SMTP ist nicht konfiguriert (Einstellungen › E-Mail) – ohne Mail-Versand verschieben")
+        login = u["username"]
+        if u["is_managed"]:
+            login = (body.login or _display(u)).strip()[:80]
+            if not login:
+                raise HTTPException(400, "Bitte einen Anmeldenamen angeben")
+            names.ensure(login)
+            if db.q1("SELECT 1 FROM users WHERE lower(username) = lower(?) AND id != ?", (login, user_id)):
+                raise HTTPException(400, f"Der Anmeldename „{login}“ ist schon vergeben")
+        hh_name = (body.name or "").strip()[:60]
+        if hh_name:
+            names.ensure(hh_name)
+            if any(h["name"].lower() == hh_name.lower() for h in _household_list()):
+                raise HTTPException(400, "Einen Haushalt mit diesem Namen gibt es schon")
+        password = auth.generate_password() if u["is_managed"] else None
+        db.ex("UPDATE users SET home = 0, home_owner = NULL, is_managed = 0, email = ?, username = ?, full_name = ? WHERE id = ?",
+              (email, login, u.get("full_name") or (_display(u) if u["is_managed"] else None), user_id))
+        if password:  # a profile becomes an account: it signs in with its own password from now on
+            auth.set_password(user_id, password, must_change=True)
+        db.ex("DELETE FROM sessions WHERE user_id = ?", (user_id,))  # off the devices of the old household
+        if hh_name:
+            db.ex("INSERT INTO households(key, name) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name", (f"u{user_id}", hh_name))
+        mailed, error = False, None
+        if password and body.send_mail:
+            try:
+                _send_invitation(request, login, email, password, new_user=True)
+                mailed = True
+            except RuntimeError as e:
+                error = str(e)
+        events.record("user", f"{user['username']} hat {_display(u)} in einen eigenen Haushalt verschoben")
+        return {"ok": True, "household": f"u{user_id}", "login": login, "password": None if (mailed or not password) else password,
+                "mailed": mailed, "error": error}
+
+    if target == "main":
+        new_home, new_owner = 1, None
+    elif re.fullmatch(r"u\d+", target):
+        owner = db.q1("SELECT * FROM users WHERE id = ?", (int(target[1:]),))
+        if not owner or not auth.household_owner(owner):
+            raise HTTPException(404, "Diesen Haushalt gibt es nicht")
+        if owner["id"] in moving_ids:
+            raise HTTPException(400, "Ein Haushalt kann nicht in sich selbst verschoben werden")
+        new_home, new_owner = 0, owner["id"]
+    else:
+        raise HTTPException(400, "Unbekanntes Ziel")
+    # profile names must stay unique inside the target household
+    stay = [m for m in (auth.household_members({"home": 1}) if target == "main" else auth.household_members(owner)) if m["id"] not in moving_ids]
+    taken = {_display(m).lower() for m in stay}
+    clash = [_display(m) for m in [u, *members] if _display(m).lower() in taken]
+    if clash:
+        raise HTTPException(400, f"Im Ziel-Haushalt gibt es schon ein Profil namens „{clash[0]}“ – bitte vorher umbenennen")
+    for m in [u, *members]:
+        db.ex("UPDATE users SET home = ?, home_owner = ? WHERE id = ?", (new_home, new_owner, m["id"]))
+    if members or not u["is_managed"]:
+        pass  # the account keeps signing in with its own password; its profiles stay on its devices
+    else:
+        db.ex("DELETE FROM sessions WHERE user_id = ?", (user_id,))  # a profile leaves the devices of the old household
+    if src.startswith("u") and src == f"u{user_id}":
+        db.ex("DELETE FROM households WHERE key = ?", (src,))  # that household no longer exists
+    events.record("user", f"{user['username']} hat {_display(u)}" + (f" (mit {len(members)} Profil(en))" if members else "") +
+                  f" nach „{auth.household_name(target)}“ verschoben")
+    return {"ok": True, "household": target, "moved": len(moving_ids)}
 
 
 class AppPasswordBody(BaseModel):

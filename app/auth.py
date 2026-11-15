@@ -201,6 +201,19 @@ def household_owner(user: dict) -> bool:
     return not (user.get("is_admin") or user.get("home") or user.get("is_managed") or user.get("is_guest") or user.get("home_owner"))
 
 
+def household_name(key: str, owner_name: str | None = None) -> str:
+    """Name of a household: the one given in the settings, else "Laterna Home" / "Haushalt von <owner>"."""
+    row = db.q1("SELECT name FROM households WHERE key = ?", (key,))
+    if row and row["name"]:
+        return row["name"]
+    if key == "main":
+        return "Laterna Home"
+    if owner_name is None:
+        o = db.q1("SELECT username, full_name FROM users WHERE id = ?", (int(key[1:]),))
+        owner_name = (o["full_name"] or o["username"]) if o else "?"
+    return f"Haushalt von {owner_name}"
+
+
 def household_members(user: dict) -> list[dict]:
     hh = household(user)
     if hh == "main":

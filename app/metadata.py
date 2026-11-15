@@ -739,6 +739,11 @@ def fetch_show(client: httpx.Client, show: dict) -> bool:
         # the still belongs to the TMDB episode: fetch it again when the file now maps to another one
         # (first run of the title mapping: only for files it moved, not for every episode of the show)
         moved = ex.get("tmdb_ep") != e.get("id") and (ex.get("tmdb_ep") is not None or ep.get("_remap"))
+        part = bool(e.get("_part"))
+        if part != bool(ex.get("part_img")):  # became (or stopped being) one part of a shared TMDB episode: own picture
+            moved = True
+            ex["part_img"] = part
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), ep["id"]))
         if not ep.get("has_backdrop") or moved:
             if moved:
                 delete_images(ep["id"])
@@ -921,8 +926,37 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                         out["sonarr"] += 1
                         out["ok"] += 1
             if e:
-                out["episodes"].append((ep, e, name or e.get("name") or ep["title"]))
+                out["episodes"].append((ep, e, name or e.get("name") or ep["title"], sv))
+    out["episodes"] = _split_shared_parts(out["episodes"])
     return out
+
+
+PART_SUFFIX_RE = re.compile(r"\s*(?:[-–—,:]\s*)?(?:\((?:teil|part)?\s*(?:\d+|[ivx]+)\)|\b(?:teil|part)\s*(?:\d+|[ivx]+)|\b[ivx]+)\s*$", re.IGNORECASE)
+
+
+def _split_shared_parts(entries: list) -> list:
+    """TMDB keeps a multi-part story as ONE episode where TheTVDB/Sonarr have one file per part (Kampfstern Galactica:
+    "Saga of a Star World" 1-3 = one TMDB episode). Then every part got the same still, overview and often the same
+    title. Each part keeps TMDB's text but gets its own picture (TheTVDB's screenshot via Sonarr, else a frame of its
+    own file) and, where the titles do not tell the parts apart, "<Titel> (Teil n)"."""
+    groups: dict = {}
+    for i, (ep, e, name, _sv) in enumerate(entries):
+        if not str(e.get("id", "")).startswith("sonarr:"):
+            groups.setdefault((ep.get("parent_id"), e.get("id")), []).append(i)
+    res = [(ep, e, name) for ep, e, name, _sv in entries]
+    for idx in groups.values():
+        if len(idx) < 2:
+            continue
+        idx.sort(key=lambda i: entries[i][0]["episode_number"])
+        names = [entries[i][2] for i in idx]
+        base = PART_SUFFIX_RE.sub("", entries[idx[0]][1].get("name") or names[0]).strip() or names[0]
+        # same title twice, or only "(1)"/"Teil 2"/"II" set them apart: number them uniformly; real story titles stay
+        relabel = len(set(names)) < len(names) or all(PART_SUFFIX_RE.sub("", x).strip() == base for x in names)
+        for n, i in enumerate(idx, 1):
+            ep, e, name, sv = entries[i]
+            still = (sv or {}).get("still_url")
+            res[i] = (ep, {**e, "still_url": still, "still_path": None, "_part": True}, f"{base} (Teil {n})" if relabel else name)
+    return res
 
 
 PART1_RE = re.compile(r"(?:\(1\)|\bteil 1\b|\bpart 1\b|\bpart one\b)\s*$", re.IGNORECASE)

@@ -237,7 +237,7 @@ def api_admin_avatars(user: dict = Depends(auth.admin_user)):
         ups = sorted(d.glob("*.jpg"), reverse=True) if d.exists() else []
         hh = auth.household(u)
         out.append({"id": u["id"], "name": u["full_name"] or u["username"], "is_managed": bool(u["is_managed"]),
-                    "household": "Laterna Home" if hh == "main" else f"Haushalt von {names.get(int(hh[1:]), '?')}",
+                    "household": auth.household_name(hh, None if hh == "main" else names.get(int(hh[1:]), "?")),
                     "current": f"/api/users/{u['id']}/avatar?v={u['has_avatar']}" if cur.exists() else None,
                     "current_size": cur.stat().st_size if cur.exists() else 0,
                     "uploads": [{"name": p.name, "url": f"/api/admin/avatars/{u['id']}/uploads/{p.name}", "size": p.stat().st_size} for p in ups]})
@@ -624,7 +624,7 @@ def api_admin_devices(user: dict = Depends(auth.admin_user)):
     for r in _sessions([u["id"] for u in users]):
         d = _device(r, user.get("_session"), tvl, latest, tvv, watching)
         h = hh.get(r["user_id"], "main")
-        d["household"] = "Laterna Home" if h == "main" else f"Haushalt von {names.get(int(h[1:]), '?')}"
+        d["household"] = auth.household_name(h, None if h == "main" else names.get(int(h[1:]), "?"))
         out.append(d)
     return out
 
@@ -1130,6 +1130,7 @@ def api_users_access(user: dict = Depends(auth.admin_user)):
     # which household each account belongs to, so the admin sees whose profiles these are
     return [{**_public(u), "allowed_libraries": json.loads(u["allowed_libraries"]) if u["allowed_libraries"] else None,
              "household": auth.household(u), "household_owner_name": None if auth.household(u) == "main" else names.get(int(auth.household(u)[1:])),
+             "household_name": auth.household_name(auth.household(u), None if auth.household(u) == "main" else names.get(int(auth.household(u)[1:]), "?")),
              "owner": auth.household_owner(u), "history_visibility": (json.loads(u["prefs"] or "{}").get("history_visibility") or "private")} for u in rows]
 
 
