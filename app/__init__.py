@@ -1,2 +1,2 @@
 """Laterna - self-hosted media server."""
-__version__ = "0.73.0"
+__version__ = "0.73.1"
