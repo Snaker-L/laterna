@@ -691,3 +691,35 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 .skin-netflix .hero.focus .hb { background: #fff; color: #000; }
 .skin-prime .hk { display: none; }
 .skin-prime .page > .hero .htext p, .skin-joyn .page > .hero .htext p { max-height: 76px; }
+
+/* ---- 1.45.0 (2026-11-15) ---- */
+/* audio-language flags on the episode pictures (like on the posters) */
+.ep .th .flags { position: absolute; left: 8px; bottom: 14px; }
+.ep .th .flags .flag { width: 36px; height: 24px; margin-right: 5px; vertical-align: middle; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.ep .th .flags .flagmore { font-size: 20px; font-weight: bold; color: #fff; background: rgba(0,0,0,.65); padding: 1px 6px; border-radius: 4px; vertical-align: middle; }
+/* "Von diesem Gerät abmelden" is purple, also with the focus on it (user wish) */
+.btn.logout { background: #6c5ce7; color: #fff; }
+.btn.logout.focus { background: #8f84ff; color: #fff; box-shadow: 0 0 0 5px #fff !important; }
+/* while jumping (and after it, until Play) the chips stay visible below the bar */
+.pl.scrub .chips { display: block; visibility: visible; }
+/* "Als Nächstes" card in the credits: narrower and smaller */
+.pnext { width: 640px; }
+.pnext .ncbox { width: 640px; min-height: 0; padding: 16px 20px; gap: 20px; border-radius: 18px; }
+.pnext .ncthumb { width: 192px; height: 108px; }
+.pnext .ncthumb i { width: 60px; height: 60px; }
+.pnext .ncthumb i svg { width: 30px; height: 30px; margin-top: 15px; }
+.pnext .ncring { width: 84px; height: 84px; margin: -42px 0 0 -42px; }
+.pnext .nchead { height: 46px; margin-bottom: 8px; }
+.pnext .nchead .nclabel { font-size: 21px; line-height: 46px; letter-spacing: 2px; }
+.pnext .ncclose { font-size: 20px; padding: 8px 20px; line-height: 28px; }
+.pnext .nctext { gap: 4px; }
+.pnext small { font-size: 20px; } .pnext b { font-size: 26px; } .pnext span { font-size: 20px; }
+.pnext .fsk { font-size: 18px; }
+/* "Schaust du noch?": large in the middle of the screen with "Weiterschauen" / "Abbrechen" */
+.stillask { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 20; background: rgba(0,0,0,.72); text-align: center; color: #fff; }
+.stillask .sabox { position: absolute; left: 50%; top: 50%; width: 1000px; margin-left: -500px; -webkit-transform: translateY(-50%); transform: translateY(-50%); }
+.stillask h2 { font-size: 72px; font-weight: bold; margin: 0 0 20px; text-shadow: 0 2px 10px #000; }
+.stillask p { font-size: 32px; color: #ddd; margin: 0 0 40px; line-height: 1.4; }
+.stillask .sapic { width: 480px; height: 270px; margin: 0 auto 40px; border-radius: 16px; background: #333 center/cover no-repeat; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.stillask .btn { font-size: 34px; padding: 20px 60px; margin: 0 20px; }
+.stillask .btn.focus { background: #fff; color: #111; }

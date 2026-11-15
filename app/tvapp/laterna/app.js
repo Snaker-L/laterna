@@ -537,11 +537,15 @@
     if (MT) endManage();
     render("home", side("home") + '<div class="page pad" style="position:absolute;left:0;right:0;top:0"><div class="msgbox">Lade…</div></div>', null, {focus: ".mi"});
     // refresh the library list each time, so added/removed libraries show up without restarting the app
-    api("GET", "/libraries", null, function (e0, l) {
+    // ... and the libraries this profile switched off (Einstellungen in the browser), so every device shows the same menu
+    api("GET", "/me/prefs", null, function (ep, pr) { api("GET", "/libraries", null, function (e0, l) {
       if (!l || !screen) return;
-      var changed = l.length !== libs.length; libs = l;
+      var ids = function (a) { var o = []; for (var q = 0; q < a.length; q++) o.push(a[q].id); return o.join(","); };
+      var hid = pr ? (pr.hidden_nav || []).join(",") : null;
+      var changed = ids(l) !== ids(libs) || (hid != null && hid !== (PREFS.hidden_nav || []).join(",")); libs = l;
+      if (hid != null) PREFS.hidden_nav = pr.hidden_nav || [];
       if (changed) { var old = screen.querySelector(".side"); var box = document.createElement("div"); box.innerHTML = side("home"); if (old && box.firstChild) { var keep = focused && focused.getAttribute("data-id"); old.parentNode.replaceChild(box.firstChild, old); if (keep) { var f = screen.querySelector('[data-id="' + keep + '"]'); if (f) setFocus(f); } } }
-    });
+    }); });
     api("GET", "/home", null, function (err, d) {
       if (err) return msg(err);
       var sk = skinOf(PREFS.layout);
@@ -643,7 +647,7 @@
           '<span class="btn f" data-id="i-tileorder" data-tileorder="1">Sender &amp; Studios</span>' +
           '<span class="btn f" data-id="i-layout" data-layout="1">Layout &amp; Design</span>' +
           (canUpd ? '<span class="btn primary f" data-id="i-upd" data-upd="1">Jetzt auf ' + esc(latest) + ' aktualisieren</span>' : "") +
-          '<span class="btn f" data-id="i-logout" data-logout="1">Von diesem Gerät abmelden</span></div>';
+          '<span class="btn logout f" data-id="i-logout" data-logout="1">Von diesem Gerät abmelden</span></div>';
       });
     });
   };
@@ -1137,8 +1141,9 @@
       var h = "";
       for (var i = 0; i < eps.length; i++) {
         var e = eps[i], p = e.progress, pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
-        h += '<div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' +
-          (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + e.episode_number + ". " + esc(e.title) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
+        var end = Number(e.episode_end), episodeNumber = end > e.episode_number ? e.episode_number + "–" + end : e.episode_number;
+        h += '<div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' + flagsHtml(e.audio_langs) +
+          (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + episodeNumber + ". " + esc(e.title) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
           "</span><p>" + esc(e.overview || "") + "</p></div></div>";
       }
       $("eps").innerHTML = h;
@@ -1551,12 +1556,19 @@
     var n = P.next; P.skip = null; report(true);
     replace("play", {id: n.id});
   }
+  // big question in the middle of the screen (user wish 2026-11-15): "Weiterschauen" starts the next episode, "Abbrechen" leaves
   function stillWatching() {
-    var card = $("pnext"); if (!card) return back();
+    var pl = $("pl"); if (!pl || !P.next) { stopPlayer(); return back(); }
     try { if (av) av.pause(); else if ($("vid")) $("vid").pause(); } catch (e) {}
-    P.paused = true; P.cardClosed = true; P.still = true;
-    card.innerHTML = nextCardHtml(P.next, "SCHAUST DU NOCH?"); card.style.display = "block"; if ($("pskip")) $("pskip").style.display = "none";
-    P.skip = {next: true, label: "still"}; P.osd = true; setMode(); setFocus(card.querySelector('[data-c="nextnow"]'));
+    P.paused = true; P.cardClosed = true; P.still = true; P.skip = null;
+    if ($("pnext")) $("pnext").style.display = "none"; if ($("pskip")) $("pskip").style.display = "none";
+    var n = P.next, show = P.item && P.item.show ? P.item.show.title : "";
+    var box = document.createElement("div"); box.id = "pstill"; box.className = "stillask";
+    box.innerHTML = '<div class="sabox"><h2>Schaust du noch?</h2><div class="sapic" style="' + bg(n.backdrop_url || n.thumb_url) + '"></div>' +
+      "<p>Als Nächstes: " + (show ? esc(show) + " · " : "") + "S" + n.season_number + ":F" + n.episode_number + " " + esc(n.title || "") + "</p>" +
+      '<span class="btn primary f" data-id="c-stillgo" data-c="stillgo">Weiterschauen</span><span class="btn f" data-id="c-stillno" data-c="stillno">Abbrechen</span></div>';
+    pl.appendChild(box);
+    P.osd = false; setMode(); setFocus(box.querySelector('[data-c="stillgo"]'));
   }
   function closeNextCard() {
     if (!P) return;
@@ -1806,6 +1818,8 @@
     if (c === "skip") return doSkip();
     if (c === "nextnow") return playNext(false);
     if (c === "nextclose") return closeNextCard();
+    if (c === "stillgo") return playNext(false);
+    if (c === "stillno") { stopPlayer(); return back(); }
     if (c === "pp" || c === "tl") return togglePause();
     if (c === "back") { stopPlayer(); return back(); }
     if (c === "restart") { P.seekTarget = 0; return doSeek(0, true); }
@@ -1858,6 +1872,14 @@
     var k = ev.keyCode, name = stack.length ? stack[stack.length - 1].name : "";
     AUTO_CHAIN = 0;  // someone is there: the "Schaust du noch?" count starts again
     if (name === "play" && P) {
+      if (P.still) {  // "Schaust du noch?": only its two buttons; Return = Abbrechen
+        ev.preventDefault();
+        if (k === K.BACK || k === K.ESC || k === K.STOP) { stopPlayer(); return back(); }
+        if (k === K.LEFT || k === K.RIGHT) { var sb = screen.querySelectorAll("#pstill .f"); if (sb.length > 1) setFocus(sb[k === K.LEFT ? 0 : 1]); return; }
+        if (k === K.OK) return onOk();
+        if (k === K.PLAY || k === K.PLAYPAUSE) return playNext(false);
+        return;
+      }
       if (P.menu) {  // a drop-down menu is open: up/down/OK inside it, Back closes it, nothing leaks to the player
         ev.preventDefault();
         if (k === K.BACK || k === K.ESC) return closeMenu();

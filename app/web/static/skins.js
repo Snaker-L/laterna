@@ -152,6 +152,7 @@
     return `<a class="sktile ${wide ? "wide" : "tall"} ${isNew ? "isnew" : ""} ${p ? "hasbar" : ""}" href="${opts.play ? playLink(it) : link(it)}" data-id="${it.id}">
       <div class="sktimg">${img ? `<img src="${h(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
         ${!img || wide ? `<span class="sktname">${h(title)}${it.type === "episode" ? `<small>${h(sub)}</small>` : ""}</span>` : ""}
+        ${typeof flagsHtml === "function" && ["movie", "show", "season", "episode", "video"].includes(it.type) ? flagsHtml(it.audio_langs) : ""}
         ${isNew ? `<i class="sknew">${KIND === "netflix" ? "Neu hinzugefügt" : "Neu"}</i>` : ""}
         ${it.unwatched_count ? `<i class="skcount">${it.unwatched_count}</i>` : ""}
         ${p ? `<i class="skbar"><b style="width:${p}%"></b></i>` : ""}</div>${caption}</a>`;
