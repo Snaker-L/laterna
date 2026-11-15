@@ -45,12 +45,14 @@
 
   // ------------------------------------------------------------ focus engine (spatial navigation with the arrow keys)
   function focusables() { var all = screen ? screen.querySelectorAll(".f") : [], out = []; for (var i = 0; i < all.length; i++) if (all[i].offsetWidth || all[i].offsetHeight) out.push(all[i]); return out; }
-  function setFocus(el) {
+  // quiet: the focus only waits in the menu while a page loads (e.g. back from a film) - the menu stays folded;
+  // it unfolds only when the user moves into it (user wish 2026-11-15)
+  function setFocus(el, quiet) {
     if (!el) return;
     if (focused && focused !== el) focused.className = focused.className.replace(/\s*\bfocus\b/g, "");
     focused = el;
     if (!/\bfocus\b/.test(el.className)) el.className += " focus";
-    document.body.className = inSide(el) ? "menu-open" : "";  // the side menu unfolds while it has the focus
+    document.body.className = inSide(el) && !quiet ? "menu-open" : "";  // the side menu unfolds while it has the focus
     if (el.tagName === "INPUT") { try { el.focus(); } catch (e) {} } else if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
     keepVisible(el);
     if (el.getAttribute("data-onfocus")) handlers[el.getAttribute("data-onfocus")](el);
@@ -160,7 +162,7 @@
     var want = null;
     try { want = opts && opts.focus ? screen.querySelector(opts.focus) : null; } catch (e) { dlog("Fokus-Selektor ungültig: " + opts.focus); }
     if (!want && cur && cur.focusId) want = screen.querySelector('[data-id="' + cur.focusId + '"]');
-    setFocus(want || focusables()[0]);
+    setFocus(want || focusables()[0], true);
   }
   function go(name, args) { if (stack.length && focused) stack[stack.length - 1].focusId = focused.getAttribute("data-id"); stack.push({name: name, args: args || {}}); screens[name](args || {}); }
   function replace(name, args) { stack.pop(); go(name, args); }
