@@ -842,7 +842,15 @@ def _with_progress(items: list[dict], user_id: int) -> list[dict]:
     ids = [i["id"] for i in items]
     rows = db.q(f"SELECT * FROM progress WHERE user_id = ? AND item_id IN ({','.join('?' * len(ids))})", (user_id, *ids))
     prog = {r["item_id"]: r for r in rows}
+    episode_ids = [i["id"] for i in items if i.get("type") == "episode"]
+    if episode_ids:
+        ends = db.q(f"SELECT id, CASE WHEN json_valid(extra) THEN json_extract(extra, '$.episode_end') END AS episode_end FROM items WHERE id IN ({','.join('?' * len(episode_ids))})", tuple(episode_ids))
+        episode_ends = {r["id"]: r["episode_end"] for r in ends}
+    else:
+        episode_ends = {}
     for i in items:
+        if i.get("type") == "episode":
+            i["episode_end"] = episode_ends.get(i["id"])
         p = prog.get(i["id"])
         i["progress"] = {"position": p["position"], "watched": bool(p["watched"])} if p else None
         i["poster_url"] = f"/api/items/{i['id']}/image/poster?v={i['has_poster']}" if i.get("has_poster") else None
@@ -2175,7 +2183,7 @@ def api_studio(name: str, user: dict = Depends(auth.current_user)):
 @router.get("/home")
 def api_home(user: dict = Depends(auth.current_user)):
     uid = user["id"]
-    continue_watching = db.q(f"""SELECT {ITEM_COLS_I} FROM items i JOIN progress p ON p.item_id = i.id
+    continue_watching = db.q(f"""SELECT {ITEM_COLS_I}, p.updated_at AS last_seen FROM items i JOIN progress p ON p.item_id = i.id
         WHERE p.user_id = ? AND p.watched = 0 AND p.position > 30 AND i.missing = 0 AND p.updated_at > ?{_acl(user, "i")[0]}
         ORDER BY p.updated_at DESC LIMIT ?""", (uid, db.now() - serverconf.get("continue_weeks") * 7 * 86400, *_acl(user, "i")[1], serverconf.get("continue_max")))
     for c in continue_watching:
@@ -2185,7 +2193,7 @@ def api_home(user: dict = Depends(auth.current_user)):
             c["show"] = show
     # next up: shows where last watched episode has a successor
     next_up = []
-    for row in db.q("""SELECT i.id FROM progress p JOIN items i ON i.id = p.item_id WHERE p.user_id = ? AND i.type = 'episode' AND p.watched = 1
+    for row in db.q("""SELECT i.id, p.updated_at FROM progress p JOIN items i ON i.id = p.item_id WHERE p.user_id = ? AND i.type = 'episode' AND p.watched = 1
                        ORDER BY p.updated_at DESC LIMIT 30""", (uid,)):
         nxt = api_next_episode(row["id"], user)
         if nxt and not db.q1("SELECT 1 FROM progress WHERE user_id = ? AND item_id = ? AND watched = 1", (uid, nxt["id"])):
@@ -2195,6 +2203,7 @@ def api_home(user: dict = Depends(auth.current_user)):
             season = db.q1("SELECT parent_id FROM items WHERE id = ?", (full["parent_id"],))
             full["show"] = db.q1("SELECT id, title, has_poster FROM items WHERE id = ?", (season["parent_id"],))
             if full["show"]["id"] not in {n["show"]["id"] for n in next_up}:
+                full["last_seen"] = row["updated_at"]  # when the previous episode was finished: places it in "Weiterschauen"
                 next_up.append(full)
     recent_movies = db.q(f"SELECT {ITEM_COLS} FROM items WHERE type = 'movie' AND missing = 0 ORDER BY added_at DESC LIMIT 20")
     recent_episodes = db.q(f"SELECT {ITEM_COLS} FROM items WHERE type = 'episode' AND missing = 0 ORDER BY added_at DESC LIMIT 20")
@@ -2235,6 +2244,8 @@ def api_home(user: dict = Depends(auth.current_user)):
     cw_shows = {(c.get("show") or {}).get("id") for c in continue_watching if c.get("show")}
     cw_ids = {c["id"] for c in continue_watching}
     merged = list(continue_watching) + [n for n in next_up[:20] if n["id"] not in cw_ids and (n.get("show") or {}).get("id") not in cw_shows]
+    # the most recently watched first - also a show whose last episode was just finished (user request 2026-11-15)
+    merged.sort(key=lambda x: x.get("last_seen") or 0, reverse=True)
     return {
         "hero": hero,
         "recommended": _with_progress(_recommended(user, uid), uid),

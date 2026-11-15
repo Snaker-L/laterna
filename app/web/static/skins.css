@@ -508,3 +508,8 @@ html:has(body.skin-netflix){background:#141414}html:has(body.skin-disney){backgr
 /* ============================================================ preview inside the settings (iframe): look only */
 .skinpreview{pointer-events:none;overflow:hidden}
 .skinpreview .splash,.skinpreview #usermenu,.skinpreview .skpop{display:none!important}
+/* 2026-11-15: audio-language flags on the tiles of the streaming layouts too */
+.sktimg .flags{position:absolute;left:.45em;bottom:.6em;display:flex;gap:3px;align-items:center;z-index:2;pointer-events:none}
+.sktimg .flags .flag{width:1.35em;height:.9em;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.5)}
+.sktimg .flags .flagmore{font-size:.62rem;font-weight:700;color:#fff;background:rgba(0,0,0,.65);padding:0 .3em;border-radius:3px;line-height:1.5}
+.sktile.hasbar .sktimg .flags{bottom:1em}

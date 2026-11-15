@@ -638,7 +638,7 @@ APPS = {
 
 # Version of the TV app itself, independent of the server: raise it only when tvapp/ changes,
 # so TVs are not updated after every server release.
-TVAPP_VERSION = "1.44.1"
+TVAPP_VERSION = "1.45.0"
 
 
 def build_app(app_key: str, server_url: str, space: str = "home") -> tuple[bytes, dict]:

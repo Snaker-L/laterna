@@ -714,12 +714,17 @@ function bindAccount() {
   if (b) b.onclick = async () => { try { await api("/auth/password", {method: "POST", body: {password: $("#mypw").value}}); alert("Passwort geändert"); } catch (e) { alert(e.message); } };
 }
 
+function episodeNumberLabel(episode) {
+  const end = Number(episode.episode_end);
+  return end > episode.episode_number ? `${episode.episode_number}–${end}` : episode.episode_number;
+}
+
 function episodeList(eps) {
   return `<div class="eplist">${eps.map(e => {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
       <div class="thumb">${artwork(e, true)}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="body"><div><span class="num">${e.episode_number}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
+      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
   }).join("")}</div>`;
 }
 
