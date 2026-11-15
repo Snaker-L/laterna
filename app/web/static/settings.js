@@ -411,13 +411,13 @@
   SECTIONS.home = async el => {
     const own = LATERNA.user.household_owner;  // account outside Laterna Home with a household of its own
     if (!own && !LATERNA.user.in_home && !admin()) { el.innerHTML = `<p>Du bist kein Mitglied von Laterna Home. Der Administrator kann dich unter Einstellungen › Benutzer aufnehmen.</p>`; return; }
-    const users = await api("/home/users"), canCreate = admin() || own, libs = canCreate ? await api(admin() ? "/libraries?all=1" : "/libraries") : [];
+    const [users, mine] = await Promise.all([api("/home/users"), api("/households/mine").catch(() => null)]), canCreate = admin() || own, libs = canCreate ? await api(admin() ? "/libraries?all=1" : "/libraries") : [];
     const guest = users.find(u => u.is_guest);
     const intro = own
       ? `<p>Dein eigener Haushalt: Lege Profile an, zum Beispiel für deine Kinder. Nur du siehst diese Profile und kannst zu ihnen wechseln, auch am Fernseher bei „Wer schaut?“. Mediatheken, Altersfreigabe und PIN bestimmst du selbst. Ein Profil bekommt nie mehr als dein eigenes Konto.</p>`
       : `<p>Laterna Home erlaubt das schnelle Umschalten zwischen den Benutzern deines Haushalts. Erstelle „verwaltete Benutzer“ für Kinder oder Mitbewohner: Sie brauchen weder E-Mail noch Passwort, optional schützt eine 4-stellige PIN. Zugriffsberechtigungen kannst du pro Benutzer festlegen.</p>`;
     el.innerHTML = `${intro}
-      <div class="homebox"><div class="homehead"><b>${own ? "Mein Haushalt" : "Mein Laterna Home"}</b>${canCreate ? `<span><button id="addmanaged">${own ? "Profil erstellen" : "Verwalteten (Mit)benutzer erstellen"}</button>${admin() ? ` <button id="guest">${guest ? "Gast deaktivieren" : "Gast aktivieren"}</button>` : ""}</span>` : ""}</div>
+      <div class="homebox"><div class="homehead"><b>${mine ? `${own ? "👤" : "🏠"} ${esc(mine.name)}` : own ? "Mein Haushalt" : "Mein Laterna Home"}${mine && mine.can_rename ? ` <button class="iconbtn" id="hhren" title="Haushalt umbenennen">${ICON.pencil}</button>` : ""}</b>${canCreate ? `<span><button id="addmanaged">${own ? "Profil erstellen" : "Verwalteten (Mit)benutzer erstellen"}</button>${admin() ? ` <button id="guest">${guest ? "Gast deaktivieren" : "Gast aktivieren"}</button>` : ""}</span>` : ""}</div>
       ${users.map(u => `<div class="homeuser">${u.can_manage || u.id === LATERNA.user.id ? `<button class="avwrap" data-av="${u.id}" title="Profilbild ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<i class="avedit">✎</i></button>` : avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<b>${esc(u.display_name)}</b>
         <span class="muted">${u.is_admin ? "👑 Laterna Home Admin" : u.is_guest ? "Gast" : u.is_managed ? (own ? "Profil" : "Verwalteter Benutzer") : own ? "👑 Du" : "Mitglied"}</span>
         <span>${u.has_pin ? "<span class='ok'>🔒 PIN erforderlich</span>" : "<span class='muted'>ohne PIN</span>"}${ageLabel(u) ? `<br><span class="hint">🔞 ${esc(ageLabel(u))}</span>` : ""}</span>
@@ -468,6 +468,7 @@
       };
     };
     if (admin()) $("#guest", el).onclick = async () => { await api(`/home/guest?enable=${!guest}`, {method: "POST"}); SECTIONS.home(el); };
+    if ($("#hhren", el)) $("#hhren", el).onclick = () => renameHousehold(mine.key, mine.name, () => SECTIONS.home(el));
     el.querySelectorAll("[data-pin]").forEach(b => b.onclick = async () => { const p = prompt("Neue PIN (4 Ziffern, leer = entfernen):"); if (p === null) return;
       try { await api(`/home/managed/${b.dataset.pin}`, {method: "PUT", body: {pin: p}}); SECTIONS.home(el); } catch (e) { alert(e.message); } });
     el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => profileDialog(users.find(u => u.id === +b.dataset.acc), libs, () => SECTIONS.home(el)));
@@ -552,11 +553,11 @@
     const [users, libs] = await Promise.all([api("/users/access"), api("/libraries?all=1")]);
     // Laterna Home first, then one block per outside account with its profiles
     const groups = [];
-    for (const u of users) { let g = groups.find(x => x.key === u.household); if (!g) groups.push(g = {key: u.household, owner: u.household_owner_name, users: []}); g.users.push(u); }
+    for (const u of users) { let g = groups.find(x => x.key === u.household); if (!g) groups.push(g = {key: u.household, owner: u.household_owner_name, name: u.household_name, users: []}); g.users.push(u); }
     groups.sort((a, b) => (b.key === "main") - (a.key === "main") || String(a.owner).localeCompare(String(b.owner)));
     groups.forEach(g => g.users.sort((a, b) => b.is_admin - a.is_admin || b.owner - a.owner || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)));
     el.innerHTML = `<p class="hint">Lege fest, welche Mediatheken jeder Benutzer sieht und bis zu welcher Altersfreigabe. Administratoren haben keine Altersgrenze, können Mediatheken aber für sich ausblenden.</p><table><tr><th>Benutzer</th>${libs.map(l => `<th>${libIcon(l.type)} ${esc(l.name)}</th>`).join("")}<th>Altersfreigabe</th><th></th></tr>
-      ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? `🏠 Laterna Home (dein Haushalt)` : `👤 Haushalt von ${esc(g.owner || "?")}`}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}${u.is_admin ? " 👑" : ""}
+      ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? `🏠 ${esc(g.name || "Laterna Home")} (dein Haushalt)` : `👤 ${esc(g.name || "Haushalt von " + (g.owner || "?"))}`}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}${u.is_admin ? " 👑" : ""}
         <br><span class="hint">${u.is_admin ? "Admin" : u.is_guest ? "Gast" : u.owner ? "führt diesen Haushalt" : u.is_managed ? (g.key === "main" ? "Verwalteter Benutzer" : "Profil von " + esc(g.owner || "?")) : "Mitglied"}</span></td>${libs.map(l => `<td>${u.is_admin || !u.allowed_libraries || u.allowed_libraries.includes(l.id) ? "<span class='ok'>✓</span>" : "<span class='muted'>–</span>"}</td>`).join("")}
       <td>${u.is_admin ? "<span class='muted'>alle</span>" : esc(ageLabel(u) || "alle")}</td>
       <td>${u.is_admin ? "" : `<button data-acc="${u.id}">Bearbeiten</button>`}</td></tr>`).join("")).join("")}</table>`;
@@ -1529,16 +1530,24 @@
   };
 
   SECTIONS.benutzer = async el => {
-    const [users, st] = await Promise.all([api("/users/access"), api("/settings")]);
+    const [users, st, hhs] = await Promise.all([api("/users/access"), api("/settings"), api("/households")]);
+    const byId = Object.fromEntries(users.map(u => [u.id, u]));
+    // one block per household: Laterna Home first, then the others by name (user wish 2026-11-15: better structure)
+    const role = (u, h) => u.is_admin ? "👑 Admin" : u.is_guest ? "Gast" : h.key !== "main" && u.id === h.owner_id ? "👑 führt den Haushalt" : u.is_managed ? "Profil" : "Konto";
+    const userRow = (u, h) => `<tr><td style="padding-left:1.2em">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})} <span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span> <button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button><br><span class="hint">${role(u, h)}</span></td>
+        <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
+        <td>${u.is_managed ? "<span class='muted'>Profil</span>" : `<label style="margin:0;color:inherit"><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? "checked" : ""} ${u.id === LATERNA.user.id ? "disabled" : ""} style="min-width:0;width:auto"> Admin</label>`}</td>
+        <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
+        <td class="uacts">${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_admin || u.is_guest ? "" : `<button data-move="${u.id}" title="In einen anderen oder einen neuen eigenen Haushalt verschieben – alle Daten bleiben">⇄ Haushalt</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
+        ${u.id !== LATERNA.user.id ? `<button class="danger" data-del="${u.id}" title="Benutzer löschen">✕</button>` : ""}</td></tr>`;
+    const hhHead = h => `<tr class="hhhead"><td colspan="5"><span class="hhname">${h.key === "main" ? "🏠" : "👤"} <b data-hhname="${esc(h.key)}">${esc(h.name)}</b></span> <button class="iconbtn" data-hhrename="${esc(h.key)}" title="Haushalt umbenennen">${ICON.pencil}</button>
+        <span class="hint hhsub">${h.key === "main" ? "Haushalt des Servers, geführt von den Admins" : "geführt von " + esc(h.owner_name || "?")}${h.custom_name && h.key !== "main" ? "" : ""} · ${h.members.length} ${h.members.length === 1 ? "Mitglied" : "Mitglieder"}</span></td></tr>`;
     el.innerHTML = `<div class="row"><input id="nu" placeholder="Benutzername" style="min-width:160px"><input id="nm" type="email" placeholder="E-Mail" style="min-width:220px"><input id="np" type="password" placeholder="Passwort (leer = generieren)" autocomplete="new-password">
       <label style="margin:0;color:inherit"><input type="checkbox" id="na" style="min-width:0;width:auto"> Admin</label><label style="margin:0;color:inherit"><input type="checkbox" id="ns" style="min-width:0;width:auto" ${st.mail_configured ? "checked" : "disabled"}> Zugangsdaten per Mail</label>
       <button class="primary" id="adduser">Anlegen</button></div>
-      <table><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${users.map(u => `<tr><td>${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})} <span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span> <button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button></td>
-        <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
-        <td>${u.is_managed ? (u.is_guest ? "Gast" : u.household_owner_name ? `Profil von ${esc(u.household_owner_name)}` : "Verwaltet") : `<label style="margin:0;color:inherit"><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? "checked" : ""} ${u.id === LATERNA.user.id ? "disabled" : ""} style="min-width:0;width:auto"> Admin</label>`}</td>
-        <td>${[u.home ? "Home" : "", u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ")}</td>
-        <td>${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
-        ${u.id !== LATERNA.user.id ? `<button class="danger" data-del="${u.id}">✕</button>` : ""}</td></tr>`).join("")}</table>
+      <p class="hint">Neue Konten ohne Admin-Rechte bekommen einen eigenen Haushalt. Mit „⇄ Haushalt“ verschiebst du Konten und Profile zwischen den Haushalten oder in einen neuen eigenen – Verlauf, Fortschritt, Bewertungen, Merkliste und Profilbild bleiben erhalten.</p>
+      <div class="tablewrap"><table class="usertable"><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${hhs.map(h => hhHead(h) + h.members.map(id => byId[id]).filter(Boolean)
+        .sort((a, b) => b.is_admin - a.is_admin || (b.id === h.owner_id) - (a.id === h.owner_id) || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)).map(u => userRow(u, h)).join("")).join("")}</table></div>
       <h3 class="fhead" style="margin-top:1.6em">Namensfilter</h3>
       <p class="hint">Namen mit NS-Bezug, Beleidigungen und Ähnliches lehnt Laterna beim Anlegen und Umbenennen ab, auch bei Profilen und am Fernseher. Hier kannst du weitere Begriffe sperren; jeder lässt sich einzeln wieder entfernen.</p>
       <div class="tsug" id="bnlist"></div>
@@ -1585,7 +1594,54 @@
     });
     el.querySelectorAll("[data-pw]").forEach(b => b.onclick = async () => { const pw = prompt("Neues Passwort (muss beim nächsten Login geändert werden):"); if (pw) { try { await api(`/users/${b.dataset.pw}/password`, {method: "POST", body: {password: pw}}); toast("Gespeichert"); } catch (e) { alert(e.message); } } });
     el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Benutzer löschen?")) { await api(`/users/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.benutzer(el); } });
+    el.querySelectorAll("[data-hhrename]").forEach(b => b.onclick = () => renameHousehold(b.dataset.hhrename, $(`[data-hhname="${b.dataset.hhrename}"]`, el).textContent, () => SECTIONS.benutzer(el)));
+    el.querySelectorAll("[data-move]").forEach(b => b.onclick = () => moveDialog(byId[+b.dataset.move], hhs, byId, st.mail_configured, () => SECTIONS.benutzer(el)));
   };
+
+  async function renameHousehold(key, cur, done) {
+    const name = prompt("Name des Haushalts (leer = Standardname):", cur);
+    if (name === null || name.trim() === cur) return;
+    try { await api(`/households/${key}`, {method: "PUT", body: {name}}); toast("Haushalt umbenannt"); done(); } catch (e) { alert(e.message); }
+  }
+
+  // "⇄ Haushalt": another household or a new own one (then the user needs an e-mail and signs in by themselves)
+  function moveDialog(u, hhs, byId, mailOk, done) {
+    const cur = hhs.find(h => h.members.includes(u.id)) || {};
+    const owns = cur.key !== "main" && cur.owner_id === u.id, along = owns ? cur.members.filter(id => id !== u.id).map(id => byId[id]).filter(Boolean) : [];
+    const targets = hhs.filter(h => h.key !== cur.key && !(owns && h.key === cur.key));
+    const m = modal(`<h2>${esc(u.display_name)} verschieben</h2><div class="settings">
+      <p class="hint">Jetzt in <b>${esc(cur.name || "?")}</b>. Verlauf, Fortschritt, Bewertungen, Merkliste, Profilbild und PIN bleiben erhalten.</p>
+      ${along.length ? `<p class="hint">⚠ ${esc(u.display_name)} führt diesen Haushalt – ${along.length === 1 ? "das Profil" : "die Profile"} ${along.map(x => "„" + esc(x.display_name) + "“").join(", ")} ${along.length === 1 ? "zieht" : "ziehen"} mit um.</p>` : ""}
+      <label>Ziel</label><select id="mvt" style="width:100%">${targets.map(h => `<option value="${esc(h.key)}">${esc(h.name)}</option>`).join("")}${owns ? "" : `<option value="new">➕ Neuer eigener Haushalt</option>`}</select>
+      <div id="mvnew" hidden>
+        <p class="hint">Im eigenen Haushalt meldet sich ${esc(u.display_name)} selbst an und kann eigene Profile anlegen.${u.is_managed ? " Aus dem Profil wird dafür ein Konto mit Anmeldename und Passwort." : ""}</p>
+        ${u.is_managed ? `<label>Anmeldename</label><input id="mvlogin" style="width:100%" value="${esc(u.display_name)}">` : ""}
+        <label>E-Mail-Adresse (Pflicht)</label><input id="mvmail" type="email" style="width:100%" value="${esc(u.email || "")}" placeholder="name@beispiel.at">
+        <label>Name des Haushalts (optional)</label><input id="mvname" style="width:100%" placeholder="Haushalt von ${esc(u.display_name)}">
+        ${u.is_managed ? `<label style="color:inherit"><input type="checkbox" id="mvsend" style="min-width:0;width:auto" ${mailOk ? "checked" : "disabled"}> Zugangsdaten per Mail schicken${mailOk ? "" : " (SMTP nicht eingerichtet)"}</label>` : ""}
+      </div></div>
+      <div class="row" style="margin-top:1em"><button class="primary" id="mvok">Verschieben</button><button id="mvx">Abbrechen</button></div>`);
+    const sync = () => { $("#mvnew", m).hidden = $("#mvt", m).value !== "new"; };
+    $("#mvt", m).onchange = sync; sync();
+    $("#mvx", m).onclick = () => m.remove();
+    $("#mvok", m).onclick = async () => {
+      const target = $("#mvt", m).value, body = {target};
+      if (target === "new") {
+        body.email = $("#mvmail", m).value.trim(); body.name = $("#mvname", m).value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return alert("Bitte eine gültige E-Mail-Adresse eingeben – sie ist für einen eigenen Haushalt nötig.");
+        if ($("#mvlogin", m)) body.login = $("#mvlogin", m).value.trim();
+        body.send_mail = !!($("#mvsend", m) && $("#mvsend", m).checked);
+      }
+      $("#mvok", m).disabled = true;
+      try {
+        const r = await api(`/users/${u.id}/household`, {method: "POST", body});
+        m.remove();
+        if (r.password) alert(`${u.display_name} hat jetzt einen eigenen Haushalt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nAnmeldename: ${r.login}\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`);
+        else toast(r.mailed ? "Verschoben – Zugangsdaten wurden per Mail gesendet" : "Verschoben");
+        done();
+      } catch (e) { $("#mvok", m).disabled = false; alert(e.message); }
+    };
+  }
 
   SECTIONS.fehlerbehebung = async el => {
     const act = (k, label, text) => `<div class="tsrow"><button data-act="${k}">${label}</button><p class="hint">${text}</p></div>`;

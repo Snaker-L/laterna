@@ -1033,3 +1033,10 @@ body.playeropen { overflow: hidden; }
 .torow .tologo img{max-width:90%;max-height:80%;object-fit:contain}
 .torow .toname{flex:1;min-width:0}
 .torow .linkbtn[disabled]{opacity:.25}
+/* 2026-11-15: users grouped by household */
+.usertable .hhhead td{padding-top:1.4em;color:var(--fg,#fff);font-weight:400}
+.usertable .hhname b{font-size:1.1em;color:var(--accent)}
+.usertable .hhsub{display:block;margin-top:.2em}
+.usertable .uacts{white-space:normal}
+.usertable .uacts button{margin:.15em .1em}
+.tablewrap{overflow-x:auto}
