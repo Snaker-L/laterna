@@ -722,4 +722,6 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 .stillask p { font-size: 32px; color: #ddd; margin: 0 0 40px; line-height: 1.4; }
 .stillask .sapic { width: 480px; height: 270px; margin: 0 auto 40px; border-radius: 16px; background: #333 center/cover no-repeat; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
 .stillask .btn { font-size: 34px; padding: 20px 60px; margin: 0 20px; }
-.stillask .btn.focus { background: #fff; color: #111; }
+/* 1.45.2: focused button in "Schaust du noch?" and the exit/update question is violet, not white */
+.stillask .btn.f, .exitask .btn.f { background: #33373c; color: #fff; }
+.stillask .btn.f.focus, .exitask .btn.f.focus { background: #6c5ce7; color: #fff; box-shadow: 0 0 0 5px #fff !important; }
