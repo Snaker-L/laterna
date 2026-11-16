@@ -217,9 +217,9 @@ def household_name(key: str, owner_name: str | None = None) -> str:
 def household_members(user: dict) -> list[dict]:
     hh = household(user)
     if hh == "main":
-        return db.q("SELECT * FROM users WHERE home = 1 ORDER BY is_admin DESC, is_guest, username")
+        return db.q("SELECT * FROM users WHERE home = 1 ORDER BY COALESCE(home_position, 1000000), is_admin DESC, is_guest, username")
     owner = int(hh[1:])
-    return db.q("SELECT * FROM users WHERE id = ? OR home_owner = ? ORDER BY (id = ?) DESC, username", (owner, owner, owner))
+    return db.q("SELECT * FROM users WHERE id = ? OR home_owner = ? ORDER BY COALESCE(home_position, 1000000), (id = ?) DESC, username", (owner, owner, owner))
 
 
 def public_user(user: dict) -> dict:

@@ -283,7 +283,7 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
               "pin_hash": "TEXT", "is_managed": "INTEGER NOT NULL DEFAULT 0", "is_guest": "INTEGER NOT NULL DEFAULT 0",
               "home": "INTEGER NOT NULL DEFAULT 0", "allowed_libraries": "TEXT", "max_age": "INTEGER",
               "block_unrated": "INTEGER NOT NULL DEFAULT 0", "home_owner": "INTEGER", "can_upload": "INTEGER NOT NULL DEFAULT 0", "upload_library_id": "INTEGER",
-              "app_password_hash": "TEXT"},
+              "app_password_hash": "TEXT", "home_position": "INTEGER"},
     "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT"},
     "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT", "position": "INTEGER"},
     "offline_inventory": {"owners": "TEXT"},

@@ -924,6 +924,23 @@ def api_home_users(user: dict = Depends(auth.current_user)):
     return out
 
 
+class HomeOrderBody(BaseModel):
+    ids: list[int]
+
+
+@router.put("/home/order")
+def api_home_order(body: HomeOrderBody, user: dict = Depends(auth.current_user)):
+    """Order of the household members (settings, "Wer schaut?", TV): the admin for Laterna Home, the owner for an own household."""
+    if not (user["is_admin"] if auth.household(user) == "main" else auth.household_owner(user)):
+        raise HTTPException(403, "Nur wer den Haushalt verwaltet, kann die Reihenfolge ändern")
+    known = [u["id"] for u in auth.household_members(user)]
+    ids = [i for i in body.ids if i in known]
+    ids += [i for i in known if i not in ids]
+    for n, i in enumerate(ids):
+        db.ex("UPDATE users SET home_position = ? WHERE id = ?", (n, i))
+    return {"ok": True}
+
+
 def _can_manage(user: dict, target: dict) -> bool:
     """Admins manage the profiles of Laterna Home, every other account the profiles of its own household."""
     if not target.get("is_managed") or target.get("is_guest"):

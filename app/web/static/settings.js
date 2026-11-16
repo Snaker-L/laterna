@@ -412,21 +412,54 @@
     const own = LATERNA.user.household_owner;  // account outside Laterna Home with a household of its own
     if (!own && !LATERNA.user.in_home && !admin()) { el.innerHTML = `<p>Du bist kein Mitglied von Laterna Home. Der Administrator kann dich unter Einstellungen › Benutzer aufnehmen.</p>`; return; }
     const [users, mine] = await Promise.all([api("/home/users"), api("/households/mine").catch(() => null)]), canCreate = admin() || own, libs = canCreate ? await api(admin() ? "/libraries?all=1" : "/libraries") : [];
-    const guest = users.find(u => u.is_guest);
+    const guest = users.find(u => u.is_guest), canOrder = admin() || own;  // who runs the household decides the order (also "Wer schaut?" and TV)
     const intro = own
       ? `<p>Dein eigener Haushalt: Lege Profile an, zum Beispiel für deine Kinder. Nur du siehst diese Profile und kannst zu ihnen wechseln, auch am Fernseher bei „Wer schaut?“. Mediatheken, Altersfreigabe und PIN bestimmst du selbst. Ein Profil bekommt nie mehr als dein eigenes Konto.</p>`
       : `<p>Laterna Home erlaubt das schnelle Umschalten zwischen den Benutzern deines Haushalts. Erstelle „verwaltete Benutzer“ für Kinder oder Mitbewohner: Sie brauchen weder E-Mail noch Passwort, optional schützt eine 4-stellige PIN. Zugriffsberechtigungen kannst du pro Benutzer festlegen.</p>`;
     el.innerHTML = `${intro}
       <div class="homebox"><div class="homehead"><b>${mine ? `${own ? "👤" : "🏠"} ${esc(mine.name)}` : own ? "Mein Haushalt" : "Mein Laterna Home"}${mine && mine.can_rename ? ` <button class="iconbtn" id="hhren" title="Haushalt umbenennen">${ICON.pencil}</button>` : ""}</b>${canCreate ? `<span><button id="addmanaged">${own ? "Profil erstellen" : "Verwalteten (Mit)benutzer erstellen"}</button>${admin() ? ` <button id="guest">${guest ? "Gast deaktivieren" : "Gast aktivieren"}</button>` : ""}</span>` : ""}</div>
-      ${users.map(u => `<div class="homeuser">${u.can_manage || u.id === LATERNA.user.id ? `<button class="avwrap" data-av="${u.id}" title="Profilbild ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<i class="avedit">✎</i></button>` : avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<b>${esc(u.display_name)}</b>
+      ${users.map((u, i) => `<div class="homeuser"${canOrder ? ` draggable="true" data-hu="${u.id}" title="Ziehen zum Verschieben"` : ""}>${u.can_manage || u.id === LATERNA.user.id ? `<button class="avwrap" data-av="${u.id}" title="Profilbild ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<i class="avedit">✎</i></button>` : avatarHtml({name: u.display_name, avatar_url: u.avatar_url}, "big")}<b>${esc(u.display_name)}</b>
         <span class="muted">${u.is_admin ? "👑 Laterna Home Admin" : u.is_guest ? "Gast" : u.is_managed ? (own ? "Profil" : "Verwalteter Benutzer") : own ? "👑 Du" : "Mitglied"}</span>
         <span>${u.has_pin ? "<span class='ok'>🔒 PIN erforderlich</span>" : "<span class='muted'>ohne PIN</span>"}${ageLabel(u) ? `<br><span class="hint">🔞 ${esc(ageLabel(u))}</span>` : ""}</span>
-        <span class="hact">${u.can_manage ? `<button data-acc="${u.id}">Bearbeiten</button> <button data-pin="${u.id}">PIN</button> <button class="danger" data-del="${u.id}" title="Profil löschen">✕</button>` : ""}</span></div>`).join("")}</div>
+        <span class="hact">${canOrder && users.length > 1 ? `<span class="libmove"><button data-hup="${u.id}" title="Nach oben" ${i === 0 ? "disabled" : ""}>▲</button><button data-hdown="${u.id}" title="Nach unten" ${i === users.length - 1 ? "disabled" : ""}>▼</button></span>` : ""}${u.can_manage ? `<button data-acc="${u.id}">Bearbeiten</button> <button data-pin="${u.id}">PIN</button> <button class="danger" data-del="${u.id}" title="Profil löschen">✕</button>` : ""}</span></div>`).join("")}</div>
       ${own ? `<p class="hint">Tipp: Gib deinem eigenen Konto eine PIN (Mein Konto › Profil &amp; Sicherheit), damit Kinder nicht ohne weiteres zu dir zurückwechseln.</p>` : ""}
       <p class="hint">Wechseln: Avatar oben rechts › „Benutzer wechseln“. Mit Laterna Web › Allgemein › „Automatisch anmelden“ aus fragt Laterna beim Start, wer schaut.</p>
       ${admin() ? `<div class="homebox" style="margin-top:1.5em"><div class="homehead"><b>Bilder für alle</b><span><label class="btnlike"><input type="file" id="libup" accept="image/*" multiple hidden>Bilder hinzufügen</label></span></div>
         <p class="hint" style="padding:0 1.2em">Diese Bilder können alle Benutzer und Profile als Profilbild wählen (Reihe „Von Laterna bereitgestellt“), auch am Fernseher. Lade nur Bilder hoch, an denen du die Rechte hast, zum Beispiel eigene Fotos oder Zeichnungen.</p>
         <div class="avrow" id="libgrid" style="padding:0 1.2em 1em"></div></div>` : ""}`;
+    if (canOrder) {
+      const saveOrder = async ids => {
+        if (ids.join() === users.map(u => u.id).join()) return;
+        try { await api("/home/order", {method: "PUT", body: {ids}}); toast("Reihenfolge gespeichert"); } catch (e) { alert(e.message); }
+        SECTIONS.home(el);
+      };
+      const move = (id, d) => {
+        const ids = users.map(u => u.id), i = ids.indexOf(id), j = i + d;
+        if (i < 0 || j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]]; saveOrder(ids);
+      };
+      el.querySelectorAll("[data-hup]").forEach(b => b.onclick = () => move(+b.dataset.hup, -1));
+      el.querySelectorAll("[data-hdown]").forEach(b => b.onclick = () => move(+b.dataset.hdown, 1));
+      // drag & drop (mouse): the row follows the pointer, the new order is saved on drop
+      const box = $(".homebox", el); let dragged = null;
+      box.querySelectorAll(".homeuser").forEach(row => {
+        row.addEventListener("dragstart", e => {
+          if (e.target.closest && e.target.closest("button")) { e.preventDefault(); return; }
+          dragged = row; row.classList.add("dragging"); e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain", row.dataset.hu); } catch {}
+        });
+        row.addEventListener("dragend", () => { row.classList.remove("dragging"); if (dragged) { dragged = null; saveOrder([...box.querySelectorAll(".homeuser")].map(x => +x.dataset.hu)); } });
+      });
+      box.addEventListener("dragover", e => {
+        if (!dragged) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = "move";
+        const over = e.target.closest && e.target.closest(".homeuser");
+        if (!over || over === dragged) return;
+        const r = over.getBoundingClientRect();
+        box.insertBefore(dragged, e.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+      });
+      box.addEventListener("drop", e => { if (dragged) e.preventDefault(); });
+    }
     el.querySelectorAll("[data-av]").forEach(b => b.onclick = () => {
       const u = users.find(x => x.id === +b.dataset.av), mine = u.id === LATERNA.user.id;
       avatarPicker(u, mine, () => mine ? location.reload() : SECTIONS.home(el));
