@@ -1126,6 +1126,68 @@ def _grab_frame(path: str, at: float, width: int) -> bytes | None:
     return r.stdout if r.returncode == 0 and r.stdout else None
 
 
+# ---------------------------------------------------------------- choose the picture of an episode/video (admin)
+FRAME_N = 8
+
+
+def _frames_dir(item_id: int) -> Path:
+    return metadata.image_path(item_id, "backdrop").parent / "frames"
+
+
+@router.post("/items/{item_id}/frames")
+def api_make_frames(item_id: int, user: dict = Depends(auth.admin_user)):
+    """FRAME_N stills spread over the file, the admin picks one as the picture of the episode."""
+    item = db.q1("SELECT id, type, path, duration FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("episode", "movie", "video") or not item["path"]:
+        raise HTTPException(400, "Nur bei Folgen, Filmen und Videos möglich")
+    if not ffmpeg.HW.ffmpeg_found:
+        raise HTTPException(400, "ffmpeg fehlt")
+    dur = float(item["duration"] or 0) or 1500.0
+    times = [dur * (i + 1) / (FRAME_N + 1) for i in range(FRAME_N)]
+    d = _frames_dir(item_id)
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True, exist_ok=True)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:
+        shots = list(pool.map(lambda t: _grab_frame(item["path"], t, 640), times))
+    v = int(time.time())
+    out = []
+    for i, (t, data) in enumerate(zip(times, shots)):
+        if data:
+            (d / f"{i}.jpg").write_bytes(data)
+            out.append({"n": i, "at": round(t), "url": f"/api/items/{item_id}/frames/{i}.jpg?v={v}"})
+    if not out:
+        raise HTTPException(500, "Aus der Datei ließen sich keine Standbilder lesen")
+    return {"frames": out}
+
+
+@router.get("/items/{item_id}/frames/{n}.jpg")
+def api_frame(item_id: int, n: int, user: dict = Depends(auth.admin_user)):
+    p = _frames_dir(item_id) / f"{n}.jpg"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(str(p), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/items/{item_id}/frames/{n}/use")
+def api_use_frame(item_id: int, n: int, user: dict = Depends(auth.admin_user)):
+    p = _frames_dir(item_id) / f"{n}.jpg"
+    if not p.exists():
+        raise HTTPException(404, "Standbild nicht mehr vorhanden, bitte neu erzeugen")
+    metadata.store_image(item_id, "backdrop", p.read_bytes())
+    shutil.rmtree(_frames_dir(item_id), ignore_errors=True)
+    return {"ok": True}
+
+
+@router.delete("/items/{item_id}/backdrop")
+def api_reset_backdrop(item_id: int, user: dict = Depends(auth.admin_user)):
+    """Back to the automatic picture: own/chosen picture removed (episodes then show the frame grab, unless TMDB has
+    a picture that is not blocked - that one comes with the next metadata update)."""
+    metadata.image_path(item_id, "backdrop").unlink(missing_ok=True)
+    db.ex("UPDATE items SET has_backdrop = 0 WHERE id = ?", (item_id,))
+    return {"ok": True}
+
+
 def _trick_file(item_id: int, idx: int) -> Path:
     return TRICK_DIR / str(item_id) / f"{idx:05d}.jpg"
 
