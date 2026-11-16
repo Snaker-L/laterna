@@ -2191,14 +2191,42 @@ def api_genres(user: dict = Depends(auth.current_user)):
     return [{"name": g, "count": n} for g, n in _genre_counts(user)]
 
 
-def _genre_tiles(user: dict) -> list[dict]:
-    """Home row "Genre" below "Sender"/"Studios" (user request 2026-11-16): one name tile per genre, the biggest first."""
-    return [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)]
+# seasonal "genres" from TMDB keywords (user request 2026-11-16): name -> (keyword ids, first day, last day as (month, day)).
+# Only shown in their season; horror films stay out (Terrifier 3 carries "christmas" too).
+SEASONS = {"Weihnachten": ((207317,), (11, 1), (1, 6))}
+
+
+def _in_season(first: tuple[int, int], last: tuple[int, int]) -> bool:
+    today = time.localtime()
+    md = (today.tm_mon, today.tm_mday)
+    return first <= md <= last if first <= last else (md >= first or md <= last)
+
+
+def _season_items(user: dict, name: str) -> list[dict]:
+    kws = set(SEASONS[name][0])
+    out = []
+    for it in _label_rows(user, ("movie", "show")):
+        rel = (json.loads(it.pop("extra") or "{}").get("rel") or {})
+        if kws & set(rel.get("kw") or []) and "Horror" not in _genres(it["genres"]):
+            out.append(it)
+    return out
+
+
+def _seasons_now(user: dict) -> list[tuple[str, list[dict]]]:
+    return [(n, items) for n, (_, a, b) in SEASONS.items() if _in_season(a, b) and (items := _season_items(user, n))]
+
+
+def _genre_tiles(user: dict, seasons: list | None = None) -> list[dict]:
+    """Home row "Genre" below "Sender"/"Studios" (user request 2026-11-16): one name tile per genre, the biggest first;
+    a seasonal one ("Weihnachten") in front while it is its time."""
+    seasons = _seasons_now(user) if seasons is None else seasons
+    return ([{"name": n, "logo": None, "count": len(items), "season": True} for n, items in seasons]
+            + [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)])
 
 
 @router.get("/genre")
 def api_genre(name: str, user: dict = Depends(auth.current_user)):
-    items = [it for it in _genre_pool(user) if name in _genre_set(it["genres"])]
+    items = _season_items(user, name) if name in SEASONS else [it for it in _genre_pool(user) if name in _genre_set(it["genres"])]
     items.sort(key=lambda it: (it["sort_title"] or it["title"] or "").lower())
     return _with_progress(items, user["id"])
 
@@ -2370,6 +2398,12 @@ def api_home(user: dict = Depends(auth.current_user)):
     merged = list(continue_watching) + [n for n in next_up[:20] if n["id"] not in cw_ids and (n.get("show") or {}).get("id") not in cw_shows]
     # the most recently watched first - also a show whose last episode was just finished (user request 2026-11-15)
     merged.sort(key=lambda x: x.get("last_seen") or 0, reverse=True)
+    seasons = _seasons_now(user)  # "Weihnachten": its own row in front of the genre rows, unseen first, shuffled per day
+    season_rows = []
+    for n, items in seasons:
+        items = list(items)
+        random.Random(f"{uid}:{int(time.time() // 86400)}:{n}").shuffle(items)
+        season_rows.append({"genre": n, "count": len(items), "items": _with_progress(items[:20], uid)})
     return {
         "hero": hero,
         "recommended": _with_progress(_recommended(user, uid), uid),
@@ -2378,10 +2412,10 @@ def api_home(user: dict = Depends(auth.current_user)):
         "recent_movies": _with_progress(recent_movies, uid),
         "recent_episodes": _with_progress(recent_episodes, uid),
         "per_library": per_library,
-        "genre_rows": _genre_rows(user, uid),
+        "genre_rows": season_rows + _genre_rows(user, uid),
         "networks": _network_tiles(user),
         "studios": _studio_tiles(user),
-        "genres": _genre_tiles(user),
+        "genres": _genre_tiles(user, seasons),
         "libraries": libraries,
         "watchlist": watchlist,
     }
