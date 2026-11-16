@@ -294,7 +294,22 @@ def _library_view(lib: dict) -> dict:
 @router.get("/libraries")
 def api_libraries(all: bool = False, user: dict = Depends(auth.current_user)):
     ids = None if (all and user.get("is_admin")) else allowed_library_ids(user)  # all=1: settings pages of the admin
-    return [_library_view(lib) for lib in db.q("SELECT * FROM libraries ORDER BY name") if ids is None or lib["id"] in ids]
+    return [_library_view(lib) for lib in db.q("SELECT * FROM libraries ORDER BY COALESCE(position, 1000000), name") if ids is None or lib["id"] in ids]
+
+
+class LibraryOrderBody(BaseModel):
+    ids: list[int]
+
+
+@router.put("/libraries/order")
+def api_library_order(body: LibraryOrderBody, user: dict = Depends(auth.admin_user)):
+    """Order of the libraries everywhere (sidebar, start page, TV menu, DLNA): the admin moves them with ▲▼."""
+    known = {r["id"] for r in db.q("SELECT id FROM libraries")}
+    ids = [i for i in body.ids if i in known]
+    ids += sorted(known - set(ids))
+    for n, i in enumerate(ids):
+        db.ex("UPDATE libraries SET position = ? WHERE id = ?", (n, i))
+    return {"ok": True}
 
 
 @router.get("/libraries/meta")

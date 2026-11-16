@@ -1381,15 +1381,24 @@
   SECTIONS.mediatheken = async el => {
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
-      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en)</span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
+      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)</span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
         <div class="liblist">${libs.map(l => `<div class="libline">${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
           <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
-          <button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-users="${l.id}" data-lname="${esc(l.name)}" title="Sichtbar für Benutzer">👥</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
+          <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-users="${l.id}" data-lname="${esc(l.name)}" title="Sichtbar für Benutzer">👥</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
       form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
       $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
       const cs = $("#cancelscan", el); if (cs) cs.onclick = async () => { await api("/scan/cancel", {method: "POST"}); setTimeout(render, 800); };
       const sa = $("#scanall", el); if (sa) sa.onclick = async () => { await api("/scan", {method: "POST"}); setTimeout(render, 500); };
+      // order everywhere (sidebar, start page, TV menu): move with ▲▼, saved right away
+      const move = async (id, d) => {
+        const ids = libs.map(l => l.id), i = ids.indexOf(id), j = i + d;
+        if (i < 0 || j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); render(); } catch (e) { alert(e.message); }
+      };
+      el.querySelectorAll("[data-up]").forEach(b => b.onclick = () => move(+b.dataset.up, -1));
+      el.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, 1));
       el.querySelectorAll("[data-scan]").forEach(b => b.onclick = async () => { await api(`/libraries/${b.dataset.scan}/scan`, {method: "POST"}); setTimeout(render, 500); });
       el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
       el.querySelectorAll("[data-users]").forEach(b => b.onclick = () => libraryUsersDialog(+b.dataset.users, b.dataset.lname, render));

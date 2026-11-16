@@ -113,7 +113,7 @@ def _admin(request: Request) -> dict:
 
 
 def _allowed_libraries(user: dict) -> list[dict]:
-    libs = db.q("SELECT * FROM libraries ORDER BY name")
+    libs = db.q("SELECT * FROM libraries ORDER BY COALESCE(position, 1000000), name")
     if not user.get("allowed_libraries"):
         return libs
     try:

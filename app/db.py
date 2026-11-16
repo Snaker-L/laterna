@@ -285,7 +285,7 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
               "block_unrated": "INTEGER NOT NULL DEFAULT 0", "home_owner": "INTEGER", "can_upload": "INTEGER NOT NULL DEFAULT 0", "upload_library_id": "INTEGER",
               "app_password_hash": "TEXT"},
     "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT"},
-    "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT"},
+    "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT", "position": "INTEGER"},
     "offline_inventory": {"owners": "TEXT"},
     "items": {"content_rating": "TEXT", "extra": "TEXT", "age_rating": "INTEGER", "folder": "TEXT", "audio_langs": "TEXT", "tmdb_manual": "INTEGER NOT NULL DEFAULT 0"},
 }

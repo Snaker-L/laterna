@@ -226,7 +226,7 @@ def library_ids() -> list[int]:
     raw = serverconf.get("dlna_libraries") or ""
     ids = [int(x) for x in raw.split(",") if x.strip().isdigit()]
     from . import scanner
-    libs = db.q("SELECT * FROM libraries ORDER BY name")
+    libs = db.q("SELECT * FROM libraries ORDER BY COALESCE(position, 1000000), name")
     if not ids:  # default: everything that is not hidden
         return [l["id"] for l in libs if scanner.library_options(l)["visibility"] != "hidden"]
     return [l["id"] for l in libs if l["id"] in ids]

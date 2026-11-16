@@ -1073,3 +1073,6 @@ body.playeropen { overflow: hidden; }
 .artpick:hover{border-color:var(--accent,#7c5cff)}
 .artpick.busy{opacity:.5;pointer-events:none}
 .artpick i{position:absolute;left:.3em;bottom:.3em;font-style:normal;font-size:.7rem;background:#000b;color:#fff;padding:.1em .4em;border-radius:4px}
+/* Mediatheken-Reihenfolge (Einstellungen › Mediatheken) */
+.libmove{display:inline-flex;gap:2px}.libmove button{padding:.25em .45em;font-size:.75rem;line-height:1}.libmove button:disabled{opacity:.3;cursor:default}
+.artgrid.backdrop .artpick i{max-width:calc(100% - .6em);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
