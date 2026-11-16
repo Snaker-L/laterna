@@ -1054,3 +1054,22 @@ body.playeropen { overflow: hidden; }
 .ep:hover .epbadimg,.epbadimg:focus-visible{opacity:1}
 .epbadimg:hover{background:#b3261e}
 @media (hover:none){.epbadimg{opacity:.85}}
+/* Admin: Poster/Hintergrund aendern (Auswahl aus TMDB oder Upload) */
+.artmodal .box{width:min(960px,94vw);max-height:90vh;overflow:auto}
+.arttabs{display:flex;gap:.4em;margin:.3em 0 .8em}
+.arttabs button{border-radius:20px;padding:.35em 1em}
+.arttabs button.on{background:var(--accent,#7c5cff);color:#fff;border-color:transparent}
+.artcur{display:flex;align-items:center;gap:.8em;margin-bottom:.6em}
+.artcur img.poster{height:120px;border-radius:6px}.artcur img.backdrop{height:90px;border-radius:6px}
+.artup{display:flex;align-items:center;gap:.8em;flex-wrap:wrap;margin-bottom:.8em}
+.btnlike{display:inline-block;padding:.45em 1em;border-radius:8px;background:#ffffff14;border:1px solid #ffffff26;cursor:pointer}
+.btnlike:hover{background:#ffffff22}
+.artgrid{display:grid;gap:.6em;margin-bottom:1em}
+.artgrid.poster{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+.artgrid.backdrop{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.artpick{position:relative;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;background:#0003;cursor:pointer}
+.artpick img{display:block;width:100%;height:auto}
+.artgrid.poster .artpick img{aspect-ratio:2/3;object-fit:cover}.artgrid.backdrop .artpick img{aspect-ratio:16/9;object-fit:cover}
+.artpick:hover{border-color:var(--accent,#7c5cff)}
+.artpick.busy{opacity:.5;pointer-events:none}
+.artpick i{position:absolute;left:.3em;bottom:.3em;font-style:normal;font-size:.7rem;background:#000b;color:#fff;padding:.1em .4em;border-radius:4px}

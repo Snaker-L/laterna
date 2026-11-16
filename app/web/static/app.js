@@ -2145,10 +2145,11 @@ function editDialog(it) {
     ${it.type === "show" ? `<p class="hint">Staffeln können eine eigene Freigabe haben: Staffel öffnen › Bearbeiten. Die Serie zeigt dann die Spanne, z. B. „FSK 12–16“.</p>` : ""}
     <label>Genres (durch Komma getrennt)</label><input id="e_g" value="${esc(it.genres || "")}" style="width:100%">
     <label>Beschreibung</label><textarea id="e_o" rows="6">${esc(it.overview || "")}</textarea>
-    <label>Poster ersetzen</label><input type="file" id="e_p" accept="image/*">
+    <label>Bilder</label><div class="row" style="align-items:center;gap:.6em;flex-wrap:wrap"><button type="button" id="e_art">Poster &amp; Hintergrund ändern…</button><span class="muted">oder Poster-Datei:</span><input type="file" id="e_p" accept="image/*"></div>
     <p class="hint">Manuelle Änderungen bleiben bei späteren Scans erhalten. „⋯ › Metadaten neu laden“ holt die Daten wieder von TMDB.</p></div>
     <div class="row"><button class="primary" id="esave">Speichern</button><button id="ex">Abbrechen</button></div>`);
   $("#ex", m).onclick = () => m.remove();
+  const art = $("#e_art", m); if (art) art.onclick = () => { m.remove(); artworkDialog(it); };
   $("#esave", m).onclick = async () => {
     try {
       await api(`/items/${it.id}/metadata`, {method: "PUT", body: {title: $("#e_t", m).value, year: +$("#e_y", m).value || null, genres: $("#e_g", m).value, overview: $("#e_o", m).value, content_rating: $("#e_c", m).value}});
@@ -2166,6 +2167,7 @@ function moreMenu(anchor, it, pos) {
     playable && pos ? ["fromstart", "Von vorne abspielen"] : null,
     ["report", "Problem melden"],
     admin ? ["refresh", "Metadaten neu laden"] : null, admin && ["movie", "show"].includes(it.type) ? ["identify", "Richtigen Titel zuordnen…"] : null,
+    admin && ["movie", "show", "season"].includes(it.type) ? ["artwork", "Bilder ändern…"] : null,
     admin && it.type === "episode" ? (stillBlocked(it) ? ["unblockstill", "Bildsperre aufheben"] : ["blockstill", "Episodenbild ist falsch…"]) : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
     admin && playable ? ["delete", "Datei löschen…"] : null,
@@ -2183,6 +2185,7 @@ function moreMenu(anchor, it, pos) {
     if (k === "refresh") { await api(`/items/${it.id}/refresh?force=true`, {method: "POST"}); location.reload(); }
     if (k === "identify") identifyDialog(it);
     if (k === "blockstill") blockStillDialog(it);
+    if (k === "artwork") artworkDialog(it);
     if (k === "unblockstill") {
       try { await api(`/items/${it.id}/still/block`, {method: "DELETE"}); toast("Sperre aufgehoben, das Bild wird neu geladen"); setTimeout(() => location.reload(), 800); }
       catch (err) { alert(err.message); }
@@ -2194,6 +2197,46 @@ function moreMenu(anchor, it, pos) {
       try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { alert(err.message); }
     }
   });
+}
+
+// poster and background of a movie/show/season: pick one of TMDB's pictures or upload an own one (admin, no AI needed)
+async function artworkDialog(it) {
+  const label = {movie: "Film", show: "Serie", season: "Staffel"}[it.type] || "";
+  const m = modal(`<h2>Bilder ändern: ${esc(it.title)}</h2>
+    <div class="arttabs"><button class="on" data-kind="poster">Poster</button><button data-kind="backdrop">Hintergrund</button></div>
+    <div class="artcur" id="artcur"></div>
+    <div class="artup"><label class="btnlike">Eigenes Bild hochladen…<input type="file" id="artfile" accept="image/*" hidden></label><span class="muted" id="artinfo">Lade Bilder von TMDB…</span></div>
+    <div class="artgrid" id="artgrid"></div>
+    <div class="row"><button id="artx">Schließen</button></div>`, "artmodal");
+  $("#artx", m).onclick = () => m.remove();
+  let kind = "poster", data = null, changed = false;
+  const done = () => { changed = true; toast("Bild geändert"); setTimeout(() => location.reload(), 700); };
+  const render = () => {
+    const cur = kind === "poster" ? it.poster_url : it.backdrop_url;
+    $("#artcur", m).innerHTML = cur ? `<span class="muted">Aktuell:</span><img src="${cur}" alt="" class="${kind}">` : `<span class="muted">Aktuell kein ${kind === "poster" ? "Poster" : "Hintergrundbild"}.</span>`;
+    const list = data ? data[kind === "poster" ? "posters" : "backdrops"] : [];
+    $("#artinfo", m).textContent = !data ? "Lade Bilder von TMDB…" : !data.tmdb ? `Dieser ${label} ist keinem TMDB-Eintrag zugeordnet – nur Hochladen möglich.` : list.length ? `${list.length} Bilder von TMDB – anklicken zum Übernehmen` : "TMDB hat dafür keine Bilder.";
+    const g = $("#artgrid", m); g.className = `artgrid ${kind}`;
+    g.innerHTML = list.map(x => `<button class="artpick" data-path="${esc(x.path)}" title="${x.w || "?"}×${x.h || "?"}${x.lang ? " · " + x.lang : " · ohne Text"}"><img src="${x.thumb}" alt="" loading="lazy">${x.lang ? `<i>${esc(x.lang)}</i>` : ""}</button>`).join("");
+  };
+  m.querySelectorAll(".arttabs button").forEach(b => b.onclick = () => {
+    kind = b.dataset.kind; m.querySelectorAll(".arttabs button").forEach(x => x.classList.toggle("on", x === b)); render();
+  });
+  $("#artgrid", m).onclick = async e => {
+    const b = e.target.closest(".artpick"); if (!b || changed) return;
+    b.classList.add("busy");
+    try { await api(`/items/${it.id}/artwork`, {method: "POST", body: {kind, path: b.dataset.path}}); done(); }
+    catch (err) { b.classList.remove("busy"); alert(err.message); }
+  };
+  $("#artfile", m).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f);
+    const r = await fetch(`/api/items/${it.id}/${kind}`, {method: "POST", body: fd});
+    if (r.ok) done(); else alert("Hochladen fehlgeschlagen");
+  };
+  render();
+  try { data = await api(`/items/${it.id}/artwork`); } catch (err) { data = {tmdb: false, posters: [], backdrops: []}; }
+  render();
 }
 
 function stillBlocked(it) {

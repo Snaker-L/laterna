@@ -1051,6 +1051,61 @@ def _split_double_episodes(episodes: dict[int, dict], local: set) -> dict[int, d
     return out
 
 
+ART_SIZES = {"poster": ("w185", "w500"), "backdrop": ("w300", "w1280")}
+TMDB_IMG_PATH = re.compile(r"^/[A-Za-z0-9_\-]+\.(jpg|jpeg|png|webp)$")
+
+
+def _images_endpoint(item: dict) -> str | None:
+    if item["type"] == "movie" and item.get("tmdb_id"):
+        return f"/movie/{item['tmdb_id']}/images"
+    if item["type"] == "show" and item.get("tmdb_id"):
+        return f"/tv/{item['tmdb_id']}/images"
+    if item["type"] == "season":
+        show = db.q1("SELECT tmdb_id FROM items WHERE id = ?", (item["parent_id"],))
+        if show and show["tmdb_id"] and item.get("season_number") is not None:
+            return f"/tv/{show['tmdb_id']}/season/{item['season_number']}/images"
+    return None
+
+
+def artwork_choices(item_id: int) -> dict:
+    """All posters and backgrounds TMDB has for a movie/show/season (German, English and without text first),
+    so the admin can pick another one in the web UI."""
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("movie", "show", "season"):
+        raise ValueError("Bilder lassen sich nur bei Filmen, Serien und Staffeln wählen")
+    ep = _images_endpoint(item)
+    out = {"posters": [], "backdrops": [], "tmdb": bool(ep and api_key())}
+    if not out["tmdb"]:
+        return out
+    lang = (tmdb_language() or "de").split("-")[0]
+    with _client() as client:
+        d = _get(client, ep, include_image_language=f"{lang},en,null") or {}
+    order = {lang: 0, None: 1, "en": 2}
+    for key, kind in (("posters", "poster"), ("backdrops", "backdrop")):
+        imgs = sorted(d.get(key) or [], key=lambda x: (order.get(x.get("iso_639_1"), 3), -(x.get("vote_average") or 0)))
+        small = ART_SIZES[kind][0]
+        out[key] = [{"path": x["file_path"], "thumb": f"{IMG}/{small}{x['file_path']}", "lang": x.get("iso_639_1"),
+                     "w": x.get("width"), "h": x.get("height")} for x in imgs[:60] if x.get("file_path")]
+    return out
+
+
+def set_artwork(item_id: int, kind: str, path: str) -> dict:
+    """Use the chosen TMDB picture as poster/background. It stays until "Metadaten neu laden" (the scanner only fetches
+    pictures that are missing)."""
+    if kind not in ART_SIZES or not TMDB_IMG_PATH.match(path or ""):
+        raise ValueError("Ungültige Auswahl")
+    item = db.q1("SELECT id, type FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("movie", "show", "season"):
+        raise ValueError("Bilder lassen sich nur bei Filmen, Serien und Staffeln wählen")
+    before = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
+    with _client() as client:
+        _download(client, item_id, kind, path, ART_SIZES[kind][1])
+    after = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
+    if after == before:
+        raise ValueError("Bild konnte nicht von TMDB geladen werden")
+    return {"ok": True}
+
+
 def _extra_of(item_id: int) -> tuple[dict | None, dict]:
     row = db.q1("SELECT id, type, extra FROM items WHERE id = ?", (item_id,))
     if not row:
