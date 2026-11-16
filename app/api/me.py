@@ -1533,6 +1533,8 @@ def api_edit_metadata(item_id: int, body: MetaEditBody, user: dict = Depends(aut
         return {"ok": True}
     sets = ", ".join(f"{k} = ?" for k in fields)
     db.ex(f"UPDATE items SET {sets}, metadata_fetched = 1, updated_at = ? WHERE id = ?", (*fields.values(), db.now(), item_id))
+    if "title" in fields or "overview" in fields:  # metadata updates keep what was typed by hand (metadata._apply)
+        metadata.lock_fields(item_id, title="title" in fields, overview="overview" in fields)
     if "content_rating" in fields or clear_rating:
         from ..ratings import refresh_item
         refresh_item(item_id)
