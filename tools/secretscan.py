@@ -21,8 +21,9 @@ PATTERNS = {
     "Key/Passwort mit Wert": re.compile(
         r"(?i)\b(api[_-]?key|apikey|secret|password|passwd|token|client_secret)\b[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/_\-.]{16,})[\"']"),
 }
-# a real key has its base64 body after the header (a placeholder like "-----BEGIN PRIVATE KEY-----" in a form has not)
-PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\s*(\\n|\n)\s*[A-Za-z0-9+/=]{40,}")
+# a real key has its base64 body after the header (an empty placeholder header in a form has not);
+# written with -{5} so that this line itself does not look like a key to gitleaks
+PRIVATE_KEY = re.compile(r"-{5}BEGIN [A-Z ]*PRIVATE KEY-{5}\s*(\\n|\n)\s*[A-Za-z0-9+/=]{40,}")
 # public values that are the same for everybody (see the comments at their place)
 ALLOW = {
     "be1dce529476c1a6d407c4c7578c31bd",  # Samsung account sign-in gate (Samsung Certificate Manager)
