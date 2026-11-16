@@ -649,7 +649,10 @@
         var row = function (k, v) { return '<tr><td class="muted" style="padding:10px 50px 10px 0">' + k + "</td><td>" + v + "</td></tr>"; };
         var el = $("infobox"); if (!el) return;
         el.className = "";
-        el.innerHTML = '<table style="font-size:30px">' + row("Laterna " + app, esc(VERSION) + (state ? " · " + state : "")) + row("Gerät", esc(device)) +
+        el.innerHTML = '<table style="font-size:30px">' + row("Laterna " + app, esc(VERSION) + (state ? " · " + state : "")) +
+          (window.LaternaAndroid ? "" : row("Installiertes Paket", SHELL ? esc(SHELL) + " · " + (window.LATERNA_SOURCE === "server" ? "Oberfläche vom Server" :
+            "mitinstallierte Kopie (Server war beim Start nicht rechtzeitig erreichbar)") : "älter als 1.46 (Oberfläche fest eingebaut)")) +
+          row("Gerät", esc(device)) +
           row("Server", esc((h && h.name) || "Laterna") + " · Version " + esc((h && h.version) || "?")) + row("Adresse", esc(SERVER)) +
           row("Angemeldet als", esc(me ? me.display_name || me.username : "–")) + "</table>" +
           '<div style="margin-top:30px"><span class="btn f" data-id="i-avatar" data-avatar="1">Profilbild ändern</span>' +
