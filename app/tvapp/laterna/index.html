@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1920, height=1080, user-scalable=no">
 <title>Laterna</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css" id="cssapp">
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
@@ -43,7 +43,29 @@
   </div>
   </div>
 </div>
-<script>window.LATERNA_SERVER = "@@SERVER@@"; window.LATERNA_VERSION = "@@VERSION@@";</script>
-<script src="app.js"></script>
+<script>window.LATERNA_SERVER = "@@SERVER@@"; window.LATERNA_VERSION = "@@VERSION@@"; window.LATERNA_SHELL = "@@SHELL@@";</script>
+<script>
+/* Loader (shell 2, since TV app 1.46): on a Samsung TV the current app.js and style.css come from the Laterna server at every
+   start, so updates need no reinstall. If the server does not answer in time, the copy installed with the app starts instead.
+   Android (and anything that is not Tizen) always uses the bundled files. ES5 only. */
+(function () {
+  var S = window.LATERNA_SERVER || "", head = document.getElementsByTagName("head")[0], body = document.body, used = false, timer;
+  function css(href) { var l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; head.appendChild(l); return l; }
+  function js(src, ok, bad) { var s = document.createElement("script"); s.src = src; if (ok) s.onload = ok; if (bad) s.onerror = bad; body.appendChild(s); }
+  function bundled() {
+    if (used) return; used = true; clearTimeout(timer);
+    window.LATERNA_SOURCE = "app"; js("app.js");
+  }
+  if (!window.tizen || window.LaternaAndroid || !/^https?:\/\//.test(S)) { bundled(); return; }
+  var q = "?shell=" + encodeURIComponent(window.LATERNA_SHELL) + "&t=" + new Date().getTime();
+  // the installed style.css shows the splash right away; once the server's version is there it replaces it
+  var sheet = css(S + "/tv/app/style.css" + q);
+  sheet.onload = function () { var a = document.getElementById("cssapp"); if (a && a.parentNode && window.LATERNA_SOURCE !== "app") a.parentNode.removeChild(a); };
+  timer = setTimeout(function () { if (sheet.parentNode) sheet.parentNode.removeChild(sheet); bundled(); }, 8000);
+  js(S + "/tv/app/app.js" + q, function () { if (used) return; used = true; clearTimeout(timer); }, function () {
+    if (sheet.parentNode) sheet.parentNode.removeChild(sheet); bundled();
+  });
+})();
+</script>
 </body>
 </html>

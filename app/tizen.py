@@ -638,7 +638,11 @@ APPS = {
 
 # Version of the TV app itself, independent of the server: raise it only when tvapp/ changes,
 # so TVs are not updated after every server release.
-TVAPP_VERSION = "1.45.2"
+TVAPP_VERSION = "1.46.0"
+# Version of the installed shell (config.xml, index.html loader, icons, fallback copy). Since 1.46 a Samsung TV loads app.js and
+# style.css from the server at every start (GET /tv/app/...), so UI updates need no reinstall. Raise TVSHELL_VERSION only when
+# something that lives ONLY in the package changes (config.xml, privileges, icon, index.html, loader): then TVs reinstall as before.
+TVSHELL_VERSION = "2"
 
 
 def build_app(app_key: str, server_url: str, space: str = "home") -> tuple[bytes, dict]:
@@ -657,7 +661,7 @@ def build_app(app_key: str, server_url: str, space: str = "home") -> tuple[bytes
             data = p.read_bytes()
             rel = p.relative_to(src).as_posix()
             if rel in ("config.xml", "index.html", "app.js", "style.css"):
-                data = data.decode().replace("@@SERVER@@", server_url.rstrip("/")).replace("@@VERSION@@", __version__).encode()
+                data = data.decode().replace("@@SERVER@@", server_url.rstrip("/")).replace("@@VERSION@@", __version__).replace("@@SHELL@@", TVSHELL_VERSION).encode()
             files.append((rel, data))
     return sign_wgt(files, space), meta
 
@@ -727,7 +731,7 @@ def _install_session(s: "Sdb", tv: dict, app_key: str, wgt: bytes, meta: dict, s
     items = tvs()
     for t in items:
         if t["duid"] == tv["duid"]:
-            t.setdefault("apps", {})[app_key] = {"installed": int(time.time()), "version": TVAPP_VERSION}
+            t.setdefault("apps", {})[app_key] = {"installed": int(time.time()), "version": TVAPP_VERSION, "shell": TVSHELL_VERSION}
     save_tvs(items)
 
 
@@ -913,3 +917,18 @@ def _remote_job(sess: dict, tv_ip: str, space: str, user_id: int, server_url: st
     finally:
         relay.close()
         relay.finish()
+
+
+def hosted_file(name: str) -> bytes:
+    """app.js / style.css of the current TV app, loaded by the installed shell at every start (since 1.46)."""
+    if name not in ("app.js", "style.css"):
+        raise FileNotFoundError(name)
+    data = (APPS_DIR / APPS["laterna"]["dir"] / name).read_bytes()
+    if name == "app.js":  # the running code reports the server's version, not the one of the installed fallback copy
+        data = f'if (!window.LATERNA_STARTED) {{ window.LATERNA_VERSION = "{TVAPP_VERSION}"; window.LATERNA_SOURCE = "server"; }}\n'.encode() + data
+    return data
+
+
+def install_current(inst: dict | None) -> bool:
+    """The installed app needs no reinstall: same version, or (since 1.46) the same shell, which loads the rest from the server."""
+    return bool(inst) and (inst.get("version") == TVAPP_VERSION or inst.get("shell") == TVSHELL_VERSION)

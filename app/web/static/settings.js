@@ -1162,12 +1162,12 @@
     const tvName = t => t.model ? t.model : (t.banner || "").split("::").filter(x => x && x !== "device" && !/^\d+$/.test(x)).map(x => "Samsung " + x)[0] || "Samsung TV";
     const ready = t => t.covered && t.developer_mode;
     const tvCard = t => {
-      const inst = (t.apps || {}).laterna, test = (t.apps || {}).test, outdated = inst && inst.version !== st.version;
+      const inst = (t.apps || {}).laterna, test = (t.apps || {}).test, outdated = inst && inst.version !== st.version && inst.shell !== st.shell;  // since TV app 1.46 the shell loads the rest from the server
       const errBox = t.last_error ? `<p class="bad" style="font-size:.9rem">Letzte Installation fehlgeschlagen: ${esc(t.last_error)}</p>` : "";
       if (t.remote) {
         const rstate = !t.covered ? `<span class="bad">Noch kein Samsung-Zertifikat: den Helfer erneut starten, er führt durch die Anmeldung.</span>`
           : !inst ? `<span class="muted">Noch nicht installiert: Helfer starten.</span>`
-          : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}. Zum Aktualisieren den Helfer erneut starten.</span>` : `<span class="ok">Laterna ${esc(inst.version)} ist aktuell</span>`;
+          : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}. Zum Aktualisieren den Helfer erneut starten.</span>` : `<span class="ok">Laterna ${esc(inst.shell === st.shell ? st.version : inst.version)} ist aktuell</span>`;
       return `<div class="tvcard"><div class="tvcardhead">${IC.tv}<div style="flex:1"><b>${esc(t.label || tvName(t))}</b> <button class="linkbtn" data-label="${esc(t.ip)}" data-cur="${esc(t.label || "")}" title="Namen vergeben, z. B. Wohnzimmer">✎ Name</button><br>
           <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}über den Helfer auf deinem PC · Tizen ${esc(t.platform_version || "?")}</span></div></div>
           <p>${rstate}</p>${errBox}<div class="row">${!admin() ? `<span class="hint">Installieren und Aktualisieren übernimmt der Administrator.</span>` : ""}<button ${admin() ? "" : "hidden"} class="${!inst || outdated ? "primary" : ""}" data-helper="1">${!inst ? "Mit Helfer installieren" : outdated ? "Mit Helfer aktualisieren" : "Mit Helfer neu installieren"}</button>
@@ -1176,7 +1176,7 @@
       const state = !t.developer_mode ? `<span class="bad">Nicht erreichbar: Fernseher eingeschaltet? Entwicklermodus noch an?</span>`
         : !t.covered ? `<span class="bad">Noch nicht im Samsung-Zertifikat: unten unter „Einrichtung“ erneut bei Samsung anmelden.</span>`
         : !inst ? `<span class="muted">Bereit zur Installation</span>`
-        : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}</span>` : `<span class="ok">Laterna ${esc(inst.version)} ist aktuell</span>`;
+        : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}</span>` : `<span class="ok">Laterna ${esc(inst.shell === st.shell ? st.version : inst.version)} ist aktuell</span>`;
       const main = !inst ? "Laterna installieren" : outdated ? "Auf " + st.version + " aktualisieren" : "Neu installieren";
       return `<div class="tvcard"><div class="tvcardhead">${IC.tv}<div style="flex:1"><b>${esc(t.label || tvName(t))}</b> <button class="linkbtn" data-label="${esc(t.ip)}" data-cur="${esc(t.label || "")}" title="Namen vergeben, z. B. Wohnzimmer">✎ Name</button><br>
         <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}${esc(t.ip)} · Tizen ${esc(t.platform_version || "?")}${t.added_by_name ? ` · eingerichtet von ${t.added_by_me ? "dir" : esc(t.added_by_name)}` : ""}</span></div></div>
