@@ -1,0 +1,3 @@
+# Fehlalarm: das Suchmuster des eigenen Scanners (tools/secretscan.py) im ersten Commit,
+# kein echter Schluessel. Seit 0.73.4 ist das Muster so geschrieben, dass gitleaks es nicht mehr meldet.
+cbac6cea834c129313b89cee88cc74bb37bfba06:tools/secretscan.py:private-key:24

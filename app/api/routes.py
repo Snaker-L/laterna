@@ -1568,6 +1568,23 @@ def api_identify(item_id: int, body: IdentifyBody, user: dict = Depends(auth.adm
     return {"ok": metadata.identify(item_id, body.tmdb_id)}
 
 
+@router.post("/items/{item_id}/still/block")
+def api_block_still(item_id: int, user: dict = Depends(auth.admin_user)):
+    """Episode picture from TMDB is wrong: delete it, never load it again (frame grab from the file instead)."""
+    try:
+        return metadata.block_still(item_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/items/{item_id}/still/block")
+def api_unblock_still(item_id: int, user: dict = Depends(auth.admin_user)):
+    try:
+        return metadata.unblock_still(item_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # ---------------------------------------------------------------- playback
 
 class ProgressBody(BaseModel):

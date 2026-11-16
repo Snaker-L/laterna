@@ -671,6 +671,7 @@ const pages = {
       res.innerHTML = `<div class="toolbar"><h1>Suche: ${esc(q)}</h1><span class="muted">${items.length} Treffer</span></div>` + (groups || "<div class='empty'><b>⌕</b>Keine Treffer.</div>");
     };
     inp.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(inp.value), 300); };
+    addClearButton(inp, () => { clearTimeout(timer); run(""); });
     $(".msearch", app).onsubmit = e => { e.preventDefault(); clearTimeout(timer); run(inp.value); };
     run(q0);
     if (!q0 || matchMedia("(max-width:700px)").matches) inp.focus();
@@ -723,7 +724,7 @@ function episodeList(eps) {
   return `<div class="eplist">${eps.map(e => {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
-      <div class="thumb">${artwork(e, true)}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+      <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin && e.backdrop_url ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" data-img="${esc(e.backdrop_url)}" title="Episodenbild ist falsch – sperren">🖼✕</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
   }).join("")}</div>`;
 }
@@ -1734,6 +1735,20 @@ function stars(v, max = 5) {
 
 // ---------------------------------------------------------------- live search (no Enter needed)
 
+// X button inside a search field: empties it with one click (same look in every browser, the native one is hidden)
+function addClearButton(input, onClear) {
+  const wrap = document.createElement("span"); wrap.className = "sclearwrap";
+  input.parentNode.insertBefore(wrap, input); wrap.appendChild(input);
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "sclear"; b.title = "Suchfeld leeren"; b.setAttribute("aria-label", "Suchfeld leeren"); b.textContent = "✕";
+  wrap.appendChild(b);
+  const upd = () => { b.hidden = !input.value; };
+  input.addEventListener("input", upd); upd();
+  b.addEventListener("mousedown", e => e.preventDefault());  // keep the focus in the field
+  b.addEventListener("click", () => { input.value = ""; upd(); onClear(); input.focus(); });
+  return upd;
+}
+
 function initLiveSearch() {
   const form = $(".searchform"), input = form && form.querySelector("input");
   if (!input) return;
@@ -1777,10 +1792,11 @@ function initLiveSearch() {
     void hasCards;
   };
   input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+  const updClear = addClearButton(input, () => { clearTimeout(timer); seq++; filterCards(""); box.hidden = true; box.innerHTML = ""; if (onSearchPage) run(); });
   input.addEventListener("focus", () => { if (box.innerHTML && input.value.trim().length >= 2 && !onSearchPage) box.hidden = false; });
   input.addEventListener("keydown", e => {
     const links = [...box.querySelectorAll("a")];
-    if (e.key === "Escape") { input.value = ""; filterCards(""); box.hidden = true; if (onSearchPage) run(); input.blur(); }
+    if (e.key === "Escape") { input.value = ""; updClear(); filterCards(""); box.hidden = true; if (onSearchPage) run(); input.blur(); }
     else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !box.hidden && links.length) {
       e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
       links.forEach((a, n) => a.classList.toggle("on", n === sel));
@@ -2150,6 +2166,7 @@ function moreMenu(anchor, it, pos) {
     playable && pos ? ["fromstart", "Von vorne abspielen"] : null,
     ["report", "Problem melden"],
     admin ? ["refresh", "Metadaten neu laden"] : null, admin && ["movie", "show"].includes(it.type) ? ["identify", "Richtigen Titel zuordnen…"] : null,
+    admin && it.type === "episode" ? (stillBlocked(it) ? ["unblockstill", "Bildsperre aufheben"] : ["blockstill", "Episodenbild ist falsch…"]) : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
     admin && playable ? ["delete", "Datei löschen…"] : null,
   ].filter(Boolean);
@@ -2165,6 +2182,11 @@ function moreMenu(anchor, it, pos) {
     if (k === "fromstart") location.href = `/play/${it.id}?t=0`;
     if (k === "refresh") { await api(`/items/${it.id}/refresh?force=true`, {method: "POST"}); location.reload(); }
     if (k === "identify") identifyDialog(it);
+    if (k === "blockstill") blockStillDialog(it);
+    if (k === "unblockstill") {
+      try { await api(`/items/${it.id}/still/block`, {method: "DELETE"}); toast("Sperre aufgehoben, das Bild wird neu geladen"); setTimeout(() => location.reload(), 800); }
+      catch (err) { alert(err.message); }
+    }
     if (k === "report") reportDialog(it);
     if (k === "optimize") optimizeDialog(it);
     if (k === "delete") {
@@ -2172,6 +2194,34 @@ function moreMenu(anchor, it, pos) {
       try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { alert(err.message); }
     }
   });
+}
+
+function stillBlocked(it) {
+  const ex = it.extra || {};
+  return !!(ex.still_blocked || (ex.blocked_stills && ex.blocked_stills.length));
+}
+
+// TMDB sometimes has a wrong episode picture (another show, a cooking show host ...): the admin blocks it here, no AI needed
+// small button on the episode picture in the list (admins): runs before the link/player click handlers (window, capture)
+window.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest(".epbadimg");
+  if (!b) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  blockStillDialog({id: +b.dataset.id, backdrop_url: b.dataset.img});
+}, true);
+
+function blockStillDialog(it) {
+  const img = it.backdrop_url ? `<img src="${it.backdrop_url}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin:.4em 0">` : "";
+  const m = modal(`<h2>Episodenbild ist falsch</h2>${img}
+    <p>Das Bild wird gelöscht und für diese Folge nie wieder von TMDB geladen, auch nicht beim nächsten Metadaten-Abgleich. Stattdessen zeigt Laterna ein Standbild aus der Datei.</p>
+    <p class="muted">Rückgängig: auf der <a href="/item/${it.id}">Seite der Folge</a> im Menü ⋯ „Bildsperre aufheben“.</p>
+    <div class="row"><button class="primary" id="bsok">Bild sperren</button><button id="bsx">Abbrechen</button></div>`);
+  $("#bsx", m).onclick = () => m.remove();
+  $("#bsok", m).onclick = async () => {
+    $("#bsok", m).disabled = true;
+    try { await api(`/items/${it.id}/still/block`, {method: "POST"}); m.remove(); toast("Bild gesperrt"); setTimeout(() => location.reload(), 800); }
+    catch (err) { $("#bsok", m).disabled = false; alert(err.message); }
+  };
 }
 
 async function reportDialog(it) {

@@ -744,14 +744,24 @@ def fetch_show(client: httpx.Client, show: dict) -> bool:
             moved = True
             ex["part_img"] = part
             db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), ep["id"]))
+        # a still marked as wrong (TMDB sometimes has pictures of other shows) is never fetched again: frame grab instead
+        # (set by the admin in the web UI: "Episodenbild ist falsch"; still_blocked = no outside picture at all)
+        src = e.get("still_url") or e.get("still_path")
+        blocked = bool(ex.get("still_blocked")) or bool(src and src in (ex.get("blocked_stills") or []))
         if not ep.get("has_backdrop") or moved:
             if moved:
                 delete_images(ep["id"])
                 db.ex("UPDATE items SET has_backdrop = 0 WHERE id = ?", (ep["id"],))
-            if e.get("still_url"):
+            if blocked:
+                pass
+            elif e.get("still_url"):
                 _download_url(client, ep["id"], "backdrop", e["still_url"])
             else:
                 _download(client, ep["id"], "backdrop", e.get("still_path"), "w780")
+            # remember where the picture came from, so "Bild ist falsch" can block exactly this one
+            if not blocked and src and ex.get("still_src") != src:
+                ex["still_src"] = src
+                db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), ep["id"]))
         if ex.get("tmdb_ep") != e.get("id"):
             ex["tmdb_ep"] = e.get("id")
             db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), ep["id"]))
@@ -1039,6 +1049,55 @@ def _split_double_episodes(episodes: dict[int, dict], local: set) -> dict[int, d
         out[n - 1] = {**prev, "name": first}
         out[n] = {**prev, "name": second, "episode_number": n}
     return out
+
+
+def _extra_of(item_id: int) -> tuple[dict | None, dict]:
+    row = db.q1("SELECT id, type, extra FROM items WHERE id = ?", (item_id,))
+    if not row:
+        return None, {}
+    try:
+        return row, json.loads(row["extra"] or "{}") or {}
+    except ValueError:
+        return row, {}
+
+
+def block_still(item_id: int) -> dict:
+    """The episode picture from TMDB/TheTVDB is wrong (e.g. a picture of another show): delete it and never load it
+    again. The episode then shows a frame grab from its own file. Known source -> only that picture is blocked (a
+    corrected one at TMDB would come later); unknown (loaded before 0.73.4) -> no outside picture for this episode."""
+    row, ex = _extra_of(item_id)
+    if not row or row["type"] != "episode":
+        raise ValueError("Nur bei Episoden möglich")
+    src = ex.get("still_src")
+    if src:
+        lst = ex.get("blocked_stills") or []
+        if src not in lst:
+            lst.append(src)
+        ex["blocked_stills"] = lst
+        ex.pop("still_src", None)
+    else:
+        ex["still_blocked"] = True
+    db.ex("UPDATE items SET extra = ?, has_backdrop = 0 WHERE id = ?", (json.dumps(ex), item_id))
+    delete_images(item_id)
+    log.info("Episodenbild von Item %s gesperrt (%s)", item_id, src or "alle Fremdbilder")
+    return {"ok": True, "blocked": src or "alle"}
+
+
+def unblock_still(item_id: int) -> dict:
+    """Lift every picture block of the episode and load its picture again."""
+    row, ex = _extra_of(item_id)
+    if not row or row["type"] != "episode":
+        raise ValueError("Nur bei Episoden möglich")
+    ex.pop("blocked_stills", None)
+    ex.pop("still_blocked", None)
+    db.ex("UPDATE items SET extra = ?, has_backdrop = 0 WHERE id = ?", (json.dumps(ex), item_id))
+    delete_images(item_id)
+    refresh_item(item_id)
+    return {"ok": True}
+
+
+def still_is_blocked(extra: dict) -> bool:
+    return bool(extra.get("still_blocked") or extra.get("blocked_stills"))
 
 
 def refresh_item(item_id: int, force: bool = False) -> bool:
