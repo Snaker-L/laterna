@@ -925,8 +925,25 @@ def hosted_file(name: str) -> bytes:
         raise FileNotFoundError(name)
     data = (APPS_DIR / APPS["laterna"]["dir"] / name).read_bytes()
     if name == "app.js":  # the running code reports the server's version, not the one of the installed fallback copy
-        data = f'if (!window.LATERNA_STARTED) {{ window.LATERNA_VERSION = "{TVAPP_VERSION}"; window.LATERNA_SOURCE = "server"; }}\n'.encode() + data
+        data = (f'if (!window.LATERNA_STARTED) {{ window.LATERNA_VERSION = "{TVAPP_VERSION}"; window.LATERNA_SOURCE = "server"; '
+                f'window.LATERNA_CODE = "{code_version()}"; }}\n').encode() + data
     return data
+
+
+_code_cache: tuple = (None, "")
+
+
+def code_version() -> str:
+    """Identifies the exact TV code the server hands out (version + content hash). Every change to app.js/style.css changes it,
+    so running TV apps notice a new version even when TVAPP_VERSION was not raised."""
+    global _code_cache
+    import hashlib
+    d = APPS_DIR / APPS["laterna"]["dir"]
+    key = tuple((d / n).stat().st_mtime_ns for n in ("app.js", "style.css"))
+    if _code_cache[0] != key:
+        h = hashlib.sha1((d / "app.js").read_bytes() + (d / "style.css").read_bytes()).hexdigest()[:10]
+        _code_cache = (key, f"{TVAPP_VERSION}+{h}")
+    return _code_cache[1]
 
 
 def install_current(inst: dict | None) -> bool:
