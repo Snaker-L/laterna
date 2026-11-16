@@ -2177,14 +2177,23 @@ def _genre_rows(user: dict, uid: int) -> list[dict]:
     return rows
 
 
-@router.get("/genres")
-def api_genres(user: dict = Depends(auth.current_user)):
-    """All genres with titles (menu "Kategorien" of the streaming layouts), the biggest first."""
+def _genre_counts(user: dict) -> list[tuple[str, int]]:
     count: dict[str, int] = {}
     for it in _genre_pool(user):
         for g in _genre_set(it["genres"]):
             count[g] = count.get(g, 0) + 1
-    return [{"name": g, "count": n} for g, n in sorted(count.items(), key=lambda x: (-x[1], x[0])) if n >= 2]
+    return [(g, n) for g, n in sorted(count.items(), key=lambda x: (-x[1], x[0])) if n >= 2]
+
+
+@router.get("/genres")
+def api_genres(user: dict = Depends(auth.current_user)):
+    """All genres with titles (menu "Kategorien" of the streaming layouts), the biggest first."""
+    return [{"name": g, "count": n} for g, n in _genre_counts(user)]
+
+
+def _genre_tiles(user: dict) -> list[dict]:
+    """Home row "Genre" below "Sender"/"Studios" (user request 2026-11-16): one name tile per genre, the biggest first."""
+    return [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)]
 
 
 @router.get("/genre")
@@ -2372,6 +2381,7 @@ def api_home(user: dict = Depends(auth.current_user)):
         "genre_rows": _genre_rows(user, uid),
         "networks": _network_tiles(user),
         "studios": _studio_tiles(user),
+        "genres": _genre_tiles(user),
         "libraries": libraries,
         "watchlist": watchlist,
     }
