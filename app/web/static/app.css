@@ -1080,3 +1080,4 @@ body.playeropen { overflow: hidden; }
 .libline[draggable=true]:hover .libgrip{color:#fff}
 .libline.dragging{opacity:.45;outline:2px dashed var(--accent,#6c5ce7);outline-offset:2px}
 @media (hover:none){.libgrip{display:none}}
+.homeuser[draggable=true]{cursor:grab}.homeuser[draggable=true] button{cursor:pointer}.homeuser.dragging{opacity:.45;outline:2px dashed var(--accent,#6c5ce7);outline-offset:-2px}
