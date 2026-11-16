@@ -113,8 +113,8 @@ def upload_libraries(user: dict) -> list[dict]:
     if none is marked, into all of them); everyone else into the single library the admin assigned them
     (users.upload_library_id)."""
     if user.get("is_admin"):
-        return list(db.q("SELECT * FROM libraries WHERE allow_upload = 1 ORDER BY name")) or \
-            list(db.q("SELECT * FROM libraries ORDER BY name"))
+        return list(db.q("SELECT * FROM libraries WHERE allow_upload = 1 ORDER BY COALESCE(position, 1000000), name")) or \
+            list(db.q("SELECT * FROM libraries ORDER BY COALESCE(position, 1000000), name"))
     lid = user.get("upload_library_id")
     return list(db.q("SELECT * FROM libraries WHERE id = ?", (lid,))) if lid else []
 

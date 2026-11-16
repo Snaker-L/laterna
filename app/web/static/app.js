@@ -2199,7 +2199,7 @@ function moreMenu(anchor, it, pos) {
 async function artworkDialog(it) {
   const label = {movie: "Film", show: "Serie", season: "Staffel"}[it.type] || "";
   const m = modal(`<h2>Bilder ändern: ${esc(it.title)}</h2>
-    <div class="arttabs"><button class="on" data-kind="poster">Poster</button><button data-kind="backdrop">Hintergrund</button></div>
+    <div class="arttabs"><button class="on" data-kind="poster">Poster</button><button data-kind="backdrop">Hintergrund</button>${["show", "season"].includes(it.type) ? `<button data-kind="episodes">Folgen</button>` : ""}</div>
     <div class="artcur" id="artcur"></div>
     <div class="artup"><label class="btnlike">Eigenes Bild hochladen…<input type="file" id="artfile" accept="image/*" hidden></label><span class="muted" id="artinfo">Lade Bilder von TMDB…</span></div>
     <div class="artgrid" id="artgrid"></div>
@@ -2207,7 +2207,23 @@ async function artworkDialog(it) {
   $("#artx", m).onclick = () => m.remove();
   let kind = "poster", data = null, changed = false;
   const done = () => { changed = true; toast("Bild geändert"); setTimeout(() => location.reload(), 700); };
+  // tab "Folgen" (show/season): every episode with its picture, a click opens the picture dialog of that episode
+  let seasons = null;
+  const renderEpisodes = async sid => {
+    const g = $("#artgrid", m); g.className = "artgrid backdrop"; $("#artcur", m).innerHTML = "";
+    $(".artup", m).hidden = true;
+    if (!seasons) seasons = it.type === "season" ? [it] : await api(`/items?parent_id=${it.id}&type=season&sort=episode`);
+    sid = sid || (seasons[0] && seasons[0].id);
+    $("#artcur", m).innerHTML = seasons.length > 1 ? `<select id="artseason">${seasons.map(x => `<option value="${x.id}" ${x.id === sid ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>` : "";
+    const sel = $("#artseason", m); if (sel) sel.onchange = () => renderEpisodes(+sel.value);
+    if (!sid) { g.innerHTML = `<p class="muted">Keine Folgen.</p>`; return; }
+    g.innerHTML = `<p class="muted">Lade Folgen…</p>`;
+    const eps = await api(`/items?parent_id=${sid}&sort=episode`);
+    g.innerHTML = eps.map(e => `<button class="artpick" data-ep="${e.id}" title="Bild dieser Folge ändern"><img src="${e.backdrop_url || `/api/items/${e.id}/image/thumb`}" alt="" loading="lazy"><i>${e.episode_number || ""} ${esc(e.title)}</i></button>`).join("") || `<p class="muted">Keine Folgen.</p>`;
+  };
   const render = () => {
+    $(".artup", m).hidden = false;
+    if (kind === "episodes") { $("#artinfo", m).textContent = ""; renderEpisodes(); return; }
     const cur = kind === "poster" ? it.poster_url : it.backdrop_url;
     $("#artcur", m).innerHTML = cur ? `<span class="muted">Aktuell:</span><img src="${cur}" alt="" class="${kind}">` : `<span class="muted">Aktuell kein ${kind === "poster" ? "Poster" : "Hintergrundbild"}.</span>`;
     const list = data ? data[kind === "poster" ? "posters" : "backdrops"] : [];
@@ -2220,6 +2236,7 @@ async function artworkDialog(it) {
   });
   $("#artgrid", m).onclick = async e => {
     const b = e.target.closest(".artpick"); if (!b || changed) return;
+    if (b.dataset.ep) { m.remove(); episodePictureDialog(+b.dataset.ep); return; }
     b.classList.add("busy");
     try { await api(`/items/${it.id}/artwork`, {method: "POST", body: {kind, path: b.dataset.path}}); done(); }
     catch (err) { b.classList.remove("busy"); alert(err.message); }
@@ -2242,6 +2259,22 @@ function stillBlocked(it) {
 
 // Picture of an episode/video (admin, no AI needed): another still from the file, own upload, block a wrong TMDB
 // picture (it never comes back, not even with the next metadata update) or back to the automatic picture.
+// "🖼 Bild" button on the episode picture in the list: it sits inside the play link, so stop the click on the window
+// in the capture phase (before the link, the player frame and every other handler) and open the picture dialog
+window.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest(".epbadimg");
+  if (!b) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  episodePictureDialog(+b.dataset.id);
+}, true);
+window.addEventListener("keydown", e => {
+  const b = e.target.closest && e.target.closest(".epbadimg");
+  if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopImmediatePropagation(); episodePictureDialog(+b.dataset.id); }
+}, true);
+["pointerdown", "mousedown", "auxclick"].forEach(t => window.addEventListener(t, e => {
+  if (e.target.closest && e.target.closest(".epbadimg")) e.stopImmediatePropagation();
+}, true));
+
 async function episodePictureDialog(id) {
   const it = await api(`/items/${id}`);
   const blocked = stillBlocked(it), fromTmdb = !!(it.extra || {}).still_src && !!it.backdrop_url;
