@@ -1,7 +1,12 @@
 /* Laterna for Samsung TV (Tizen 2.3+). ES5 only: the 2015/2016 TV browsers know no arrow functions, no fetch, no Promise. */
 (function () {
   "use strict";
+  // since 1.46 the installed shell loads this file from the server; if that came too late it also starts the
+  // installed copy - whichever runs first wins, the other one stops here
+  if (window.LATERNA_STARTED) return;
+  window.LATERNA_STARTED = true;
   var SERVER = window.LATERNA_SERVER, VERSION = window.LATERNA_VERSION;
+  var SHELL = window.LATERNA_SHELL && String(window.LATERNA_SHELL).indexOf("@@") < 0 ? String(window.LATERNA_SHELL) : "";
   var K = {LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 10009, ESC: 27, PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, FF: 417, RW: 412,
            RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406, CHUP: 427, CHDOWN: 428, EXIT: 10182, BACKSPACE: 8};
   var token = null, me = null, stack = [], screen = null, focused = null, sessionId = String(Date.now()) + Math.floor(Math.random() * 1e6);
@@ -2000,7 +2005,8 @@
   function checkUpdate() {
     if (updateChecked || window.LaternaAndroid) return; updateChecked = true;
     api("GET", "/apps", null, function (err, v) {
-      if (err || !v || !v.tizen || v.tizen === VERSION) { UPD = null; return; }
+      // since 1.46 only a new shell needs a reinstall; everything else is loaded from the server at the next start
+      if (err || !v || !v.tizen || (SHELL ? !v.tizen_shell || v.tizen_shell === SHELL : v.tizen === VERSION)) { UPD = null; return; }
       api("POST", "/tv/self-update", {check: true}, function (e2, r) {
         if (e2 || !r || !r.ok || !r.pending) { UPD = null; return; }
         UPD = {version: r.version};

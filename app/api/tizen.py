@@ -78,7 +78,7 @@ def api_status(request: Request, user: dict = Depends(tv_user)):
         cert = {k: v for k, v in cert.items() if k != "email"}  # the household's Samsung account belongs to whoever set it up
     from ..main import is_local_address
     local = bool(request.client and is_local_address(request.client.host))  # installing needs the TV in the server's network
-    return {"server_ip": server_ip, "local": local, "version": tizen.TVAPP_VERSION, "auto_update": _auto_update(), "space": space, "tvs": tvs, "others": others, "certificate": cert, "apps": {k: {kk: v[kk] for kk in ("name", "description")} for k, v in tizen.APPS.items()}}
+    return {"server_ip": server_ip, "local": local, "version": tizen.TVAPP_VERSION, "shell": tizen.TVSHELL_VERSION, "auto_update": _auto_update(), "space": space, "tvs": tvs, "others": others, "certificate": cert, "apps": {k: {kk: v[kk] for kk in ("name", "description")} for k, v in tizen.APPS.items()}}
 
 
 @router.post("/api/tizen/discover")
@@ -307,6 +307,18 @@ class AutoBody(BaseModel):
     auto_update: bool
 
 
+@router.get("/tv/app/{name}", include_in_schema=False)
+def tv_app_file(name: str):
+    """Code of the Samsung TV app, fetched by the installed shell at every start: UI updates without reinstalling."""
+    from fastapi.responses import Response
+    try:
+        data = tizen.hosted_file(name)
+    except FileNotFoundError:
+        raise HTTPException(404)
+    return Response(data, media_type="application/javascript; charset=utf-8" if name.endswith(".js") else "text/css; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
 @router.post("/api/tizen/settings")
 def api_tizen_settings(body: AutoBody, user: dict = Depends(auth.admin_user)):
     from .. import db
@@ -338,7 +350,7 @@ def api_self_update(request: Request, body: SelfUpdateBody | None = None, user: 
     inst = (tv.get("apps") or {}).get("laterna")
     if not inst:  # unknown which app is on the TV (e.g. connected again): never replace it automatically
         return {"ok": False, "reason": "unknown"}
-    if inst.get("version") == tizen.TVAPP_VERSION:
+    if tizen.install_current(inst):
         return {"ok": False, "reason": "current"}
     if tv.get("auto_failed") == tizen.TVAPP_VERSION:
         return {"ok": False, "reason": "failed"}
