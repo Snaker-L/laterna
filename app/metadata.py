@@ -372,6 +372,17 @@ def _download_url(client: httpx.Client | None, item_id: int, kind: str, url: str
 
 def _apply(item_id: int, **fields) -> None:
     fields = {k: v for k, v in fields.items() if v is not None}
+    if "title" in fields or "overview" in fields:
+        # title/overview edited by hand (web UI "Bearbeiten"): metadata updates keep them (extra.title_manual / overview_manual)
+        row = db.q1("SELECT extra FROM items WHERE id = ?", (item_id,))
+        try:
+            ex = json.loads((row or {}).get("extra") or "{}") or {}
+        except ValueError:
+            ex = {}
+        if ex.get("title_manual"):
+            fields.pop("title", None)
+        if ex.get("overview_manual"):
+            fields.pop("overview", None)
     if not fields:
         return
     sets = ", ".join(f"{k} = ?" for k in fields)
@@ -784,6 +795,27 @@ def _file_title(path: str | None) -> str:
     return k if len(k) >= 4 and not GENERIC_EP_RE.match(k) else ""
 
 
+PLUS_SPLIT_RE = re.compile(r"\s+\+\s+")  # Sonarr names double-episode files "S01E03-E04 - Fish Friends Forever + Jelly Pox"
+
+
+def _file_title_parts(path: str | None) -> list[str]:
+    """The stories of a double-episode file ("A + B" in the file name), normalized; [] if the name has no "+"."""
+    from .scanner import parse_episode  # noqa: PLC0415
+    if not path:
+        return []
+    _, _, t = parse_episode(os.path.basename(path))
+    raw = PLUS_SPLIT_RE.split(t or "")
+    if len(raw) < 2:
+        return []
+    keys = [FILE_QUALITY_RE.sub("", _ep_key(x)) for x in raw]
+    return keys if all(len(k) >= 4 and not GENERIC_EP_RE.match(k) for k in keys) else []
+
+
+def _generic_name(name: str | None) -> bool:
+    k = _ep_key(name or "")
+    return not k or bool(GENERIC_EP_RE.match(k))
+
+
 def _title_match(local: str, name: str) -> bool:
     from difflib import SequenceMatcher
     n = _ep_key(name)
@@ -860,6 +892,22 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
         cache[1] = sd1
     out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0}
     index: _TitleIndex | None = None
+
+    def get_index() -> _TitleIndex:
+        nonlocal index
+        if index is None:
+            index = _TitleIndex(client, tmdb_id, d, cache)
+        return index
+
+    def readable(e: dict | None, name: str | None = None) -> str | None:
+        """Episode name for display: the German one, but where TMDB has only "Folge 3" in German the English one."""
+        if not e:
+            return None
+        name = name or e.get("name")
+        if not _generic_name(name):
+            return name
+        en = get_index().en_by_id.get(e.get("id")) or ""
+        return en if not _generic_name(en) else name
     from . import arr  # noqa: PLC0415
     try:
         tvdb = arr.sonarr_episodes(show)  # TheTVDB's titles via Sonarr: second key, and the last resort
@@ -876,6 +924,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
             cache[num] = sd
         rows = [dict(r) for r in db.q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'", (season["id"],))]
         titles = {r["id"]: _file_title(r.get("path")) for r in rows}
+        parts_of = {r["id"]: _file_title_parts(r.get("path")) for r in rows}
         if sd:
             out["seasons"].append((season, sd, running))
         off = offsets.get(num, 0) if running else 0
@@ -895,19 +944,34 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 name = e.get("name") or ep["title"]
                 end = ends.get(ep["episode_number"])
                 if end:  # "S09E23-E24": title of both parts, "A / B"
-                    names = [(episodes.get(k + off) or {}).get("name") for k in range(ep["episode_number"], end + 1)]
+                    names = [readable(episodes.get(k + off)) for k in range(ep["episode_number"], end + 1)]
                     names = [x for x in names if x]
                     if len(names) > 1:
                         name = " / ".join(names)
             t = titles.get(ep["id"])
             sv = tvdb.get((num, ep["episode_number"]))
+            parts = parts_of.get(ep["id"]) or []
+            if parts:
+                # double-episode file "A + B" (Baby Shark, Dino-Zug): every story found by its own title, named "A / B",
+                # picture and text of the first story
+                found = [get_index().find(k, num, ep["episode_number"] + i) for i, k in enumerate(parts)]
+                if found[0]:
+                    e0 = found[0][0]
+                    names = [readable(f[0], f[1]) if f else None for f in found]
+                    if all(names):
+                        out["checked"] += 1
+                        out["ok"] += 1
+                        if not e or e0["id"] != e.get("id"):
+                            ep["_remap"] = True
+                            out["by_title"] += 1
+                        out["episodes"].append((ep, e0, " / ".join(names), sv))
+                        continue
             st = FILE_QUALITY_RE.sub("", _ep_key(sv["title"])) if sv and sv.get("title") else ""
             if st and (len(st) < 4 or GENERIC_EP_RE.match(st)):
                 st = ""
             keys = [k for k in (t, st) if k]  # file name title (often German), TheTVDB's title from Sonarr (English)
             if keys:
-                if index is None:
-                    index = _TitleIndex(client, tmdb_id, d, cache)
+                index = get_index()
                 out["checked"] += 1
                 if e and any(index.matches(k, e) for k in keys):
                     out["ok"] += 1
@@ -936,7 +1000,10 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                         out["sonarr"] += 1
                         out["ok"] += 1
             if e:
-                out["episodes"].append((ep, e, name or e.get("name") or ep["title"], sv))
+                name = name or e.get("name") or ep["title"]
+                if _generic_name(name):  # German name is only "Folge 42": English name, else TheTVDB's
+                    name = readable(e, name) or name
+                out["episodes"].append((ep, e, name, sv))
     out["episodes"] = _split_shared_parts(out["episodes"])
     return out
 
@@ -1306,3 +1373,17 @@ def arr_loop() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Listenarr-Abgleich fehlgeschlagen")
         time.sleep(6 * 3600)
+
+
+def lock_fields(item_id: int, title: bool = False, overview: bool = False) -> None:
+    """Title/overview typed by hand: metadata updates (TMDB, Sonarr) no longer overwrite them."""
+    row = db.q1("SELECT extra FROM items WHERE id = ?", (item_id,))
+    try:
+        ex = json.loads((row or {}).get("extra") or "{}") or {}
+    except ValueError:
+        ex = {}
+    if title:
+        ex["title_manual"] = True
+    if overview:
+        ex["overview_manual"] = True
+    db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), item_id))
