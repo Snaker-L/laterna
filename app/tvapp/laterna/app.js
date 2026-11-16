@@ -2066,9 +2066,15 @@
       '<span class="btn f" data-id="r-later" data-rldask="later">Später</span><span class="btn primary f" data-id="r-now" data-rldask="now">Jetzt laden</span></div>',
       null, {focus: '[data-id="r-now"]'});
   };
+  // same full-screen "Aktualisierung" as an installed update, only much shorter (nothing is installed)
   function reloadApp() {
-    try { var d = document.createElement("div"); d.className = "splash upd run"; d.innerHTML = '<div class="splash-in"><img src="logo.svg" alt="" class="updlogo"><div class="updtitle">Neue Version wird geladen …</div></div>'; document.body.appendChild(d); } catch (e) {}
-    setTimeout(function () { location.reload(); }, 300);
+    hideUpdateScreen();
+    var d = document.createElement("div"); d.id = "updscreen"; d.className = "splash upd run";
+    d.innerHTML = '<div class="splash-in"><img src="logo.svg" alt="" class="updlogo"><div class="updtitle">Aktualisierung</div>' +
+      '<div class="updsub">Laterna wird auf Version ' + esc(RLD ? RLD.version : "") + ' aktualisiert.<br>Bitte den Fernseher nicht ausschalten.</div>' +
+      '<div class="updstep">Neue Version wird geladen …</div><div class="updbar"><i></i></div></div>';
+    document.body.appendChild(d);
+    setTimeout(function () { location.reload(); }, 2500);
   }
   document.addEventListener("visibilitychange", function () { if (document.hidden && RLD && !P) location.reload(); });
 
