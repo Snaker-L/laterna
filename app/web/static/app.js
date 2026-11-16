@@ -724,7 +724,7 @@ function episodeList(eps) {
   return `<div class="eplist">${eps.map(e => {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
-      <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin && e.backdrop_url ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" data-img="${esc(e.backdrop_url)}" title="Episodenbild ist falsch – sperren">🖼✕</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+      <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" title="Bild dieser Folge ändern oder sperren">🖼 Bild</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
   }).join("")}</div>`;
 }
@@ -2168,7 +2168,7 @@ function moreMenu(anchor, it, pos) {
     ["report", "Problem melden"],
     admin ? ["refresh", "Metadaten neu laden"] : null, admin && ["movie", "show"].includes(it.type) ? ["identify", "Richtigen Titel zuordnen…"] : null,
     admin && ["movie", "show", "season"].includes(it.type) ? ["artwork", "Bilder ändern…"] : null,
-    admin && it.type === "episode" ? (stillBlocked(it) ? ["unblockstill", "Bildsperre aufheben"] : ["blockstill", "Episodenbild ist falsch…"]) : null,
+    admin && ["episode", "video"].includes(it.type) ? ["epimage", "Bild ändern…"] : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
     admin && playable ? ["delete", "Datei löschen…"] : null,
   ].filter(Boolean);
@@ -2184,12 +2184,8 @@ function moreMenu(anchor, it, pos) {
     if (k === "fromstart") location.href = `/play/${it.id}?t=0`;
     if (k === "refresh") { await api(`/items/${it.id}/refresh?force=true`, {method: "POST"}); location.reload(); }
     if (k === "identify") identifyDialog(it);
-    if (k === "blockstill") blockStillDialog(it);
     if (k === "artwork") artworkDialog(it);
-    if (k === "unblockstill") {
-      try { await api(`/items/${it.id}/still/block`, {method: "DELETE"}); toast("Sperre aufgehoben, das Bild wird neu geladen"); setTimeout(() => location.reload(), 800); }
-      catch (err) { alert(err.message); }
-    }
+    if (k === "epimage") episodePictureDialog(it.id);
     if (k === "report") reportDialog(it);
     if (k === "optimize") optimizeDialog(it);
     if (k === "delete") {
@@ -2244,26 +2240,48 @@ function stillBlocked(it) {
   return !!(ex.still_blocked || (ex.blocked_stills && ex.blocked_stills.length));
 }
 
-// TMDB sometimes has a wrong episode picture (another show, a cooking show host ...): the admin blocks it here, no AI needed
-// small button on the episode picture in the list (admins): runs before the link/player click handlers (window, capture)
-window.addEventListener("click", e => {
-  const b = e.target.closest && e.target.closest(".epbadimg");
-  if (!b) return;
-  e.preventDefault(); e.stopImmediatePropagation();
-  blockStillDialog({id: +b.dataset.id, backdrop_url: b.dataset.img});
-}, true);
-
-function blockStillDialog(it) {
-  const img = it.backdrop_url ? `<img src="${it.backdrop_url}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin:.4em 0">` : "";
-  const m = modal(`<h2>Episodenbild ist falsch</h2>${img}
-    <p>Das Bild wird gelöscht und für diese Folge nie wieder von TMDB geladen, auch nicht beim nächsten Metadaten-Abgleich. Stattdessen zeigt Laterna ein Standbild aus der Datei.</p>
-    <p class="muted">Rückgängig: auf der <a href="/item/${it.id}">Seite der Folge</a> im Menü ⋯ „Bildsperre aufheben“.</p>
-    <div class="row"><button class="primary" id="bsok">Bild sperren</button><button id="bsx">Abbrechen</button></div>`);
-  $("#bsx", m).onclick = () => m.remove();
-  $("#bsok", m).onclick = async () => {
-    $("#bsok", m).disabled = true;
-    try { await api(`/items/${it.id}/still/block`, {method: "POST"}); m.remove(); toast("Bild gesperrt"); setTimeout(() => location.reload(), 800); }
-    catch (err) { $("#bsok", m).disabled = false; alert(err.message); }
+// Picture of an episode/video (admin, no AI needed): another still from the file, own upload, block a wrong TMDB
+// picture (it never comes back, not even with the next metadata update) or back to the automatic picture.
+async function episodePictureDialog(id) {
+  const it = await api(`/items/${id}`);
+  const blocked = stillBlocked(it), fromTmdb = !!(it.extra || {}).still_src && !!it.backdrop_url;
+  const cur = it.backdrop_url || `/api/items/${it.id}/image/thumb`;
+  const m = modal(`<h2>Bild: ${esc(it.title)}</h2>
+    <div class="artcur"><span class="muted">Aktuell:</span><img src="${cur}" alt="" class="backdrop"><span class="muted">${it.backdrop_url ? (fromTmdb ? "Bild von TMDB" : "gewähltes/geladenes Bild") : "automatisches Standbild aus der Datei"}${blocked ? " · TMDB-Bild gesperrt" : ""}</span></div>
+    <div class="artup">
+      <button id="epf">Anderes Standbild aus der Folge wählen…</button>
+      <label class="btnlike">Eigenes Bild hochladen…<input type="file" id="epup" accept="image/*" hidden></label>
+      ${it.backdrop_url && it.type === "episode" ? `<button id="epblock" title="Löscht das Bild und lädt es nie wieder von TMDB">Bild ist falsch – sperren</button>` : ""}
+      ${blocked ? `<button id="epunblock">Sperre aufheben</button>` : ""}
+      ${it.backdrop_url ? `<button id="epreset">Automatisches Standbild</button>` : ""}
+    </div>
+    <p class="muted" id="epinfo"></p>
+    <div class="artgrid backdrop" id="epgrid"></div>
+    <div class="row"><button id="epx">Schließen</button></div>`, "artmodal");
+  const done = msg => { toast(msg); setTimeout(() => location.reload(), 700); };
+  const run = async (fn, msg) => { try { await fn(); done(msg); } catch (err) { alert(err.message); } };
+  $("#epx", m).onclick = () => m.remove();
+  const bl = $("#epblock", m);
+  if (bl) bl.onclick = () => run(() => api(`/items/${it.id}/still/block`, {method: "POST"}), "Bild gesperrt – jetzt Standbild aus der Datei");
+  const ub = $("#epunblock", m);
+  if (ub) ub.onclick = () => run(() => api(`/items/${it.id}/still/block`, {method: "DELETE"}), "Sperre aufgehoben, das Bild wird neu geladen");
+  const rs = $("#epreset", m);
+  if (rs) rs.onclick = () => run(() => api(`/items/${it.id}/backdrop`, {method: "DELETE"}), "Automatisches Standbild");
+  $("#epup", m).onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f);
+    run(async () => { const r = await fetch(`/api/items/${it.id}/backdrop`, {method: "POST", body: fd}); if (!r.ok) throw new Error("Hochladen fehlgeschlagen"); }, "Bild übernommen");
+  };
+  $("#epf", m).onclick = async () => {
+    const info = $("#epinfo", m), g = $("#epgrid", m);
+    $("#epf", m).disabled = true; info.textContent = "Erzeuge Standbilder aus der Datei… (einige Sekunden)"; g.innerHTML = "";
+    try {
+      const {frames} = await api(`/items/${it.id}/frames`, {method: "POST"});
+      info.textContent = "Anklicken zum Übernehmen:";
+      g.innerHTML = frames.map(f => `<button class="artpick" data-n="${f.n}" title="bei ${fmtDur(f.at)}"><img src="${f.url}" alt=""><i>${fmtDur(f.at)}</i></button>`).join("");
+      g.onclick = ev => { const b = ev.target.closest(".artpick"); if (!b) return; b.classList.add("busy"); run(() => api(`/items/${it.id}/frames/${b.dataset.n}/use`, {method: "POST"}), "Standbild übernommen"); };
+    } catch (err) { info.textContent = err.message; }
+    $("#epf", m).disabled = false;
   };
 }
 
