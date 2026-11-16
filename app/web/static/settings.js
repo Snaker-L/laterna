@@ -1382,7 +1382,7 @@
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
       el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)</span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
-        <div class="liblist">${libs.map(l => `<div class="libline">${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
+        <div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
           <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
           <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-users="${l.id}" data-lname="${esc(l.name)}" title="Sichtbar für Benutzer">👥</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
@@ -1397,6 +1397,31 @@
         [ids[i], ids[j]] = [ids[j], ids[i]];
         try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); render(); } catch (e) { alert(e.message); }
       };
+      // drag & drop (mouse): the line follows the pointer, the new order is saved on drop
+      const list = $(".liblist", el); let dragged = null;
+      const saveDom = async () => {
+        const ids = [...list.querySelectorAll(".libline")].map(x => +x.dataset.lib);
+        if (ids.join() === libs.map(l => l.id).join()) return;
+        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); toast("Reihenfolge gespeichert"); } catch (e) { alert(e.message); }
+        render();
+      };
+      list.querySelectorAll(".libline").forEach(line => {
+        line.addEventListener("dragstart", e => {
+          if (e.target.closest && e.target.closest("button")) { e.preventDefault(); return; }
+          dragged = line; line.classList.add("dragging"); e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain", line.dataset.lib); } catch {}
+        });
+        line.addEventListener("dragend", () => { line.classList.remove("dragging"); if (dragged) { dragged = null; saveDom(); } });
+      });
+      list.addEventListener("dragover", e => {
+        if (!dragged) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = "move";
+        const over = e.target.closest && e.target.closest(".libline");
+        if (!over || over === dragged) return;
+        const r = over.getBoundingClientRect();
+        list.insertBefore(dragged, e.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+      });
+      list.addEventListener("drop", e => { if (dragged) e.preventDefault(); });
       el.querySelectorAll("[data-up]").forEach(b => b.onclick = () => move(+b.dataset.up, -1));
       el.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, 1));
       el.querySelectorAll("[data-scan]").forEach(b => b.onclick = async () => { await api(`/libraries/${b.dataset.scan}/scan`, {method: "POST"}); setTimeout(render, 500); });
