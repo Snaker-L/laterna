@@ -253,7 +253,7 @@ function section(title, items, opts = {}) {
   return `<h2>${esc(title)}${opts.more ? `<a class="more" href="${opts.more}">Alle anzeigen ›</a>` : ""}</h2><div class="hscroll">${items.map(i => card(i, landscape && ["movie", "show", "season"].includes(i.type) ? {...opts, wide: true} : opts)).join("")}</div>`;
 }
 
-// home rows "Sender"/"Studios": one tile per network or studio (logo from TMDB, name as fallback), links to /sender|/studio?name=
+// home rows "Sender"/"Studios"/"Genre": one tile per network, studio or genre (logo from TMDB, name as fallback), links to /sender|/studio|/genre?name=
 function tileRow(title, tiles, path, noun) {
   if (!tiles || !tiles.length) return "";
   return `<h2 class="th">${esc(title)}</h2><div class="hscroll netrow">${tiles.map(n => `<a class="nettile ${n.logo ? "" : "nologo"}" href="${path}?name=${encodeURIComponent(n.name)}" title="${esc(n.name)} · ${n.count} ${noun}${n.count === 1 ? "" : (noun === "Titel" ? "" : "n")}">
@@ -518,6 +518,7 @@ const pages = {
     let html = heroBanner(d.hero)
       + tileRow("Sender", d.networks, "/sender", "Serie")
       + tileRow("Studios", d.studios, "/studio", "Titel")
+      + tileRow("Genre", d.genres, "/genre", "Titel")
       + section("Weiterschauen", d.continue_watching, {play: true, wide: true})
       + section("Empfehlungen für dich", d.recommended)
       + section("Merkliste", d.watchlist, {more: "/watchlist"})

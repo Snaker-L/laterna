@@ -558,7 +558,7 @@
       if (err) return msg(err);
       var sk = skinOf(PREFS.layout);
       if (sk !== "laterna") return api("GET", "/trending", null, function (e2, t) { homeStream(sk, d, t || {}); });
-      var h = hero(d.hero) + tiles("Sender", d.networks, "sender") + tiles("Studios", d.studios, "studio");
+      var h = hero(d.hero) + tiles("Sender", d.networks, "sender") + tiles("Studios", d.studios, "studio") + tiles("Genre", d.genres, "genre");
       h += row("Weiterschauen", d.continue_watching, true) + row("Empfehlungen für dich", d.recommended) + row("Merkliste", d.watchlist);
       for (var i = 0; i < d.per_library.length; i++) h += row("Zuletzt in " + d.per_library[i].library.name + " hinzugefügt", d.per_library[i].items, d.per_library[i].library.type === "other");
       var gr = d.genre_rows || [];
