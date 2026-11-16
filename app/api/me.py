@@ -1531,6 +1531,15 @@ async def api_upload_poster(item_id: int, file: UploadFile = File(...), user: di
     return {"ok": True}
 
 
+@router.post("/items/{item_id}/backdrop")
+async def api_upload_backdrop(item_id: int, file: UploadFile = File(...), user: dict = Depends(auth.admin_user)):
+    data = await file.read()
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise HTTPException(400, "Bild fehlt oder ist zu groß")
+    metadata.store_image(item_id, "backdrop", data)
+    return {"ok": True}
+
+
 @router.post("/items/{item_id}/watched")
 def api_mark_watched(item_id: int, value: bool = True, user: dict = Depends(auth.current_user)):
     """Mark a movie/episode or a whole show/season as watched (value=false: unwatched)."""

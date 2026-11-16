@@ -1568,6 +1568,27 @@ def api_identify(item_id: int, body: IdentifyBody, user: dict = Depends(auth.adm
     return {"ok": metadata.identify(item_id, body.tmdb_id)}
 
 
+@router.get("/items/{item_id}/artwork")
+def api_artwork_choices(item_id: int, user: dict = Depends(auth.admin_user)):
+    try:
+        return metadata.artwork_choices(item_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ArtworkBody(BaseModel):
+    kind: str
+    path: str
+
+
+@router.post("/items/{item_id}/artwork")
+def api_set_artwork(item_id: int, body: ArtworkBody, user: dict = Depends(auth.admin_user)):
+    try:
+        return metadata.set_artwork(item_id, body.kind, body.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.post("/items/{item_id}/still/block")
 def api_block_still(item_id: int, user: dict = Depends(auth.admin_user)):
     """Episode picture from TMDB is wrong: delete it, never load it again (frame grab from the file instead)."""
