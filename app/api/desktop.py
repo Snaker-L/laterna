@@ -45,7 +45,7 @@ def api_apps():
     from .. import tizen
     m = _manifest()
     android = next((f for f in m["files"] if f["platform"] == "android"), None)
-    return {"tizen": tizen.TVAPP_VERSION, "tizen_shell": tizen.TVSHELL_VERSION, "desktop": m["version"],
+    return {"tizen": tizen.TVAPP_VERSION, "tizen_shell": tizen.TVSHELL_VERSION, "tizen_code": tizen.code_version(), "desktop": m["version"],
             "android": m.get("android_version") if android else None, "android_url": android["url"] if android else None}
 
 

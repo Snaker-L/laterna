@@ -7,6 +7,7 @@
   window.LATERNA_STARTED = true;
   var SERVER = window.LATERNA_SERVER, VERSION = window.LATERNA_VERSION;
   var SHELL = window.LATERNA_SHELL && String(window.LATERNA_SHELL).indexOf("@@") < 0 ? String(window.LATERNA_SHELL) : "";
+  var CODE = window.LATERNA_SOURCE === "server" ? String(window.LATERNA_CODE || "") : "";  // "" = the installed copy runs
   var K = {LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 10009, ESC: 27, PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, FF: 417, RW: 412,
            RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406, CHUP: 427, CHDOWN: 428, EXIT: 10182, BACKSPACE: 8};
   var token = null, me = null, stack = [], screen = null, focused = null, sessionId = String(Date.now()) + Math.floor(Math.random() * 1e6);
@@ -158,7 +159,7 @@
     clearInterval(heroTimer);
     if (name !== "layout") LY = null;  // left the layout screen (OK or Return): back to the saved layout
     // "Wer schaut gerade?", pairing and PIN look the same for everyone (shared screens), whatever the profile chose
-    applySkin(/^(profiles|pair|pin|policy|exitask|updask)$/.test(name) ? "laterna" : LY ? LY.cur : PREFS.layout);
+    applySkin(/^(profiles|pair|pin|policy|exitask|updask|rldask)$/.test(name) ? "laterna" : LY ? LY.cur : PREFS.layout);
     screen = $("screen");
     screen.innerHTML = html;
     focused = null;
@@ -639,9 +640,10 @@
       api("GET", "/apps", null, function (e2, a) {
         var latest = a ? (window.LaternaAndroid ? a.android : a.tizen) : null;
         // Samsung: the button is there whenever the server has a newer version (the server checks again when it is pressed)
-        var canUpd = !window.LaternaAndroid && latest && latest !== VERSION;
+        var canUpd = !window.LaternaAndroid && latest && (SHELL ? !!(a.tizen_code && a.tizen_code !== CODE) : latest !== VERSION);
         if (canUpd && (!UPD || UPD.version !== latest)) UPD = {version: latest};
-        var state = !latest ? "" : latest === VERSION ? '<span class="ok">aktuell</span>' :
+        var state = !latest ? "" : SHELL ? (canUpd ? "neue Version " + esc(latest) + " verfügbar, wird beim nächsten Start geladen" : '<span class="ok">aktuell</span>') :
+          latest === VERSION ? '<span class="ok">aktuell</span>' :
           (window.LaternaAndroid ? "Update auf " + esc(latest) + " verfügbar, die App fragt beim Start" :
            "Update auf " + esc(latest) + " verfügbar, wird spätestens beim Verlassen der App installiert");
         var row = function (k, v) { return '<tr><td class="muted" style="padding:10px 50px 10px 0">' + k + "</td><td>" + v + "</td></tr>"; };
@@ -653,7 +655,7 @@
           '<div style="margin-top:30px"><span class="btn f" data-id="i-avatar" data-avatar="1">Profilbild ändern</span>' +
           '<span class="btn f" data-id="i-tileorder" data-tileorder="1">Sender &amp; Studios</span>' +
           '<span class="btn f" data-id="i-layout" data-layout="1">Layout &amp; Design</span>' +
-          (canUpd ? '<span class="btn primary f" data-id="i-upd" data-upd="1">Jetzt auf ' + esc(latest) + ' aktualisieren</span>' : "") +
+          (canUpd ? '<span class="btn primary f" data-id="i-upd" data-upd="1">' + (SHELL ? "Neue Version jetzt laden" : "Jetzt auf " + esc(latest) + " aktualisieren") + "</span>" : "") +
           '<span class="btn logout f" data-id="i-logout" data-logout="1">Von diesem Gerät abmelden</span></div>';
       });
     });
@@ -1844,6 +1846,7 @@
     var el = focused; if (!el) { if (handlers.retry) { var r = handlers.retry; handlers.retry = null; r(); } return; }
     var name = stack.length ? stack[stack.length - 1].name : "";
     if (el.getAttribute("data-exit")) return el.getAttribute("data-exit") === "yes" ? exitApp() : back();
+    if (el.getAttribute("data-rldask")) { var rlNow = el.getAttribute("data-rldask") === "now"; back(); if (rlNow) reloadApp(); return; }
     if (el.getAttribute("data-updask")) { var upNow = el.getAttribute("data-updask") === "now"; back(); if (upNow) installNow(); return; }
     if (el.getAttribute("data-hero")) return heroOpen();
     if (el.getAttribute("data-policy")) return policyAnswer(el.getAttribute("data-policy"));
@@ -1865,7 +1868,7 @@
     if (el.hasAttribute("data-age")) { NP.age = el.getAttribute("data-age");  /* "" = no limit, so test for the attribute itself */ if (NP.edit) return saveManaged(NP.edit.id, {max_age: NP.age === "" ? null : +NP.age}, "Altersfreigabe geändert"); return go("nppin"); }
     if (el.getAttribute("data-ed")) return editAction(el.getAttribute("data-ed"));
     if (el.getAttribute("data-del")) return deleteProfile(el.getAttribute("data-del"));
-    if (el.getAttribute("data-upd")) return installNow();
+    if (el.getAttribute("data-upd")) return SHELL ? reloadApp() : installNow();
     if (name === "pin") return pinKey(el.getAttribute("data-key"));
     if (name === "play") return playerControl(el.getAttribute("data-c") || "");
     if (el.getAttribute("data-sort")) { stack[stack.length - 1].args.sort = el.getAttribute("data-sort"); stack[stack.length - 1].focusId = el.getAttribute("data-id"); return screens.library(stack[stack.length - 1].args); }
@@ -2005,6 +2008,8 @@
   function checkUpdate() {
     if (updateChecked || window.LaternaAndroid) return; updateChecked = true;
     api("GET", "/apps", null, function (err, v) {
+      // since 1.46: the server has newer TV code than the one running -> offer to reload (no install, no developer mode)
+      if (!err && v && SHELL && v.tizen_code && v.tizen_code !== CODE) { RLD = {version: v.tizen, code: v.tizen_code}; askReload(); }
       // since 1.46 only a new shell needs a reinstall; everything else is loaded from the server at the next start
       if (err || !v || !v.tizen || (SHELL ? !v.tizen_shell || v.tizen_shell === SHELL : v.tizen === VERSION)) { UPD = null; return; }
       api("POST", "/tv/self-update", {check: true}, function (e2, r) {
@@ -2041,6 +2046,31 @@
     setTimeout(fin, 1500);
   }
   function installNow() { runUpdate(UPD ? UPD.version : ""); }
+
+  // since 1.46: new TV code on the server. The shell loads app.js/style.css from the server at every start, so a reload is the
+  // whole update - on every TV, in the home network or outside, with or without developer mode. Asked like an update (never
+  // during playback); after "Später" it happens by itself the next time the app goes to the background.
+  var RLD = null, rldAsked = null, rldTimer = null;
+  function askReload() {
+    clearTimeout(rldTimer);
+    if (!RLD || rldAsked === RLD.code) return;
+    var name = stack.length ? stack[stack.length - 1].name : "";
+    if (P || XT || !ASK_ON[name] || $("updscreen")) { rldTimer = setTimeout(askReload, 5000); return; }
+    rldAsked = RLD.code;
+    go("rldask", {version: RLD.version});
+  }
+  screens.rldask = function (args) {
+    render("rldask", '<div class="exitask"><div class="exitq">Neue Laterna-Version ' + esc(args.version) + "</div>" +
+      '<div class="updaskhint">Laterna lädt die neue Version in wenigen Sekunden, ohne Installation.<br>' +
+      "Mit „Später“ passiert das von selbst, wenn du die App das nächste Mal verlässt.</div>" +
+      '<span class="btn f" data-id="r-later" data-rldask="later">Später</span><span class="btn primary f" data-id="r-now" data-rldask="now">Jetzt laden</span></div>',
+      null, {focus: '[data-id="r-now"]'});
+  };
+  function reloadApp() {
+    try { var d = document.createElement("div"); d.className = "splash upd run"; d.innerHTML = '<div class="splash-in"><img src="logo.svg" alt="" class="updlogo"><div class="updtitle">Neue Version wird geladen …</div></div>'; document.body.appendChild(d); } catch (e) {}
+    setTimeout(function () { location.reload(); }, 300);
+  }
+  document.addEventListener("visibilitychange", function () { if (document.hidden && RLD && !P) location.reload(); });
 
   // start screen: optional sound from the server (/static/intro.mp3), then fade out; any key skips it
   function splash() {
