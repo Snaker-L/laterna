@@ -14,6 +14,16 @@
   // embedded as an overlay of the page that was clicked (app.js): that click counts for the browser's autoplay rule,
   // so the movie starts at once. Leaving closes the overlay instead of navigating inside the frame.
   const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; } })();
+  // where "Zurück" leads (Einstellungen › Allgemein › "Zurück nach einer Folge", user request 2026-11-17): an episode goes to its
+  // series page by default, "origin" goes back to the page the playback was started from (e.g. the home page)
+  const backHref = () => $("#back").href;
+  const toOrigin = () => item && item.type === "episode" && P.player_back === "origin";
+  const leaveBack = () => {
+    if (!toOrigin()) return leave(backHref());
+    if (embedded) return leave(null);                    // the overlay closes over the page it was opened from
+    if (history.length > 1 && document.referrer.startsWith(location.origin)) { history.back(); return; }
+    location.href = backHref();
+  };
   const leave = href => {
     if (!embedded) { location.href = href; return; }
     saveNow();   // the overlay is removed without beforeunload: save the position first
@@ -123,6 +133,7 @@
     $("#tdur").textContent = fmt(duration);
     $("#ptitle").textContent = item.type === "episode" ? `${item.show ? item.show.title + " · " : ""}S${item.season_number} E${item.episode_number} · ${item.title}` : item.title;
     $("#back").href = item.type === "episode" && item.parent ? `/item/${item.parent.id}` : `/item/${itemId}`;
+    if (embedded) window.parent.postMessage({laterna: "back", href: toOrigin() ? null : new URL($("#back").href).pathname}, location.origin);  // for the browser/phone back key
     document.title = item.title + " – Laterna";
     const srcH = (info.video || {}).height || 0, profH = {"1080p": 1080, "720p": 720, "480p": 480, "360p": 360};
     let qs = info.qualities.filter(q => q !== "original" && (!srcH || (profH[q] || 0) <= srcH));
@@ -238,7 +249,7 @@
     // transcode stream may end early if ffmpeg stops; treat as ended only near the end
     if (duration && cur() < duration - 15 && mode === "transcode") { load(cur()); return; }
     await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {});
-    if (nextEp) goNext(); else leave($("#back").href);  // series: the next episode starts by itself (like Disney+/Netflix)
+    if (nextEp) goNext(); else leaveBack();  // series: the next episode starts by itself (like Disney+/Netflix)
   });
   // transcoded stream dropped (MEDIA_ERR_NETWORK, e.g. after a long pause): reconnect at the current position by itself,
   // the error only shows when that keeps failing (3 attempts within 2 minutes)
@@ -264,7 +275,7 @@
   video.onclick = $("#btnplay").onclick;
   $("#btnback").onclick = () => doSeek(cur() - 10);
   $("#btnfwd").onclick = () => doSeek(cur() + 10);
-  $("#back").addEventListener("click", e => { if (embedded) { e.preventDefault(); leave($("#back").href); } });
+  $("#back").addEventListener("click", e => { if (embedded || toOrigin()) { e.preventDefault(); leaveBack(); } });
   $("#btnfs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen();
   $("#btnnext").onclick = () => { report(true); location.href = `/play/${nextEp.id}`; };
   $("#btnprev").onclick = () => { report(false); location.href = `/play/${prevEp.id}?t=0`; };  // previous episode: always from the beginning
@@ -285,7 +296,7 @@
     else if (e.key === "ArrowRight") doSeek(cur() + 10);
     else if (e.key === "f") $("#btnfs").onclick();
     else if (e.key === "m") video.muted = !video.muted;
-    else if (e.key === "Escape") leave($("#back").href);
+    else if (e.key === "Escape") leaveBack();
   });
   // "Intro überspringen" / "Abspann überspringen": segments detected by the server (settings › Serien)
   const skipBtn = document.createElement("button"); skipBtn.className = "skipbtn"; skipBtn.hidden = true; player.appendChild(skipBtn);
@@ -325,7 +336,7 @@
       if (left <= 0 && !video.paused) goNext();
     } else if (!nextEp && seg.credits && t >= seg.credits.start - 0.5 && t < duration - 1) {
       label = "Abspann überspringen";
-      act = async () => { ended = true; await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); leave($("#back").href); };
+      act = async () => { ended = true; await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); leaveBack(); };
     }
     if (!card) cardFrom = null;
     skipAction = act; skipBtn.textContent = label || ""; skipBtn.hidden = !label || inTrailer;

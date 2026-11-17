@@ -143,7 +143,7 @@ PREF_KEYS = {"policy_ok": int, "web_setup_done": bool, "hidden_nav": list, "hist
              "sub_color": str, "sub_position": str, "sub_size": str, "sub_burn": str, "normalize_downmix": bool,
              "auto_login": bool, "remember_tab": bool, "theme_music": bool, "time_format": str,
              "tile_order": str, "network_order": list, "studio_order": list, "genre_order": list,
-             "hidden_rows": list, "hidden_tiles": list, "layout": str}
+             "hidden_rows": list, "hidden_tiles": list, "layout": str, "player_back": str}
 LAYOUTS = ("laterna", "netflix", "disney", "prime", "joyn")  # look of the interface per profile (web, apps, TV)
 
 
@@ -158,7 +158,7 @@ def _prefs(user: dict) -> dict:
                  ("direct_stream", True), ("debug_level", "off"), ("sub_color", "white"), ("sub_position", "bottom"), ("sub_size", "normal"),
                  ("sub_burn", "auto"), ("normalize_downmix", True), ("auto_login", False), ("remember_tab", True),
                  ("theme_music", False), ("time_format", "24"), ("tile_order", "auto"), ("network_order", []), ("studio_order", []), ("genre_order", []),
-                 ("hidden_rows", []), ("hidden_tiles", []), ("layout", "laterna")):
+                 ("hidden_rows", []), ("hidden_tiles", []), ("layout", "laterna"), ("player_back", "show")):
         p.setdefault(k, v)
     p.pop("preroll_count", None)  # Kinotrailer setting, removed in 0.58.0
     return p
@@ -218,6 +218,7 @@ class PrefsBody(BaseModel):
     hidden_rows: list[str] | None = None   # home tile rows the profile switched off: net | stud | genre
     hidden_tiles: list[str] | None = None  # single tiles switched off: "net:<name>", "stud:<name>", "genre:<name>"
     layout: str | None = None            # laterna | netflix | disney | prime | joyn
+    player_back: str | None = None       # leaving an episode: show (its series page, default) | origin (where playback was started)
 
 
 @router.get("/me/server-languages")
@@ -255,6 +256,8 @@ def api_set_prefs(body: PrefsBody, user: dict = Depends(auth.current_user)):
     p["network_order"] = [str(x)[:120] for x in p["network_order"]][:500]
     p["studio_order"] = [str(x)[:120] for x in p["studio_order"]][:500]
     p["genre_order"] = [str(x)[:120] for x in p["genre_order"]][:500]
+    if p["player_back"] not in ("show", "origin"):
+        p["player_back"] = "show"
     p["hidden_rows"] = [x for x in dict.fromkeys(str(x) for x in p["hidden_rows"]) if x in TILE_ROWS]
     p["hidden_tiles"] = list(dict.fromkeys(str(x)[:130] for x in p["hidden_tiles"] if str(x).split(":", 1)[0] in TILE_ROWS))[:1500]
     p["region"] = str(p["region"] or "").upper()[:2]

@@ -715,6 +715,8 @@
       {k: "auto_login", type: "check", label: "Automatisch anmelden", hint: "Beim Start nicht fragen, welcher Laterna-Home-Benutzer schaut."},
       {k: "remember_tab", type: "check", label: "Reiter merken", hint: "Den zuletzt gewählten Reiter der Startseite merken."},
       {k: "start_tab", type: "select", label: "Startreiter", options: [["home", "Startseite"], ["trending", "Angesagt"], ["activity", "Aktivität"], ["profile", "Mein Profil"]]},
+      {k: "player_back", type: "select", label: "Zurück nach einer Folge", options: [["show", "Zur Serie"], ["origin", "Dorthin, wo ich gestartet habe (z. B. Startseite)"]],
+        hint: "Wohin „Zurück“ führt, wenn du eine Folge schaust – etwa nach „Weiterschauen“ auf der Startseite. Gilt für dein Profil auf allen Geräten, auch am Fernseher."},
       {k: "theme_music", type: "check", label: "Titelmusik spielen", hint: "Spielt auf der Seite einer Serie deren Titelmusik, wenn im Serienordner eine theme.mp3 liegt."},
       {k: "time_format", type: "select", label: "Zeitdarstellung", options: [["24", "24-Stunden"], ["12", "12-Stunden"]]},
     ], LATERNA.prefs, savePrefs);
