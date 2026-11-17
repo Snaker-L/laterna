@@ -500,6 +500,9 @@ h2.th { margin: 10px 0 6px; font-size: 26px; }
 /* Info › Sender & Studios: the logo rows like on the home screen; a picked-up logo is lifted and shows the arrows */
 .btn.small { font-size: 22px; padding: 8px 20px; margin: 0 0 0 24px; vertical-align: middle; }
 .tile.held { -webkit-transform: translateY(-12px); transform: translateY(-12px); box-shadow: 0 0 0 5px #f5b342, 0 12px 40px rgba(0,0,0,.8) !important; }
+.tile.off { opacity: .35; } .tile.off.focus { opacity: .7; }
+.tile .tooff { position: absolute; left: 0; right: 0; bottom: -30px; text-align: center; font-size: 18px; color: #f5b342; }
+.th.rowoff, .row.rowoff { opacity: .45; }
 .tile .toarr { position: absolute; left: 0; right: 0; top: -40px; text-align: center; font-size: 24px; color: #f5b342; text-shadow: 0 1px 3px #000; }
 
 /* ==================================================================== layouts per profile (same choice as in the browser:

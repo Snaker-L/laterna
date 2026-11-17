@@ -656,7 +656,7 @@
           row("Server", esc((h && h.name) || "Laterna") + " · Version " + esc((h && h.version) || "?")) + row("Adresse", esc(SERVER)) +
           row("Angemeldet als", esc(me ? me.display_name || me.username : "–")) + "</table>" +
           '<div style="margin-top:30px"><span class="btn f" data-id="i-avatar" data-avatar="1">Profilbild ändern</span>' +
-          '<span class="btn f" data-id="i-tileorder" data-tileorder="1">Sender &amp; Studios</span>' +
+          '<span class="btn f" data-id="i-tileorder" data-tileorder="1">Sender, Studios &amp; Genre</span>' +
           '<span class="btn f" data-id="i-layout" data-layout="1">Layout &amp; Design</span>' +
           (canUpd ? '<span class="btn primary f" data-id="i-upd" data-upd="1">' + (SHELL ? "Neue Version jetzt laden" : "Jetzt auf " + esc(latest) + " aktualisieren") + "</span>" : "") +
           '<span class="btn logout f" data-id="i-logout" data-logout="1">Von diesem Gerät abmelden</span></div>';
@@ -709,44 +709,59 @@
     });
   }
 
-  // ------------------------------------------------------------ Sender & Studios: order of the two logo rows on the home screen
-  // (same setting as Einstellungen › Mein Konto › Sender & Studios in the browser/app; saved per profile on the server).
-  // The rows look like on the home screen: OK picks a logo up, left/right moves it, OK (or Return) puts it down.
-  var TO = null;  // {mode, net:[names], stud:[names], info:{net:{}, stud:{}}, d, held:{list, i}, saveT}
+  // ------------------------------------------------------------ Sender, Studios & Genre: which tile rows on the home screen are shown,
+  // which tiles in them and their order (same setting as Einstellungen › Mein Konto › Sender, Studios & Genre in the browser/app;
+  // saved per profile on the server). OK on a logo switches it on/off; in "Eigene Reihenfolge" with "OK verschiebt" OK picks a logo up,
+  // left/right moves it, OK (or Return) puts it down.
+  var TO = null;  // {mode, act, net/stud/genre:[names], auto:{}, info:{}, rows:{}, tiles:{}, held:{list, i}, saveT}
+  var TO_ROWS = [["net", "Sender", "networks"], ["stud", "Studios", "studios"], ["genre", "Genre", "genres"]];
   screens.tileorder = function () {
-    render("tileorder", side("info") + '<div class="page pad" style="position:absolute;left:0;right:0;top:0"><h1>Sender &amp; Studios</h1><div id="tobox" class="msgbox">Lade…</div></div>', null, {focus: '[data-id="m-info"]'});
+    render("tileorder", side("info") + '<div class="page pad" style="position:absolute;left:0;right:0;top:0"><h1>Sender, Studios &amp; Genre</h1><div id="tobox" class="msgbox">Lade…</div></div>', null, {focus: '[data-id="m-info"]'});
     api("GET", "/me/tile-order", null, function (err, d) {
       if (err || !d) return msg(err || "Fehler");
-      TO = {mode: d.mode, net: [], stud: [], info: {net: {}, stud: {}}, d: d, held: null, saveT: null};
-      for (var i = 0; i < d.networks.length; i++) { TO.net.push(d.networks[i].name); TO.info.net[d.networks[i].name] = d.networks[i]; }
-      for (var j = 0; j < d.studios.length; j++) { TO.stud.push(d.studios[j].name); TO.info.stud[d.studios[j].name] = d.studios[j]; }
-      toRender('[data-id="to-' + TO.mode + '"]');
+      TO = {mode: d.mode, act: "hide", auto: {}, info: {}, rows: {}, tiles: {}, held: null, saveT: null};
+      for (var r = 0; r < TO_ROWS.length; r++) {
+        var k = TO_ROWS[r][0], list = d[TO_ROWS[r][2]] || [];
+        TO[k] = []; TO.info[k] = {};
+        for (var i = 0; i < list.length; i++) { TO[k].push(list[i].name); TO.info[k][list[i].name] = list[i]; }
+        TO.auto[k] = (d[TO_ROWS[r][2] + "_auto"] || TO[k]).slice();
+      }
+      var hr = d.hidden_rows || [], ht = d.hidden_tiles || [];
+      for (var a = 0; a < hr.length; a++) TO.rows[hr[a]] = true;
+      for (var b = 0; b < ht.length; b++) TO.tiles[ht[b]] = true;
+      toRender('[data-id="to-row-net"]');
     });
   };
+  function toNames(key) { return TO.mode === "manual" ? TO[key] : TO.auto[key]; }
   function toTrack(key) {
-    var names = TO[key], h = "";
+    var names = toNames(key), h = "";
     for (var i = 0; i < names.length; i++) {
-      var t = TO.info[key][names[i]] || {name: names[i], count: 0}, held = TO.held && TO.held.list === key && TO.held.i === i;
-      h += '<div class="tile f' + (t.logo ? "" : " nologo") + (held ? " held" : "") + '" data-id="to-' + key + "-" + i + '" data-to="' + key + '" data-i="' + i + '">' +
+      var t = TO.info[key][names[i]] || {name: names[i], count: 0}, held = TO.held && TO.held.list === key && TO.held.i === i, off = TO.tiles[key + ":" + names[i]];
+      h += '<div class="tile f' + (t.logo ? "" : " nologo") + (held ? " held" : "") + (off ? " off" : "") + '" data-id="to-' + key + "-" + i + '" data-to="' + key + '" data-i="' + i + '">' +
         (t.logo ? '<div class="lg"><span><img src="' + esc(t.logo) + '" alt=""></span></div>' : "") +
-        '<div class="tn">' + esc(t.name) + '</div><div class="tc">' + (t.count || 0) + "</div>" + (held ? '<div class="toarr">◀ ▶</div>' : "") + "</div>";
+        '<div class="tn">' + esc(t.name) + '</div><div class="tc">' + (t.count || 0) + "</div>" + (off ? '<div class="tooff">ausgeblendet</div>' : "") + (held ? '<div class="toarr">◀ ▶</div>' : "") + "</div>";
     }
     return h;
   }
   function toRender(fsel) {
     var el = $("tobox"); if (!el || !TO) return;
-    var man = TO.mode === "manual";
-    var h = '<p class="big muted">Reihenfolge der Logo-Reihen „Sender“ und „Studios“ auf deiner Startseite – gilt für dein Profil auf allen Geräten.</p>' +
-      '<div class="nbtns"><span class="btn f' + (man ? "" : " primary") + '" data-id="to-auto" data-tomode="auto">' + (man ? "" : "✓ ") + 'Automatisch – die mit den meisten Titeln zuerst</span>' +
+    var man = TO.mode === "manual", mv = man && TO.act === "move";
+    var h = '<p class="big muted">Welche Reihen und Kacheln du auf deiner Startseite siehst und in welcher Reihenfolge – gilt für dein Profil auf allen Geräten.</p><div class="nbtns">';
+    for (var r = 0; r < TO_ROWS.length; r++) {
+      var on = !TO.rows[TO_ROWS[r][0]];
+      h += '<span class="btn f' + (on ? " primary" : "") + '" data-id="to-row-' + TO_ROWS[r][0] + '" data-torow="' + TO_ROWS[r][0] + '">' + (on ? "✓ " : "✕ ") + TO_ROWS[r][1] + "</span>";
+    }
+    h += '</div><div class="nbtns"><span class="btn f' + (man ? "" : " primary") + '" data-id="to-auto" data-tomode="auto">' + (man ? "" : "✓ ") + 'Automatisch – die mit den meisten Titeln zuerst</span>' +
       '<span class="btn f' + (man ? " primary" : "") + '" data-id="to-manual" data-tomode="manual">' + (man ? "✓ " : "") + "Eigene Reihenfolge</span></div>";
-    if (man) {
-      h += '<p class="big muted">OK nimmt ein Logo auf, ◀ ▶ verschiebt es, OK legt es wieder ab. Neue Sender und Studios kommen automatisch ans Ende.</p>';
-      var lists = [["net", "Sender"], ["stud", "Studios"]];
-      for (var l = 0; l < lists.length; l++) {
-        var k = lists[l][0];
-        h += '<h2 class="th" style="margin-bottom:34px">' + lists[l][1] + ' <span class="btn small f" data-id="to-reset-' + k + '" data-toreset="' + k + '">Automatische Reihenfolge übernehmen</span></h2>' +
-          (TO[k].length ? '<div class="row tiles"><div class="track" id="to-track-' + k + '">' + toTrack(k) + "</div></div>" : '<p class="muted">Keine.</p>');
-      }
+    if (man) h += '<div class="nbtns"><span class="btn f' + (mv ? "" : " primary") + '" data-id="to-act-hide" data-toact="hide">' + (mv ? "" : "✓ ") + 'OK blendet ein/aus</span>' +
+      '<span class="btn f' + (mv ? " primary" : "") + '" data-id="to-act-move" data-toact="move">' + (mv ? "✓ " : "") + "OK verschiebt</span></div>";
+    h += '<p class="big muted">' + (mv ? "OK nimmt ein Logo auf, ◀ ▶ verschiebt es, OK legt es wieder ab. Neue kommen automatisch ans Ende." :
+      "OK auf einem Logo blendet es ein oder aus. Neue Sender, Studios und Genres kommen automatisch dazu.") + "</p>";
+    for (var l = 0; l < TO_ROWS.length; l++) {
+      var k = TO_ROWS[l][0];
+      h += '<h2 class="th' + (TO.rows[k] ? " rowoff" : "") + '" style="margin-bottom:34px">' + TO_ROWS[l][1] + (TO.rows[k] ? ' <span class="muted">– Reihe ausgeblendet</span>' : "") +
+        (man ? ' <span class="btn small f" data-id="to-reset-' + k + '" data-toreset="' + k + '">Automatische Reihenfolge übernehmen</span>' : "") + "</h2>" +
+        (TO[k].length ? '<div class="row tiles' + (TO.rows[k] ? " rowoff" : "") + '"><div class="track" id="to-track-' + k + '">' + toTrack(k) + "</div></div>" : '<p class="muted">Keine.</p>');
     }
     el.className = ""; el.innerHTML = h;
     bindTiles();
@@ -755,23 +770,29 @@
   }
   function toSave() {
     clearTimeout(TO.saveT);
-    var body = {tile_order: TO.mode, network_order: TO.net.slice(), studio_order: TO.stud.slice()};
+    var hr = [], ht = [], k;
+    for (k in TO.rows) if (TO.rows[k]) hr.push(k);
+    for (k in TO.tiles) if (TO.tiles[k]) ht.push(k);
+    var body = {tile_order: TO.mode, network_order: TO.net.slice(), studio_order: TO.stud.slice(), genre_order: TO.genre.slice(), hidden_rows: hr, hidden_tiles: ht};
     TO.saveT = setTimeout(function () { api("PUT", "/me/prefs", body, function (err) { toast(err ? err : "Gespeichert", err ? 6000 : 1500); }); }, 400);
   }
   function toAction(el) {
     if (el.getAttribute("data-tomode")) { TO.mode = el.getAttribute("data-tomode"); TO.held = null; toSave(); return toRender('[data-id="to-' + TO.mode + '"]'); }
+    if (el.getAttribute("data-toact")) { TO.act = el.getAttribute("data-toact"); TO.held = null; return toRender('[data-id="to-act-' + TO.act + '"]'); }
+    if (el.getAttribute("data-torow")) { var rk = el.getAttribute("data-torow"); TO.rows[rk] = !TO.rows[rk]; toSave(); return toRender('[data-id="to-row-' + rk + '"]'); }
     if (el.getAttribute("data-toreset")) {
       var k = el.getAttribute("data-toreset");
-      TO[k] = (k === "net" ? TO.d.networks_auto : TO.d.studios_auto).slice(); TO.held = null; toSave();
+      TO[k] = TO.auto[k].slice(); TO.held = null; toSave();
       return toRender('[data-id="to-reset-' + k + '"]');
     }
     var key = el.getAttribute("data-to"), i = +el.getAttribute("data-i");
-    TO.held = TO.held ? null : {list: key, i: i};  // OK: pick up / put down
-    toTrackRefresh(key);
+    if (TO.mode === "manual" && TO.act === "move") TO.held = TO.held ? null : {list: key, i: i};  // OK: pick up / put down
+    else { var id = key + ":" + toNames(key)[i]; TO.tiles[id] = !TO.tiles[id]; toSave(); }
+    toTrackRefresh(key, i);
   }
-  function toTrackRefresh(key) {
+  function toTrackRefresh(key, at) {
     var tr = $("to-track-" + key); if (!tr) return;
-    var i = TO.held ? TO.held.i : +(focused && focused.getAttribute("data-i"));
+    var i = TO.held ? TO.held.i : at != null ? at : +(focused && focused.getAttribute("data-i"));
     tr.innerHTML = toTrack(key); bindTiles();
     setFocus(tr.querySelector('[data-i="' + i + '"]'));
   }
@@ -1861,7 +1882,7 @@
     if (el.getAttribute("data-tileorder")) return go("tileorder");
     if (el.getAttribute("data-layout")) return go("layout");
     if (name === "layout" && el.getAttribute("data-ly")) return layoutSave(el.getAttribute("data-ly"));
-    if (name === "tileorder" && (el.getAttribute("data-to") || el.getAttribute("data-tomode") || el.getAttribute("data-toreset"))) return toAction(el);
+    if (name === "tileorder" && (el.getAttribute("data-to") || el.getAttribute("data-tomode") || el.getAttribute("data-toreset") || el.getAttribute("data-torow") || el.getAttribute("data-toact"))) return toAction(el);
     if (el.getAttribute("data-logout")) return signOut(el);
     if (el.getAttribute("data-preset")) return pickPreset(el);
     if (el.getAttribute("data-k")) return keyPress(el);
