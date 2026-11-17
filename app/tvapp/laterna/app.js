@@ -1575,7 +1575,8 @@
   var NEXT_ICON = '<svg viewBox="0 0 24 24" width="38" height="38"><path d="M6 5l9 7-9 7z" fill="#111"></path><rect x="16" y="5" width="3" height="14" fill="#111"></rect></svg>';
   function nextCardHtml(n, head) {
     var pic = n.backdrop_url || n.thumb_url, r = RING.toFixed(1);
-    return '<div class="nchead"><span class="nclabel">' + (head || 'ALS N\u00c4CHSTES IN <b id="nccount"></b>') + '</span><span class="ncclose f" data-id="c-ncclose" data-c="nextclose">\u00d7 Schlie\u00dfen</span></div>' +
+    var left = !head && n.season_left ? '<div class="ncleft">' + (n.season_left === 1 ? "Letzte Folge" : "Noch " + n.season_left + " Folgen") + "</div>" : "";  // episodes of this season still to come
+    return left + '<div class="nchead"><span class="nclabel">' + (head || 'ALS N\u00c4CHSTES IN <b id="nccount"></b>') + '</span><span class="ncclose f" data-id="c-ncclose" data-c="nextclose">\u00d7 Schlie\u00dfen</span></div>' +
       '<div class="ncbox f" data-id="c-nextnow" data-c="nextnow"><div class="ncthumb" style="' + bg(pic) + '"><i>' + NEXT_ICON + '</i>' +
       (head ? "" : '<svg class="ncring" viewBox="0 0 92 92"><circle cx="46" cy="46" r="42"></circle><circle id="ncarc" class="ncarc" cx="46" cy="46" r="42" stroke-dasharray="' + r + '" stroke-dashoffset="' + r + '" transform="rotate(-90 46 46)"></circle></svg>') +
       '</div><div class="nctext"><small>' + esc(P.item && P.item.show ? P.item.show.title : "") + "</small><b>S" + n.season_number + ":F" + n.episode_number + " " + esc(n.title) +

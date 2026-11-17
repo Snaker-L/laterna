@@ -1877,7 +1877,11 @@ def api_next_episode(item_id: int, user: dict = Depends(auth.current_user)):
     if not nxt:
         return None
     full = db.q1(f"SELECT {ITEM_COLS} FROM items WHERE id = ?", (nxt["id"],))  # with pictures, rating and duration for the "Als Nächstes" card
-    return _with_progress([full], user["id"])[0]
+    out = _with_progress([full], user["id"])[0]
+    if full["parent_id"] == item["parent_id"]:  # "Noch 2 Folgen" / "Letzte Folge" above the card: episodes after this one in its season
+        out["season_left"] = db.q1("SELECT COUNT(*) AS n FROM items WHERE parent_id = ? AND type = 'episode' AND episode_number > ? AND missing = 0",
+                                   (item["parent_id"], item["episode_number"]))["n"]
+    return out
 
 
 @router.post("/items/{item_id}/segments/detect")
