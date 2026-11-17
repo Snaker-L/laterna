@@ -2476,10 +2476,10 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
 // "Abspielen" starts right away: the player opens as a full-screen frame over this page. The click here is the user
 // gesture the browser's autoplay rule asks for - a new page /play/... would need a second click on its play button.
 (() => {
-  let frame = null, backUrl = null;
+  let frame = null, backUrl = null, backTo = null;  // backTo: the series page an episode returns to (player.js "back" message)
   function open(href) {
     if (frame) return;
-    backUrl = location.pathname + location.search;
+    backUrl = location.pathname + location.search; backTo = null;
     frame = document.createElement("iframe");
     frame.className = "playerframe"; frame.src = href; frame.title = "Player";
     frame.allow = "autoplay; fullscreen; picture-in-picture"; frame.allowFullscreen = true;
@@ -2501,10 +2501,12 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
   window.addEventListener("message", e => {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || !e.data) return;
     if (e.data.laterna === "close") close(e.data.href);
+    else if (e.data.laterna === "back") backTo = e.data.href || null;
     else if (e.data.laterna === "url" && e.data.href) history.replaceState({laternaPlayer: true}, "", e.data.href);  // next episode
   });
   // browser back while playing: close the player, reload the page so "Fortsetzen"/progress is current
-  window.addEventListener("popstate", () => { if (frame) { frame.remove(); frame = null; location.reload(); } });
+  // with an episode (setting "Zurück nach einer Folge" = Zur Serie) the back key leads to its series page instead
+  window.addEventListener("popstate", () => { if (frame) { frame.remove(); frame = null; const to = backTo; backTo = null; if (to && to !== location.pathname) location.replace(to); else location.reload(); } });
 })();
 
 // streaming layouts: the bar on top is see-through over the banner and turns solid once the page scrolls

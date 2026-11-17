@@ -658,6 +658,7 @@
           '<div style="margin-top:30px"><span class="btn f" data-id="i-avatar" data-avatar="1">Profilbild ändern</span>' +
           '<span class="btn f" data-id="i-tileorder" data-tileorder="1">Sender, Studios &amp; Genre</span>' +
           '<span class="btn f" data-id="i-layout" data-layout="1">Layout &amp; Design</span>' +
+          '<span class="btn f" data-id="i-pback" data-pback="1">Zurück nach einer Folge: ' + (PREFS.player_back === "origin" ? "wo gestartet" : "zur Serie") + "</span>" +
           (canUpd ? '<span class="btn primary f" data-id="i-upd" data-upd="1">' + (SHELL ? "Neue Version jetzt laden" : "Jetzt auf " + esc(latest) + " aktualisieren") + "</span>" : "") +
           '<span class="btn logout f" data-id="i-logout" data-logout="1">Von diesem Gerät abmelden</span></div>';
       });
@@ -1592,7 +1593,7 @@
   }
   // big question in the middle of the screen (user wish 2026-11-15): "Weiterschauen" starts the next episode, "Abbrechen" leaves
   function stillWatching() {
-    var pl = $("pl"); if (!pl || !P.next) { stopPlayer(); return back(); }
+    var pl = $("pl"); if (!pl || !P.next) return leavePlayer(true);
     try { if (av) av.pause(); else if ($("vid")) $("vid").pause(); } catch (e) {}
     P.paused = true; P.cardClosed = true; P.still = true; P.skip = null;
     if ($("pnext")) $("pnext").style.display = "none"; if ($("pskip")) $("pskip").style.display = "none";
@@ -1661,7 +1662,7 @@
     if (!P || P.ended) return;
     if (P.mode !== "direct" && P.duration && P.pos < P.duration - 20 && (P.resumes = (P.resumes || 0) + 1) <= 3) return startStream(P.pos);  // stream stopped early: resume
     P.ended = true; report(true);
-    if (P.next) playNext(true); else back();  // series: the next episode starts by itself (like Disney+/Netflix)
+    if (P.next) playNext(true); else leavePlayer(false);  // series: the next episode starts by itself (like Disney+/Netflix)
   }
   // ------------------------------------------------------------ OSD states (like the big streaming apps)
   // "osd": controls visible · "paused": dimmed picture with title and description · "scrub": thumbnail strip while jumping
@@ -1839,6 +1840,19 @@
     if (pause) { P.pauseClock = setInterval(function () { if (P && P.paused) showPos(P.pos); else clearInterval(P.pauseClock); }, 20000); report(false); }
     wake();
   }
+  // leaving the player (Return, Stop, end of the last episode). Setting "Zurück nach einer Folge" (prefs player_back, user request
+  // 2026-11-17): an episode leads to its series page (default) - also when it was started from "Weiterschauen" on the home screen;
+  // "origin" goes back to where it was started. stop = false when the playback already ended (finished() reported it).
+  function leavePlayer(stop) {
+    var it = P && P.item, show = it && it.type === "episode" && it.show ? it.show.id : null, sn = it ? it.season_number : null;
+    if (stop) stopPlayer();
+    var prev = stack[stack.length - 2];
+    if (show && PREFS.player_back !== "origin" && !(prev && prev.name === "detail" && prev.args && prev.args.id === show)) {
+      stack.pop();
+      return go("detail", sn != null ? {id: show, season: sn} : {id: show});
+    }
+    back();
+  }
   function stopPlayer() {
     if (!P) return;
     clearInterval(P.pauseClock);
@@ -1853,9 +1867,9 @@
     if (c === "nextnow") return playNext(false);
     if (c === "nextclose") return closeNextCard();
     if (c === "stillgo") return playNext(false);
-    if (c === "stillno") { stopPlayer(); return back(); }
+    if (c === "stillno") { return leavePlayer(true); }
     if (c === "pp" || c === "tl") return togglePause();
-    if (c === "back") { stopPlayer(); return back(); }
+    if (c === "back") { return leavePlayer(true); }
     if (c === "restart") { P.seekTarget = 0; return doSeek(0, true); }
     if (c.indexOf("menu:") === 0) return openMenu(c.slice(5));
     if (c.indexOf("audio:") === 0) { closeMenu(false); pickAudio(+c.slice(6)); var ca = screen.querySelector('[data-id="ch-audio"]'); if (ca) setFocus(ca); return; }
@@ -1882,6 +1896,15 @@
     if (el.getAttribute("data-avatar")) return go("avatars");
     if (el.getAttribute("data-tileorder")) return go("tileorder");
     if (el.getAttribute("data-layout")) return go("layout");
+    if (el.getAttribute("data-pback")) {  // same setting as Einstellungen › Allgemein › "Zurück nach einer Folge" in the browser
+      var pb = PREFS.player_back === "origin" ? "show" : "origin";
+      return api("PUT", "/me/prefs", {player_back: pb}, function (err, p) {
+        if (err) return toast(err, 6000);
+        PREFS.player_back = (p && p.player_back) || pb;
+        el.textContent = "Zurück nach einer Folge: " + (PREFS.player_back === "origin" ? "wo gestartet" : "zur Serie");
+        toast(PREFS.player_back === "origin" ? "Zurück führt dorthin, wo du gestartet hast" : "Zurück führt zur Serie", 2500);
+      });
+    }
     if (name === "layout" && el.getAttribute("data-ly")) return layoutSave(el.getAttribute("data-ly"));
     if (name === "tileorder" && (el.getAttribute("data-to") || el.getAttribute("data-tomode") || el.getAttribute("data-toreset") || el.getAttribute("data-torow") || el.getAttribute("data-toact"))) return toAction(el);
     if (el.getAttribute("data-logout")) return signOut(el);
@@ -1909,7 +1932,7 @@
     if (name === "play" && P) {
       if (P.still) {  // "Schaust du noch?": only its two buttons; Return = Abbrechen
         ev.preventDefault();
-        if (k === K.BACK || k === K.ESC || k === K.STOP) { stopPlayer(); return back(); }
+        if (k === K.BACK || k === K.ESC || k === K.STOP) { return leavePlayer(true); }
         if (k === K.LEFT || k === K.RIGHT) { var sb = screen.querySelectorAll("#pstill .f"); if (sb.length > 1) setFocus(sb[k === K.LEFT ? 0 : 1]); return; }
         if (k === K.OK) return onOk();
         if (k === K.PLAY || k === K.PLAYPAUSE) return playNext(false);
@@ -1927,13 +1950,13 @@
         ev.preventDefault();
         if (P.scrub) return cancelScrub();
         if (!wasHidden && !P.paused) { P.osd = false; setMode(); return; }  // first Back only hides the controls
-        stopPlayer(); return back();
+        return leavePlayer(true);
       }
       wake();
       if (k === K.PLAY) return togglePause(false);
       if (k === K.PAUSE) return togglePause(true);
       if (k === K.PLAYPAUSE) return togglePause();
-      if (k === K.STOP) { stopPlayer(); return back(); }
+      if (k === K.STOP) { return leavePlayer(true); }
       if (k === K.FF) return scrub(1);
       if (k === K.RW) return scrub(-1);
       if (k === K.LEFT || k === K.RIGHT) {
