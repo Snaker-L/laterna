@@ -1033,6 +1033,10 @@ body.playeropen { overflow: hidden; }
 .torow .tologo img{max-width:90%;max-height:80%;object-fit:contain}
 .torow .toname{flex:1;min-width:0}
 .torow .linkbtn[disabled]{opacity:.25}
+.torow .tovis{display:flex;align-items:center;cursor:pointer}.torow .tovis input{width:1.15em;height:1.15em;margin:0}
+.torow.off .tologo,.torow.off .toname{opacity:.4}.torow.off .toname{text-decoration:line-through}
+.tolist.rowoff{opacity:.45}
+.tolist:not(:has([draggable])) .torow{cursor:default}
 /* 2026-11-15: users grouped by household */
 .usertable .hhhead td{padding-top:1.4em;color:var(--fg,#fff);font-weight:400}
 .usertable .hhname b{font-size:1.1em;color:var(--accent)}

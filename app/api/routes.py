@@ -142,7 +142,8 @@ PREF_KEYS = {"policy_ok": int, "web_setup_done": bool, "hidden_nav": list, "hist
              "quality_remote": str, "direct_small": bool, "direct_play": bool, "direct_stream": bool, "debug_level": str,
              "sub_color": str, "sub_position": str, "sub_size": str, "sub_burn": str, "normalize_downmix": bool,
              "auto_login": bool, "remember_tab": bool, "theme_music": bool, "time_format": str,
-             "tile_order": str, "network_order": list, "studio_order": list, "layout": str}
+             "tile_order": str, "network_order": list, "studio_order": list, "genre_order": list,
+             "hidden_rows": list, "hidden_tiles": list, "layout": str}
 LAYOUTS = ("laterna", "netflix", "disney", "prime", "joyn")  # look of the interface per profile (web, apps, TV)
 
 
@@ -156,7 +157,8 @@ def _prefs(user: dict) -> dict:
                  ("region", ""), ("notif_seen", 0), ("quality_remote", "4000"), ("direct_small", True), ("direct_play", True),
                  ("direct_stream", True), ("debug_level", "off"), ("sub_color", "white"), ("sub_position", "bottom"), ("sub_size", "normal"),
                  ("sub_burn", "auto"), ("normalize_downmix", True), ("auto_login", False), ("remember_tab", True),
-                 ("theme_music", False), ("time_format", "24"), ("tile_order", "auto"), ("network_order", []), ("studio_order", []), ("layout", "laterna")):
+                 ("theme_music", False), ("time_format", "24"), ("tile_order", "auto"), ("network_order", []), ("studio_order", []), ("genre_order", []),
+                 ("hidden_rows", []), ("hidden_tiles", []), ("layout", "laterna")):
         p.setdefault(k, v)
     p.pop("preroll_count", None)  # Kinotrailer setting, removed in 0.58.0
     return p
@@ -171,7 +173,7 @@ def api_reset_prefs(body: ResetBody, user: dict = Depends(auth.current_user)):
     p = _prefs(user)
     keep = {"web_setup_done", "history_prompt_done", "history_visibility", "notif_seen", "streaming_services"}
     if body.scope == "custom":
-        for k in ("hidden_nav", "card_size", "start_tab", "layout"):
+        for k in ("hidden_nav", "card_size", "start_tab", "layout", "hidden_rows", "hidden_tiles"):
             p.pop(k, None)
     else:
         p = {k: v for k, v in p.items() if k in keep}
@@ -209,9 +211,12 @@ class PrefsBody(BaseModel):
     remember_tab: bool | None = None
     theme_music: bool | None = None
     time_format: str | None = None       # 24 | 12
-    tile_order: str | None = None        # auto (most titles first) | manual (network_order / studio_order)
+    tile_order: str | None = None        # auto (most titles first) | manual (network_order / studio_order / genre_order)
     network_order: list[str] | None = None
     studio_order: list[str] | None = None
+    genre_order: list[str] | None = None
+    hidden_rows: list[str] | None = None   # home tile rows the profile switched off: net | stud | genre
+    hidden_tiles: list[str] | None = None  # single tiles switched off: "net:<name>", "stud:<name>", "genre:<name>"
     layout: str | None = None            # laterna | netflix | disney | prime | joyn
 
 
@@ -249,6 +254,9 @@ def api_set_prefs(body: PrefsBody, user: dict = Depends(auth.current_user)):
         p["tile_order"] = "auto"
     p["network_order"] = [str(x)[:120] for x in p["network_order"]][:500]
     p["studio_order"] = [str(x)[:120] for x in p["studio_order"]][:500]
+    p["genre_order"] = [str(x)[:120] for x in p["genre_order"]][:500]
+    p["hidden_rows"] = [x for x in dict.fromkeys(str(x) for x in p["hidden_rows"]) if x in TILE_ROWS]
+    p["hidden_tiles"] = list(dict.fromkeys(str(x)[:130] for x in p["hidden_tiles"] if str(x).split(":", 1)[0] in TILE_ROWS))[:1500]
     p["region"] = str(p["region"] or "").upper()[:2]
     if p["layout"] not in LAYOUTS:
         p["layout"] = "laterna"
@@ -2216,12 +2224,13 @@ def _seasons_now(user: dict) -> list[tuple[str, list[dict]]]:
     return [(n, items) for n, (_, a, b) in SEASONS.items() if _in_season(a, b) and (items := _season_items(user, n))]
 
 
-def _genre_tiles(user: dict, seasons: list | None = None) -> list[dict]:
+def _genre_tiles(user: dict, seasons: list | None = None, auto: bool = False) -> list[dict]:
     """Home row "Genre" below "Sender"/"Studios" (user request 2026-11-16): one name tile per genre, the biggest first;
     a seasonal one ("Weihnachten") in front while it is its time."""
     seasons = _seasons_now(user) if seasons is None else seasons
-    return ([{"name": n, "logo": None, "count": len(items), "season": True} for n, items in seasons]
-            + [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)])
+    t = ([{"name": n, "logo": None, "count": len(items), "season": True} for n, items in seasons]
+         + [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)])
+    return t if auto else _ordered(user, t, "genre_order")
 
 
 @router.get("/genre")
@@ -2302,12 +2311,28 @@ def _studio_tiles(user: dict, auto: bool = False) -> list[dict]:
     return t if auto else _ordered(user, t, "studio_order")
 
 
+TILE_ROWS = ("net", "stud", "genre")  # home rows Sender / Studios / Genre - keys of hidden_rows and hidden_tiles ("net:<name>")
+
+
+def _shown(user: dict, tiles: list[dict], row: str) -> list[dict]:
+    """What the profile wants to see of a tile row (Einstellungen › Sender, Studios & Genre, user request 2026-11-17):
+    nothing when the whole row is switched off, otherwise without the single tiles it switched off."""
+    p = _prefs(user)
+    if row in p["hidden_rows"]:
+        return []
+    off = {k.split(":", 1)[1] for k in p["hidden_tiles"] if k.startswith(row + ":")}
+    return [t for t in tiles if t["name"] not in off] if off else tiles
+
+
 @router.get("/me/tile-order")
 def api_tile_order(user: dict = Depends(auth.current_user)):
-    """Einstellungen › Sender & Studios: the rows as the profile sees them now, plus the automatic order."""
+    """Einstellungen › Sender, Studios & Genre: all tiles in the profile's order (also the hidden ones),
+    the automatic order and what the profile switched off."""
     p = _prefs(user)
-    return {"mode": p["tile_order"], "networks": _network_tiles(user), "studios": _studio_tiles(user),
-            "networks_auto": [t["name"] for t in _network_tiles(user, True)], "studios_auto": [t["name"] for t in _studio_tiles(user, True)]}
+    return {"mode": p["tile_order"], "networks": _network_tiles(user), "studios": _studio_tiles(user), "genres": _genre_tiles(user),
+            "networks_auto": [t["name"] for t in _network_tiles(user, True)], "studios_auto": [t["name"] for t in _studio_tiles(user, True)],
+            "genres_auto": [t["name"] for t in _genre_tiles(user, auto=True)],
+            "hidden_rows": p["hidden_rows"], "hidden_tiles": p["hidden_tiles"]}
 
 
 def _label_items(user: dict, name: str, movie_key: str, show_key: str) -> list[dict]:
@@ -2413,9 +2438,9 @@ def api_home(user: dict = Depends(auth.current_user)):
         "recent_episodes": _with_progress(recent_episodes, uid),
         "per_library": per_library,
         "genre_rows": season_rows + _genre_rows(user, uid),
-        "networks": _network_tiles(user),
-        "studios": _studio_tiles(user),
-        "genres": _genre_tiles(user, seasons),
+        "networks": _shown(user, _network_tiles(user), "net"),
+        "studios": _shown(user, _studio_tiles(user), "stud"),
+        "genres": _shown(user, _genre_tiles(user, seasons), "genre"),
         "libraries": libraries,
         "watchlist": watchlist,
     }

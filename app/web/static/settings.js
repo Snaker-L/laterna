@@ -59,7 +59,7 @@
 
   // [key, label, icon, restriction?]  restriction: true = admins only, "home" = household members (Laterna Home) and admins
   const NAV = [
-    {id: "account", title: "Mein Konto", items: [["konto", "Profil & Sicherheit", "user"], ["meinesprachen", "Sprachen", "lang"], ["layout", "Layout & Design", "palette"], ["meinemediatheken", "Mediatheken", "library"], ["senderstudios", "Sender & Studios", "tv"], ["datenschutz", "Datenschutz", "lock"]]},
+    {id: "account", title: "Mein Konto", items: [["konto", "Profil & Sicherheit", "user"], ["meinesprachen", "Sprachen", "lang"], ["layout", "Layout & Design", "palette"], ["meinemediatheken", "Mediatheken", "library"], ["senderstudios", "Sender, Studios & Genre", "tv"], ["datenschutz", "Datenschutz", "lock"]]},
     {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", true]]},
     {id: "apps", title: "Apps & Fernseher", items: [["geraete", "Alle Geräte", "devices"], ["desktop", "Desktop-App", "desktop"], ["mobile", "Handy & Tablet", "phone"], ["samsungtv", "Samsung TV", "tv"], ["androidtv", "Android TV & Fire TV", "tv"]]},
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
@@ -316,32 +316,53 @@
     timers.push(setInterval(() => render().catch(() => {}), 12000));
   };
 
-  // Mein Konto › Sender & Studios: the order of the two logo rows on the start page (all devices, also the TV)
+  // Mein Konto › Sender, Studios & Genre: which of the three tile rows on the start page are shown, which tiles in them
+  // and their order (per profile, all devices, also the TV)
   SECTIONS.senderstudios = async el => {
-    let d = await api("/me/tile-order");
-    let mode = d.mode, nets = d.networks.map(t => t.name), studs = d.studios.map(t => t.name);
-    const info = {net: {}, stud: {}};  // a name can be both a network and a studio (Nickelodeon) with different counts
-    d.networks.forEach(t => info.net[t.name] = t); d.studios.forEach(t => info.stud[t.name] = t);
+    const d = await api("/me/tile-order");
+    const ROWS = [["net", "Sender", "networks"], ["stud", "Studios", "studios"], ["genre", "Genre", "genres"]];
+    let mode = d.mode;
+    const order = {}, info = {}, auto = {};  // a name can be both a network and a studio (Nickelodeon) with different counts
+    ROWS.forEach(([k, , f]) => { order[k] = (d[f] || []).map(t => t.name); info[k] = {}; (d[f] || []).forEach(t => info[k][t.name] = t); auto[k] = d[f + "_auto"] || order[k].slice(); });
+    const hidRows = new Set(d.hidden_rows || []), hidTiles = new Set(d.hidden_tiles || []);
     let saveT = null;
-    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("/me/prefs", {method: "PUT", body: {tile_order: mode, network_order: nets, studio_order: studs}}).then(() => toast("Gespeichert")).catch(e => alert(e.message)), 400); };
-    const list = (key, names) => `<div class="tolist" data-list="${key}">${names.map((n, i) => {
-      const t = info[key][n] || {name: n};
-      return `<div class="torow" draggable="true" data-i="${i}"><span class="tohandle" title="Ziehen zum Verschieben">⠿</span>
-        <span class="tologo">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(n)}</b>`}</span><span class="toname">${esc(n)} <span class="hint">${t.count || 0} Titel</span></span>
-        <button class="linkbtn" data-mv="-1" ${i ? "" : "disabled"} title="Nach vorne">▲</button><button class="linkbtn" data-mv="1" ${i < names.length - 1 ? "" : "disabled"} title="Nach hinten">▼</button></div>`;
-    }).join("") || `<p class="hint">Keine.</p>`}</div>`;
+    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("/me/prefs", {method: "PUT", body: {tile_order: mode, network_order: order.net, studio_order: order.stud, genre_order: order.genre,
+      hidden_rows: [...hidRows], hidden_tiles: [...hidTiles]}}).then(() => toast("Gespeichert")).catch(e => alert(e.message)), 400); };
+    const man = () => mode === "manual";
+    const list = key => {
+      const names = man() ? order[key] : auto[key], rowOff = hidRows.has(key);
+      return `<div class="tolist${rowOff ? " rowoff" : ""}" data-list="${key}">${names.map((n, i) => {
+        const t = info[key][n] || {name: n}, off = hidTiles.has(key + ":" + n);
+        return `<div class="torow${off ? " off" : ""}" ${man() ? `draggable="true"` : ""} data-i="${i}">${man() ? `<span class="tohandle" title="Ziehen zum Verschieben">⠿</span>` : ""}
+          <label class="tovis" title="${off ? "Ausgeblendet – anklicken zum Einblenden" : "Angezeigt – anklicken zum Ausblenden"}"><input type="checkbox" data-vis="${esc(n)}" ${off ? "" : "checked"} ${rowOff ? "disabled" : ""}></label>
+          <span class="tologo">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(n)}</b>`}</span><span class="toname">${esc(n)} <span class="hint">${t.count || 0} Titel${off ? " · ausgeblendet" : ""}</span></span>
+          ${man() ? `<button class="linkbtn" data-mv="-1" ${i ? "" : "disabled"} title="Nach vorne">▲</button><button class="linkbtn" data-mv="1" ${i < names.length - 1 ? "" : "disabled"} title="Nach hinten">▼</button>` : ""}</div>`;
+      }).join("") || `<p class="hint">Keine.</p>`}</div>`;
+    };
     const render = () => {
-      el.innerHTML = `<p class="hint">Reihenfolge der Logo-Reihen „Sender“ und „Studios“ auf deiner Startseite – gilt für dein Profil auf allen Geräten, auch am Fernseher.</p>
-        <label class="frow-check"><input type="radio" name="tomode" value="auto" ${mode === "auto" ? "checked" : ""}> Automatisch – die mit den meisten Titeln zuerst</label>
-        <label class="frow-check"><input type="radio" name="tomode" value="manual" ${mode === "manual" ? "checked" : ""}> Eigene Reihenfolge</label>
-        ${mode === "manual" ? `<p class="hint">Ziehen oder mit ▲▼ verschieben. Neue Sender und Studios kommen automatisch ans Ende.</p>
-        <h3>Sender <button class="linkbtn" data-reset="net">Automatische Reihenfolge übernehmen</button></h3>${list("net", nets)}
-        <h3>Studios <button class="linkbtn" data-reset="stud">Automatische Reihenfolge übernehmen</button></h3>${list("stud", studs)}` : ""}`;
+      el.innerHTML = `<p class="hint">Welche der Reihen „Sender“, „Studios“ und „Genre“ auf deiner Startseite erscheinen, welche Kacheln darin zu sehen sind und in welcher Reihenfolge – gilt für dein Profil auf allen Geräten, auch am Fernseher.</p>
+        <h3>Reihen auf der Startseite</h3>
+        ${ROWS.map(([k, label]) => `<label class="frow-check"><input type="checkbox" data-row="${k}" ${hidRows.has(k) ? "" : "checked"}> ${label} anzeigen</label>`).join("")}
+        <h3>Reihenfolge</h3>
+        <label class="frow-check"><input type="radio" name="tomode" value="auto" ${man() ? "" : "checked"}> Automatisch – die mit den meisten Titeln zuerst</label>
+        <label class="frow-check"><input type="radio" name="tomode" value="manual" ${man() ? "checked" : ""}> Eigene Reihenfolge</label>
+        <p class="hint">Mit dem Häkchen blendest du einzelne Kacheln ein oder aus.${man() ? " Ziehen oder mit ▲▼ verschieben." : ""} Neue Sender, Studios und Genres kommen automatisch dazu${man() ? " (ans Ende)" : ""}.</p>
+        ${ROWS.map(([k, label]) => `<h3>${label}${hidRows.has(k) ? ` <span class="hint">– Reihe ausgeblendet</span>` : ""}
+          <button class="linkbtn" data-all="${k}" data-on="1">Alle einblenden</button> <button class="linkbtn" data-all="${k}" data-on="0">Alle ausblenden</button>
+          ${man() ? ` <button class="linkbtn" data-reset="${k}">Automatische Reihenfolge übernehmen</button>` : ""}</h3>${list(k)}`).join("")}`;
       el.querySelectorAll('[name="tomode"]').forEach(r => r.onchange = () => { mode = r.value; save(); render(); });
-      el.querySelectorAll("[data-reset]").forEach(b => b.onclick = () => { if (b.dataset.reset === "net") nets = d.networks_auto.slice(); else studs = d.studios_auto.slice(); save(); render(); });
+      el.querySelectorAll("[data-row]").forEach(c => c.onchange = () => { c.checked ? hidRows.delete(c.dataset.row) : hidRows.add(c.dataset.row); save(); render(); });
+      el.querySelectorAll("[data-reset]").forEach(b => b.onclick = () => { order[b.dataset.reset] = auto[b.dataset.reset].slice(); save(); render(); });
+      el.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
+        const k = b.dataset.all; order[k].forEach(n => b.dataset.on === "1" ? hidTiles.delete(k + ":" + n) : hidTiles.add(k + ":" + n));
+        if (b.dataset.on === "1") hidRows.delete(k);
+        save(); render();
+      });
       el.querySelectorAll(".tolist").forEach(box => {
-        const arr = () => box.dataset.list === "net" ? nets : studs;
-        const move = (from, to) => { const a = arr(); if (to < 0 || to >= a.length || from === to) return; a.splice(to, 0, a.splice(from, 1)[0]); save(); render(); };
+        const key = box.dataset.list;
+        box.querySelectorAll("[data-vis]").forEach(c => c.onchange = () => { const id = key + ":" + c.dataset.vis; c.checked ? hidTiles.delete(id) : hidTiles.add(id); save(); render(); });
+        if (!man()) return;
+        const move = (from, to) => { const a = order[key]; if (to < 0 || to >= a.length || from === to) return; a.splice(to, 0, a.splice(from, 1)[0]); save(); render(); };
         box.querySelectorAll("[data-mv]").forEach(b => b.onclick = () => { const i = +b.closest(".torow").dataset.i; move(i, i + +b.dataset.mv); });
         let dragI = null;
         box.querySelectorAll(".torow").forEach(r => {
