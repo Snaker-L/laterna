@@ -728,3 +728,6 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 /* 1.45.2: focused button in "Schaust du noch?" and the exit/update question is violet, not white */
 .stillask .btn.f, .exitask .btn.f { background: #33373c; color: #fff; }
 .stillask .btn.f.focus, .exitask .btn.f.focus { background: #6c5ce7; color: #fff; box-shadow: 0 0 0 5px #fff !important; }
+
+/* "Noch 2 Folgen" / "Letzte Folge" above the "Als Nächstes" card (2026-11-17) */
+.pnext .ncleft { display: inline-block; margin: 0 0 10px 6px; padding: 6px 22px; border-radius: 24px; background: #7b3fe4; color: #fff; font-size: 22px; font-weight: bold; letter-spacing: 1px; text-shadow: none; }
