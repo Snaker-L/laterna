@@ -520,6 +520,7 @@ const pages = {
       + tileRow("Studios", d.studios, "/studio", "Titel")
       + tileRow("Genre", d.genres, "/genre", "Titel")
       + section("Weiterschauen", d.continue_watching, {play: true, wide: true})
+      + section("Weiterhören", d.continue_listening)
       + section("Empfehlungen für dich", d.recommended)
       + section("Merkliste", d.watchlist, {more: "/watchlist"})
       + d.per_library.map(pl => section("Zuletzt in " + pl.library.name + " hinzugefügt", pl.items, {more: pl.library.id ? `/library/${pl.library.id}?sort=added` : null, wide: pl.library.type === "other"})).join("")
@@ -1390,6 +1391,7 @@ async function musicPage(app, it) {
   const cover = it.has_poster ? it.poster_url : it.thumb_url;
   const queue = tracks.map(t => trackEntry(t, it, artist));
   const resume = book ? bookResume(tracks) : null;
+  const allHeard = book && tracks.length > 0 && tracks.every(t => t.progress && t.progress.watched);
   const resumeLabel = resume && (resume.time > 0 || resume.index > 0)
     ? `Weiterhören <small>(${tracks.length > 1 ? `Teil ${resume.index + 1} · ` : ""}${fmtClock(resume.time)})</small>` : "Abspielen";
   // a single file with chapter marks (m4b): list the chapters instead of the one track
@@ -1399,7 +1401,8 @@ async function musicPage(app, it) {
     const d = t.season_number || 1; const head = discs.size > 1 && d !== lastDisc ? `<div class="disc">CD ${d}</div>` : ""; lastDisc = d;
     const p = t.progress, pct = book && p && !p.watched && t.duration ? Math.min(100, p.position / t.duration * 100) : 0;
     const state = book && p && p.watched ? `<span class="tdone" title="Gehört">✓</span>` : pct ? `<span class="tbar"><i style="width:${pct}%"></i></span>` : "";
-    return `${head}<div class="track" data-i="${i}" data-id="${t.id}"><span class="tnum">${t.episode_number || i + 1}</span><span class="tplay">${ICON.play}</span><span class="ttitle">${esc(t.title)}</span>${state}<span class="tdur">${fmtClock(t.duration)}</span></div>`;
+    const mark = book ? `<button class="tmark iconbtn ${p && p.watched ? "on" : ""}" data-id="${t.id}" data-v="${p && p.watched ? 0 : 1}" title="${p && p.watched ? "Als ungehört markieren" : "Als gehört markieren"}">${ICON.check}</button>` : "";
+    return `${head}<div class="track" data-i="${i}" data-id="${t.id}"><span class="tnum">${t.episode_number || i + 1}</span><span class="tplay">${ICON.play}</span><span class="ttitle">${esc(t.title)}</span>${state}<span class="tdur">${fmtClock(t.duration)}</span>${mark}</div>`;
   };
   const chapterRows = () => {
     const t = tracks[0], ch = t.chapters, at = t.progress && !t.progress.watched ? t.progress.position : -1;
@@ -1414,15 +1417,20 @@ async function musicPage(app, it) {
     <p>${artist ? `${book ? "von " : ""}<a href="/item/${artist.id}" class="mlink">${esc(artist.title)}</a>` : ""}${it.year ? " · " + it.year : ""}${it.genres ? " · " + esc(it.genres) : ""}</p>
     ${missingBlock(it.incomplete_detail)}
     <p class="muted">${chapterView ? tracks[0].chapters.length + " Kapitel" : tracks.length + (book ? (tracks.length === 1 ? " Teil" : " Teile") : " Titel")} · ${fmtDur(total)}</p>
-    <div class="row"><button class="primary" id="playall">${ICON.play} ${book ? resumeLabel : "Abspielen"}</button>${book ? (resumeLabel !== "Abspielen" ? `<button id="fromstart">⟲ Von vorne</button>` : "") : `<button id="shuffle">🔀 Zufällig</button>`}</div></div></div>
+    <div class="row"><button class="primary" id="playall">${ICON.play} ${book ? resumeLabel : "Abspielen"}</button>${book ? (resumeLabel !== "Abspielen" ? `<button id="fromstart">⟲ Von vorne</button>` : "") : `<button id="shuffle">🔀 Zufällig</button>`}${book ? `<button id="bookmark" data-v="${allHeard ? 0 : 1}">${ICON.check} ${allHeard ? "Als ungehört markieren" : "Als gehört markieren"}</button>` : ""}</div></div></div>
     <div class="tracks">${chapterView ? chapterRows() : tracks.map(trackRow).join("")}</div>`;
   if (chapterView) app.querySelectorAll(".track.chapter").forEach(el => el.onclick = () => AudioPlayer.play(queue, 0, +el.dataset.start));
-  else app.querySelectorAll(".track").forEach(el => el.onclick = () => {
+  else app.querySelectorAll(".track").forEach(el => el.onclick = e => {
+    if (e.target.closest(".tmark")) return;
     const i = +el.dataset.i, p = tracks[i].progress;
     AudioPlayer.play(queue, i, book && p && !p.watched ? p.position : 0);
   });
   $("#playall").onclick = () => book ? AudioPlayer.play(queue, resume.index, resume.time) : AudioPlayer.play(queue, 0);
   if ($("#fromstart")) $("#fromstart").onclick = () => AudioPlayer.play(queue, 0, 0);
+  // gehoert / ungehoert markieren: ganzes Hoerbuch (alle Teile) oder ein Teil; danach die Seite neu aufbauen
+  const remark = async (id, v) => { await api(`/items/${id}/watched?value=${v === "1"}`, {method: "POST"}); musicPage(app, await api(`/items/${it.id}`)); };
+  if ($("#bookmark")) $("#bookmark").onclick = () => remark(it.id, $("#bookmark").dataset.v);
+  app.querySelectorAll(".tmark").forEach(b => b.onclick = e => { e.stopPropagation(); remark(b.dataset.id, b.dataset.v); });
   if ($("#shuffle")) $("#shuffle").onclick = () => AudioPlayer.play([...queue].sort(() => Math.random() - .5), 0);
   AudioPlayer.highlight();
 }

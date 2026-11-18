@@ -2381,11 +2381,49 @@ def api_studio(name: str, user: dict = Depends(auth.current_user)):
     return _label_items(user, name, "studio", "studio")
 
 
+def _continue_listening(user: dict, limit: int = 20) -> list[dict]:
+    """Startseite "Weiterhören" (User-Wunsch 2026-11-18): angefangene, nicht fertig gehörte Hörbücher (Alben einer
+    Hörbuch-Mediathek), zuletzt gehörte zuerst; Fortschritt = gehörte Zeit / Gesamtdauer aller Teile."""
+    uid = user["id"]
+    libs = [l["id"] for l in db.q("SELECT * FROM libraries WHERE type = 'music'") if audiobook_library(l)]
+    allowed = allowed_library_ids(user)
+    if allowed is not None:
+        libs = [x for x in libs if x in allowed]
+    if not libs:
+        return []
+    ph = ",".join("?" * len(libs))
+    rows = db.q(f"""SELECT a.id AS album_id, MAX(p.updated_at) AS last_seen FROM progress p JOIN items t ON t.id = p.item_id
+                    JOIN items a ON a.id = t.parent_id WHERE p.user_id = ? AND t.type = 'track' AND a.type = 'album'
+                    AND t.missing = 0 AND t.library_id IN ({ph}) AND (p.position > 0 OR p.watched = 1)
+                    GROUP BY a.id ORDER BY last_seen DESC LIMIT 40""", (uid, *libs))
+    out = []
+    for r in rows:
+        tracks = db.q("""SELECT t.duration, p.position, p.watched FROM items t LEFT JOIN progress p ON p.item_id = t.id AND p.user_id = ?
+                         WHERE t.parent_id = ? AND t.type = 'track' AND t.missing = 0""", (uid, r["album_id"]))
+        total = sum(t["duration"] or 0 for t in tracks)
+        if not tracks or all(t["watched"] for t in tracks):
+            continue  # fertig gehoert
+        done = sum((t["duration"] or 0) if t["watched"] else (t["position"] or 0) for t in tracks)
+        if done <= 0:
+            continue
+        album = db.q1(f"SELECT {ITEM_COLS} FROM items WHERE id = ?", (r["album_id"],))
+        if not album or not age_allowed(user, album):
+            continue
+        album["artist"] = db.q1("SELECT id, title FROM items WHERE id = ?", (album["parent_id"],))
+        album["duration"] = total
+        album["progress"] = {"position": done, "duration": total, "watched": False}
+        album["last_seen"] = r["last_seen"]
+        out.append(album)
+        if len(out) >= limit:
+            break
+    return out
+
+
 @router.get("/home")
 def api_home(user: dict = Depends(auth.current_user)):
     uid = user["id"]
     continue_watching = db.q(f"""SELECT {ITEM_COLS_I}, p.updated_at AS last_seen FROM items i JOIN progress p ON p.item_id = i.id
-        WHERE p.user_id = ? AND p.watched = 0 AND p.position > 30 AND i.missing = 0 AND p.updated_at > ?{_acl(user, "i")[0]}
+        WHERE p.user_id = ? AND p.watched = 0 AND p.position > 30 AND i.missing = 0 AND i.type != 'track' AND p.updated_at > ?{_acl(user, "i")[0]}
         ORDER BY p.updated_at DESC LIMIT ?""", (uid, db.now() - serverconf.get("continue_weeks") * 7 * 86400, *_acl(user, "i")[1], serverconf.get("continue_max")))
     for c in continue_watching:
         if c["type"] == "episode":
@@ -2455,6 +2493,7 @@ def api_home(user: dict = Depends(auth.current_user)):
         season_rows.append({"genre": n, "count": len(items), "items": _with_progress(items[:20], uid)})
     return {
         "hero": hero,
+        "continue_listening": _continue_listening(user),
         "recommended": _with_progress(_recommended(user, uid), uid),
         "continue_watching": _with_progress(merged, uid),
         "next_up": _with_progress(next_up[:20], uid),
