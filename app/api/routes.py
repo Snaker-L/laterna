@@ -1715,6 +1715,21 @@ def _auto_watched(item_id: int, position: float, duration: float) -> bool:
     return position / duration >= serverconf.get("watched_threshold") / 100
 
 
+def _reset_later_episodes(user_id: int, item_id: int) -> None:
+    """Watching an earlier episode of a show discards the resume position of started later episodes (user request
+    2026-11-18): afterwards e.g. S1E4 starts from the beginning, via "Nächste Folge", autoplay or the episode list, and
+    "Weiterschauen" shows it without a progress bar. Specials (season 0) neither trigger nor get reset."""
+    ep = db.q1("""SELECT e.episode_number AS ep, s.season_number AS season, s.parent_id AS show_id FROM items e
+                  JOIN items s ON s.id = e.parent_id WHERE e.id = ? AND e.type = 'episode' AND s.type = 'season'""", (item_id,))
+    if not ep or ep["show_id"] is None or not ep["season"] or ep["ep"] is None:
+        return
+    db.ex("""UPDATE progress SET position = 0 WHERE user_id = ? AND watched = 0 AND position > 0 AND item_id IN (
+                      SELECT e.id FROM items e JOIN items s ON s.id = e.parent_id
+                      WHERE s.parent_id = ? AND s.type = 'season' AND e.type = 'episode' AND s.season_number > 0
+                        AND (s.season_number > ? OR (s.season_number = ? AND e.episode_number > ?)))""",
+                 (user_id, ep["show_id"], ep["season"], ep["season"], ep["ep"]))
+
+
 @router.post("/items/{item_id}/progress")
 def api_progress(item_id: int, body: ProgressBody, user: dict = Depends(auth.current_user)):
     item = db.q1("SELECT id, duration FROM items WHERE id = ?", (item_id,))
@@ -1729,6 +1744,8 @@ def api_progress(item_id: int, body: ProgressBody, user: dict = Depends(auth.cur
              watched = excluded.watched, updated_at = excluded.updated_at""",
           (user["id"], item_id, position, duration, int(watched), db.now()))
     streaming.touch(body.session_id, body.position)
+    if watched or body.position >= 30:  # really watched (not just opened for a moment) -> later started episodes from 0
+        _reset_later_episodes(user["id"], item_id)
     if watched and not (prev and prev["watched"]):
         from .. import webhooks
         webhooks.dispatch("media.scrobble", {"user": user["username"], **webhooks.item_payload(item_id)})
