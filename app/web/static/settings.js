@@ -322,7 +322,7 @@
       devs.forEach(d => (groups[d.household] = groups[d.household] || []).push(d));
       idle.forEach(u => { (idleBy[u.household] = idleBy[u.household] || []).push(u); groups[u.household] = groups[u.household] || []; });
       el.innerHTML = `<p class="hint">Alle angemeldeten Geräte aller Benutzer und Profile (${devs.length}). „Abmelden“ trennt das Gerät sofort.</p>
-      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, list]) => `<h3 class="devgh">${esc(hh)} <span class="hint">${list.length} Gerät${list.length === 1 ? "" : "e"}</span></h3>${deviceCards(list, true, idleBy[hh] || [])}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}`;
+      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, list]) => `<section class="devhh"><h3 class="devgh">${esc(hh)} <span class="hint">${list.length} Gerät${list.length === 1 ? "" : "e"}</span></h3>${deviceCards(list, true, idleBy[hh] || [])}</section>`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}`;
       bindDevices(el, "/admin/devices", render);
     };
     await render();

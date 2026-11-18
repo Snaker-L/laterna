@@ -662,7 +662,8 @@ input.secret{-webkit-text-security:disc;text-security:disc;font-family:inherit}
 .devico{width:30px;height:30px;flex:none;border-radius:8px;background:#ffffff10;display:flex;align-items:center;justify-content:center;color:var(--accent)}.devico svg{width:18px;height:18px}
 .devmeta{display:flex;flex-wrap:wrap;gap:.2em .9em;font-size:.78rem;color:var(--muted)}
 .devver{font-weight:700}.devver.ok{color:#5ec269}.devver.bad{color:var(--danger)}
-.devcard .row{margin-top:auto}.devgh{margin:1.6em 0 .5em;font-size:1.5rem;font-weight:800}.devgh .hint{font-weight:400;font-size:.9rem;margin-left:.5em;color:var(--muted)}
+.devcard .row{margin-top:auto}.devgh{margin:1.6em 0 .5em;font-size:1.5rem;font-weight:800}
+.devhh{background:#ffffff0a;border:1px solid #ffffff14;border-radius:14px;padding:.2em 1em .4em;margin:1em 0}.devhh .devgh{margin:.6em 0 .2em}.devhh .devcard{background:#ffffff08}.devgh .hint{font-weight:400;font-size:.9rem;margin-left:.5em;color:var(--muted)}
 /* native dropdown lists (Windows/Electron draw them light by default): dark like the rest of Laterna */
 body:not(.authbody){color-scheme:dark}
 select option,select optgroup{background:#282a2d;color:#eee}
