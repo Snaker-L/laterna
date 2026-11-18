@@ -1238,12 +1238,7 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
                         LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1 ORDER BY n DESC LIMIT 8""", (start,))
     for t in top_items:
         t["title"] = (db.q1("SELECT title FROM items WHERE id = ?", (t["id"],)) or {}).get("title", "?")
-    # who watched it: per title the viewers, per viewer the titles, and the plays themselves (newest first)
-    who = db.q("""SELECT COALESCE(s.parent_id, i.id) AS id, COALESCE(u.full_name, u.username) AS user, COUNT(*) AS n
-                  FROM plays p JOIN items i ON i.id = p.item_id JOIN users u ON u.id = p.user_id
-                  LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1, u.id ORDER BY n DESC""", (start,))
-    for t in top_items:
-        t["users"] = [{"user": w["user"], "n": w["n"]} for w in who if w["id"] == t["id"]]
+    # who watched what: per viewer the titles, and the plays themselves (newest first)
     top_users = db.q("""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(*) AS n FROM plays p JOIN users u ON u.id = p.user_id WHERE p.started_at > ?
                         GROUP BY u.id ORDER BY n DESC LIMIT 12""", (start,))
     for u in top_users:

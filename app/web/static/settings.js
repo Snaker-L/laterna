@@ -805,7 +805,7 @@
       const bars = days.map((day, i) => { let y = H - 20; return types.map(t => { const n = (byDay[day] || {})[t] || 0; if (!n) return ""; const h = Math.max(2, n / max * (H - 40)); y -= h;
         return `<rect x="${30 + i * bw + 2}" y="${y + 1}" width="${Math.max(2, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${TYPE_COLORS[t]}"><title>${day}: ${n} ${TYPE_NAMES[t]}</title></rect>`; }).join(""); }).join("");
       const axis = days.map((day, i) => i % Math.ceil(days.length / 7) === 0 ? `<text x="${30 + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${day.slice(8, 10)}.${day.slice(5, 7)}.</text>` : "").join("");
-      const hbars = (rows, label) => { const mx = Math.max(1, ...rows.map(r => r.n)); return rows.map(r => `<div class="hb"><span class="hbl" title="${esc(r[label])}">${esc(r[label])}</span><span class="hbt"><i style="width:${r.n / mx * 100}%"></i></span><span class="hbn">${r.n}</span></div>`).join("") || "<p class='hint'>Noch keine Daten.</p>"; };
+      const hbars = (rows, label, top) => { const mx = top || Math.max(1, ...rows.map(r => r.n)); return rows.map(r => `<div class="hb"><span class="hbl" title="${esc(r[label])}">${esc(r[label])}</span><span class="hbt"><i style="width:${r.n / mx * 100}%"></i></span><span class="hbn">${r.n}</span></div>`).join("") || "<p class='hint'>Noch keine Daten.</p>"; };
       el.innerHTML = `<h3 class="fhead">Wird abgespielt</h3>${d.sessions.length ? `<div class="nowplaying">${d.sessions.map(s => `<div class="np"><div class="npimg"><img src="/api/items/${s.item_id}/image/thumb" alt="" onerror="this.remove()"></div>
           <div><b>${esc(s.title)}</b><br><span class="muted">${esc(s.user)} · ${s.method === "transcode" ? `Transcode ${esc(s.quality)} (${esc(s.hw)})` : "Direct Play"}</span><br><span class="muted">${fmtDur(s.position)} · ${fmtBytes(s.bytes_sent)}</span></div>
           <button data-stop="${s.id}" title="Wiedergabe beenden">✕</button></div>`).join("")}</div>` : `<div class="npempty">Derzeit wird nichts gespielt</div>`}
@@ -816,8 +816,8 @@
           <text x="24" y="20" text-anchor="end">${max}</text><text x="24" y="${H - 20}" text-anchor="end">0</text>${bars}${axis}</svg>
           <details><summary class="hint">Als Tabelle</summary><table><tr><th>Tag</th>${types.map(t => `<th>${TYPE_NAMES[t]}</th>`).join("")}</tr>${days.filter(day => byDay[day]).map(day => `<tr><td>${day}</td>${types.map(t => `<td>${(byDay[day] || {})[t] || 0}</td>`).join("")}</tr>`).join("")}</table></details>`
           : "<p class='hint'>Noch keine Wiedergaben. Die Statistik füllt sich ab jetzt.</p>"}
-        <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${d.top_items.length ? d.top_items.map(t => hbars([t], "title") + `<div class="hbwho">${(t.users || []).map(u => `${esc(u.user)} ${u.n}`).join(" · ")}</div>`).join("") : hbars([], "title")}</div>
-          <div><h3 class="fhead">Aktivste Benutzer</h3>${d.top_users.length ? d.top_users.map(u => `<details class="hbuser" data-uid="${u.id}" ${openUsers.has(u.id) ? "open" : ""}><summary>${hbars([u], "username")}</summary>
+        <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${hbars(d.top_items, "title")}</div>
+          <div><h3 class="fhead">Aktivste Benutzer</h3>${d.top_users.length ? d.top_users.map(u => `<details class="hbuser" data-uid="${u.id}" ${openUsers.has(u.id) ? "open" : ""}><summary>${hbars([u], "username", Math.max(1, ...d.top_users.map(x => x.n)))}</summary>
             <div class="hbtitles">${(u.titles || []).map(x => `<div><span>${esc(x.title)}</span><span class="muted">${x.n}× · zuletzt ${fmtDay(x.last)}</span></div>`).join("")}</div></details>`).join("") : hbars([], "username")}</div></div>
         <h3 class="fhead">Wer hat was geschaut</h3>
         ${(d.recent || []).length ? (() => { const users = [...new Set(d.recent.map(r => r.user))].sort((a, b) => a.localeCompare(b, "de"));

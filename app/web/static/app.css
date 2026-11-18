@@ -1093,7 +1093,6 @@ body.playeropen { overflow: hidden; }
 .homeuser[draggable=true]{cursor:grab}.homeuser[draggable=true] button{cursor:pointer}.homeuser.dragging{opacity:.45;outline:2px dashed var(--accent,#6c5ce7);outline-offset:-2px}
 
 .pbset{white-space:nowrap;font-size:.8rem;padding:.3em .7em;margin-top:.4em}
-.hbwho{font-size:.78rem;color:var(--muted);margin:-.15em 0 .45em}
 .hbuser summary{list-style:none;cursor:pointer}.hbuser summary::-webkit-details-marker{display:none}.hbuser summary .hbl::before{content:"▸ ";color:var(--muted)}.hbuser[open] summary .hbl::before{content:"▾ "}
 .hbtitles{margin:.1em 0 .7em .6em;font-size:.85rem;display:flex;flex-direction:column;gap:.15em}.hbtitles div{display:flex;justify-content:space-between;gap:1em}
 .tblwrap{overflow-x:auto}.whotbl td,.whotbl th{white-space:nowrap}.whotbl td:nth-child(3){white-space:normal}
