@@ -267,16 +267,25 @@
 
   // Devices as cards: symbol by kind, own name (pencil), who uses it, last activity; "Abmelden" disconnects it
   const devKind = d => /Fernseher|Android TV|Fire TV|Samsung-Fernseher/.test(d.name) ? "tv" : /Android|iPhone|iPad/.test(d.name) ? "phone" : /Desktop/.test(d.name) ? "desktop" : "globe";
-  const deviceCards = (devs, withUser) => `<div class="devgrid">${devs.map(d => {
+  // withUser: grouped under one small heading per user/profile (sorted, the own one first), the cards themselves stay compact
+  const deviceCards = (devs, withUser) => {
+    if (!withUser) return deviceGrid(devs, false);
+    const by = {};
+    devs.forEach(d => { const k = d.user + (d.profile ? " (Profil)" : ""); (by[k] = by[k] || []).push(d); });
+    return Object.entries(by).sort(([a, x], [b, y]) => (y[0].user_id === LATERNA.user.id) - (x[0].user_id === LATERNA.user.id) || a.localeCompare(b, "de"))
+      .map(([u, list]) => `<h4 class="devuh">👤 ${esc(u)} <span class="hint">${list.length}</span></h4>${deviceGrid(list, false)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>";
+  };
+  const deviceGrid = (devs, withUser) => `<div class="devgrid">${devs.slice().sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || (b.last_seen || 0) - (a.last_seen || 0)).map(d => {
     const online = d.last_seen && Date.now() / 1000 - d.last_seen < 300;
     return `<div class="devcard${d.current ? " cur" : ""}"><div class="devhead"><span class="devico">${IC[devKind(d)] || IC.devices}</span>
       <div class="devtitle"><b>${esc(d.label || d.name)}</b> <button class="linkbtn" data-ren="${d.id}" data-cur="${esc(d.label || "")}" data-auto="${esc(d.name)}" title="Gerät benennen">✎</button>
-        <div class="hint">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div></div>
+        <div class="hint">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div>
+      ${admin() ? (d.current ? `<button class="danger devout" data-here="1" title="Von diesem Gerät abmelden">Hier abmelden</button>` : `<button class="danger devout" data-rm="${d.id}" data-name="${esc(d.label || d.name)}" title="Gerät abmelden">Abmelden</button>`) : ""}</div>
       ${d.watching ? `<div class="devwatch"><span class="watchplay">▶</span><div class="watchinfo">${d.watching.kind === "episode"
         ? `${d.watching.show ? `<span>Serie: <b>${esc(d.watching.show)}</b></span>` : ""}${d.watching.episode ? `<span>Folge: <b>${esc(d.watching.episode)}</b></span>` : ""}<span>Name: <b>${esc(d.watching.name)}</b></span>`
         : `<span>${({movie: "Film", other: "Video", video: "Video", track: "Titel", music: "Titel", photo: "Foto"})[d.watching.kind] || "Titel"}: <b>${esc(d.watching.name)}</b></span>`}</div></div>` : ""}
       <div class="devmeta">${d.app_version ? `<span class="devver ${d.update_status === "outdated" ? "bad" : d.update_status === "current" ? "ok" : ""}" title="${d.update_status === "outdated" ? "Neuere Version " + esc(d.latest_version || "") + " verfügbar – bitte aktualisieren" : d.update_status === "current" ? "Neueste Version installiert" : "Installierte Version"}">${d.update_status === "outdated" ? "⬆" : d.update_status === "current" ? "✓" : "⬢"} v${esc(d.app_version)}${d.update_status === "outdated" && d.latest_version ? " · Update auf " + esc(d.latest_version) : ""}</span>` : ""}${withUser ? `<span>👤 ${esc(d.user)}${d.profile ? " (Profil)" : ""}</span>` : ""}<span>🌐 ${esc(d.ip || "–")}${d.ip_scope ? ` <span class="ipscope ${d.ip_scope}">(${d.ip_scope})</span>` : ""}</span>${d.client_ip && d.client_ip !== d.ip ? ` <span>📡 ${esc(d.client_ip)} <span class="ipscope extern">(extern, Gerät)</span></span>` : ""}${d.client_internal_ip ? ` <span>🏠 ${esc(d.client_internal_ip)} <span class="ipscope intern">(intern, Gerät)</span></span>` : ""}<span>📅 seit ${fmtDay(d.created_at)}</span></div>
-      ${admin() ? `<div class="row">${d.current ? `<button class="danger" data-here="1">Hier abmelden</button>` : `<button class="danger" data-rm="${d.id}" data-name="${esc(d.label || d.name)}">Abmelden</button>`}</div>` : ""}</div>`;
+      </div>`;
   }).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}</div>`;
   const signOutHere = async () => {
     if (!confirm("Von diesem Gerät abmelden?")) return;
