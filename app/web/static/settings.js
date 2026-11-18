@@ -792,7 +792,9 @@
     const ck = $("#setupck", el);
     setupChecklist(ck).catch(() => { ck.innerHTML = ""; });
     el = $("#dashbody", el);
+    let whoFilter = "", openUsers = new Set(), showAll = false;  // kept across the 5-second refresh
     const render = async () => {
+      if (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;  // don't redraw under an open filter
       const d = await api("/dashboard");
       const days = [], byDay = {};
       for (let i = d.days - 1; i >= 0; i--) { const t = new Date(Date.now() - i * 86400000); days.push(t.toISOString().slice(0, 10)); }
@@ -814,7 +816,19 @@
           <text x="24" y="20" text-anchor="end">${max}</text><text x="24" y="${H - 20}" text-anchor="end">0</text>${bars}${axis}</svg>
           <details><summary class="hint">Als Tabelle</summary><table><tr><th>Tag</th>${types.map(t => `<th>${TYPE_NAMES[t]}</th>`).join("")}</tr>${days.filter(day => byDay[day]).map(day => `<tr><td>${day}</td>${types.map(t => `<td>${(byDay[day] || {})[t] || 0}</td>`).join("")}</tr>`).join("")}</table></details>`
           : "<p class='hint'>Noch keine Wiedergaben. Die Statistik füllt sich ab jetzt.</p>"}
-        <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${hbars(d.top_items, "title")}</div><div><h3 class="fhead">Aktivste Benutzer</h3>${hbars(d.top_users, "username")}</div></div>`;
+        <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${d.top_items.length ? d.top_items.map(t => hbars([t], "title") + `<div class="hbwho">${(t.users || []).map(u => `${esc(u.user)} ${u.n}`).join(" · ")}</div>`).join("") : hbars([], "title")}</div>
+          <div><h3 class="fhead">Aktivste Benutzer</h3>${d.top_users.length ? d.top_users.map(u => `<details class="hbuser" data-uid="${u.id}" ${openUsers.has(u.id) ? "open" : ""}><summary>${hbars([u], "username")}</summary>
+            <div class="hbtitles">${(u.titles || []).map(x => `<div><span>${esc(x.title)}</span><span class="muted">${x.n}× · zuletzt ${fmtDay(x.last)}</span></div>`).join("")}</div></details>`).join("") : hbars([], "username")}</div></div>
+        <h3 class="fhead">Wer hat was geschaut</h3>
+        ${(d.recent || []).length ? (() => { const users = [...new Set(d.recent.map(r => r.user))].sort((a, b) => a.localeCompare(b, "de"));
+          const rows = d.recent.filter(r => !whoFilter || r.user === whoFilter), shown = showAll ? rows : rows.slice(0, 25);
+          const what = r => r.type === "episode" ? `<b>${esc(r.show || "")}</b> ${r.s != null && r.e != null ? `S${String(r.s).padStart(2, "0")}E${String(r.e).padStart(2, "0")} ` : ""}<span class="muted">${esc(r.title)}</span>` : `<b>${esc(r.title)}</b>`;
+          return `<div class="row"><label for="whof" style="margin:0">Benutzer</label><select id="whof"><option value="">alle</option>${users.map(u => `<option ${u === whoFilter ? "selected" : ""}>${esc(u)}</option>`).join("")}</select><span class="hint">${rows.length} Wiedergabe${rows.length === 1 ? "" : "n"}</span></div>
+            <div class="tblwrap"><table class="whotbl"><tr><th>Wann</th><th>Wer</th><th>Was</th><th>Art</th><th>Wiedergabe</th></tr>${shown.map(r => `<tr><td>${fmtTime(r.t)}</td><td>${esc(r.user)}</td><td>${what(r)}</td><td>${esc(({movie: "Film", episode: "Folge", track: "Musik", video: "Video", other: "Video", photo: "Foto"})[r.type] || r.type)}</td><td class="muted">${r.method === "transcode" ? "Transcode" : r.method ? "Direct Play" : "–"}</td></tr>`).join("")}</table></div>
+            ${rows.length > shown.length ? `<button id="whomore">Alle ${rows.length} anzeigen</button>` : ""}`; })() : "<p class='hint'>Noch keine Wiedergaben.</p>"}`;
+      el.querySelectorAll(".hbuser").forEach(x => x.ontoggle = () => { x.open ? openUsers.add(+x.dataset.uid) : openUsers.delete(+x.dataset.uid); });
+      const wf = $("#whof", el); if (wf) wf.onchange = () => { whoFilter = wf.value; showAll = false; wf.blur(); render(); };
+      const wm = $("#whomore", el); if (wm) wm.onclick = () => { showAll = true; render(); };
       el.querySelectorAll("[data-stop]").forEach(b => b.onclick = async () => { await api(`/sessions/${b.dataset.stop}`, {method: "DELETE"}); render(); });
     };
     await render();
