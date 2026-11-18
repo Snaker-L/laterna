@@ -302,9 +302,14 @@ def _who(user: dict, for_id: int | None) -> dict:
     if not for_id or for_id == user["id"]:
         return user
     target = db.q1("SELECT * FROM users WHERE id = ?", (for_id,))
-    if not target or not _can_manage(user, target):
+    if not target or not _can_set_picture(user, target):
         raise HTTPException(404, "Profil nicht gefunden")
     return target
+
+
+def _can_set_picture(user: dict, target: dict) -> bool:
+    """Profile pictures: whoever manages the profile - and the admin for every account and profile, any household."""
+    return bool(user["is_admin"]) or _can_manage(user, target)
 
 
 def _pick(who: dict, preset: str) -> None:
@@ -322,7 +327,7 @@ def api_avatar_preset(body: PresetBody, user: dict = Depends(auth.current_user))
 @router.post("/home/managed/{user_id}/avatar/preset")
 def api_profile_avatar_preset(user_id: int, body: PresetBody, user: dict = Depends(auth.current_user)):
     target = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
-    if not target or not _can_manage(user, target):
+    if not target or not _can_set_picture(user, target):
         raise HTTPException(404, "Profil nicht gefunden")
     _pick(target, body.preset)
     return {"ok": True}
@@ -332,7 +337,7 @@ def api_profile_avatar_preset(user_id: int, body: PresetBody, user: dict = Depen
 @router.post("/home/managed/{user_id}/avatar")
 async def api_profile_avatar_upload(user_id: int, file: UploadFile = File(...), user: dict = Depends(auth.current_user)):
     target = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
-    if not target or not _can_manage(user, target):
+    if not target or not _can_set_picture(user, target):
         raise HTTPException(404, "Profil nicht gefunden")
     _store_avatar(user_id, await file.read())
     _remember_upload(user_id)
@@ -343,7 +348,7 @@ async def api_profile_avatar_upload(user_id: int, file: UploadFile = File(...), 
 @router.delete("/home/managed/{user_id}/avatar")
 def api_profile_avatar_delete(user_id: int, user: dict = Depends(auth.current_user)):
     target = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
-    if not target or not _can_manage(user, target):
+    if not target or not _can_set_picture(user, target):
         raise HTTPException(404, "Profil nicht gefunden")
     _drop_avatar(user_id)
     return {"ok": True}

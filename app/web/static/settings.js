@@ -610,10 +610,12 @@
     list.forEach(u => (groups[u.household] = groups[u.household] || []).push(u));
     el.innerHTML = `<p class="hint">Alle Profilbilder und gespeicherten Fotos der Benutzer und Profile. Zusammen ${fmtBytes(total) || "0 B"}. Gelöschte Fotos sind endgültig weg; das aktuelle Bild zu löschen setzt den Anfangsbuchstaben zurück.</p>
       ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, us]) => `<h3>${esc(hh)}</h3><div class="homebox">${us.map(u => `
-        <div class="pbrow"><div class="pbname"><b>${esc(u.name)}</b><br><span class="hint">${u.is_managed ? "Profil" : "Konto"}</span></div>
+        <div class="pbrow"><div class="pbname"><b>${esc(u.name)}</b><br><span class="hint">${u.is_managed ? "Profil" : "Konto"}</span><br><button class="pbset" data-setav="${u.id}" title="Profilbild auswählen oder hochladen">${u.current ? "Bild ändern" : "Bild geben"}</button></div>
           <div class="avcellw">${u.current ? `<img class="pbcur" src="${esc(u.current)}" alt="" title="Aktuelles Bild"><button class="danger libdel" data-delcur="${u.id}" title="Aktuelles Bild entfernen">✕</button>` : `<span class="muted">kein Bild</span>`}</div>
           <div class="avrow">${u.uploads.map(p => `<div class="avcellw"><img class="pbup" src="${esc(p.url)}" alt="" loading="lazy" title="${fmtBytes(p.size)}"><button class="danger libdel" data-delup="${u.id}/${esc(p.name)}" title="Foto löschen">✕</button></div>`).join("") || `<span class="muted">keine gespeicherten Fotos</span>`}</div></div>`).join("")}</div>`).join("")}`;
     el.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => { if (!confirm("Foto endgültig löschen?")) return; const [uid, name] = b.dataset.delup.split("/"); await api(`/admin/avatars/${uid}/uploads/${name}`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+    el.querySelectorAll("[data-setav]").forEach(b => b.onclick = () => { const u = list.find(x => x.id === +b.dataset.setav);
+      avatarPicker({id: u.id, display_name: u.name, avatar_url: u.current}, u.id === LATERNA.user.id, () => SECTIONS.profilbilder(el)); });
     el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!confirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
   };
 
