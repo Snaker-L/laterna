@@ -1458,7 +1458,7 @@ const AudioPlayer = (() => {
       <div class="actrl"><button class="aprev" title="Zurück">⏮</button><button class="aback" title="15 Sekunden zurück" hidden>↺15</button><button class="aplay" title="Play/Pause">▶</button><button class="afwd" title="10 Sekunden vor" hidden>10↻</button><button class="anext" title="Weiter">⏭</button></div>
       <div class="aseek"><span class="acur">0:00</span><input type="range" min="0" max="1000" value="0" class="arange"><span class="adur">0:00</span></div>
       <div class="abook" hidden><button class="achap" title="Kapitel">☰</button>
-        <select class="arate" title="Abspieltempo">${RATES.map(r => `<option value="${r}">${String(r).replace(".", ",")}×</option>`).join("")}</select>
+        <select class="arate" title="Abspieltempo">${[...RATES].reverse().map(r => `<option value="${r}">${String(r).replace(".", ",")}×</option>`).join("")}</select>
         <select class="asleep" title="Sleep-Timer"><option value="">💤 Aus</option><option value="15">15 Min.</option><option value="30">30 Min.</option><option value="45">45 Min.</option><option value="60">60 Min.</option><option value="90">90 Min.</option><option value="chapter">Kapitelende</option><option value="track">Ende des Teils</option></select>
         <span class="asleepinfo"></span></div>
       <div class="achaplist" hidden></div>
