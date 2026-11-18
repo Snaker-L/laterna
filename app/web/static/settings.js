@@ -268,12 +268,15 @@
   // Devices as cards: symbol by kind, own name (pencil), who uses it, last activity; "Abmelden" disconnects it
   const devKind = d => /Fernseher|Android TV|Fire TV|Samsung-Fernseher/.test(d.name) ? "tv" : /Android|iPhone|iPad/.test(d.name) ? "phone" : /Desktop/.test(d.name) ? "desktop" : "globe";
   // withUser: grouped under one small heading per user/profile (sorted, the own one first), the cards themselves stay compact
-  const deviceCards = (devs, withUser) => {
+  const deviceCards = (devs, withUser, idle = []) => {
     if (!withUser) return deviceGrid(devs, false);
     const by = {};
     devs.forEach(d => { const k = d.user + (d.profile ? " (Profil)" : ""); (by[k] = by[k] || []).push(d); });
+    idle.forEach(u => { by[u.user + (u.profile ? " (Profil)" : "")] = [{idle: true, user_id: u.user_id, last_seen: u.last_seen}]; });
     return Object.entries(by).sort(([a, x], [b, y]) => (y[0].user_id === LATERNA.user.id) - (x[0].user_id === LATERNA.user.id) || a.localeCompare(b, "de"))
-      .map(([u, list]) => `<h4 class="devuh">👤 ${esc(u)} <span class="hint">${list.length}</span></h4>${deviceGrid(list, false)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>";
+      .map(([u, list]) => list[0].idle
+        ? `<h4 class="devuh idle">👤 ${esc(u)} <span class="hint">kein Gerät angemeldet · ${list[0].last_seen ? "zuletzt aktiv " + fmtAgo(list[0].last_seen) : "noch nie angemeldet"}</span></h4>`
+        : `<h4 class="devuh">👤 ${esc(u)} <span class="hint">${list.length}</span></h4>${deviceGrid(list, false)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>";
   };
   const deviceGrid = (devs, withUser) => `<div class="devgrid">${devs.slice().sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || (b.last_seen || 0) - (a.last_seen || 0)).map(d => {
     const online = d.last_seen && Date.now() / 1000 - d.last_seen < 300;
@@ -315,10 +318,11 @@
   // Admin: every device of every account, grouped by household
   SECTIONS.allegeraete = async el => {
     const render = async () => {
-      const devs = await api("/admin/devices"), groups = {};
+      const [devs, idle] = await Promise.all([api("/admin/devices"), api("/admin/devices-idle").catch(() => [])]), groups = {}, idleBy = {};
       devs.forEach(d => (groups[d.household] = groups[d.household] || []).push(d));
+      idle.forEach(u => { (idleBy[u.household] = idleBy[u.household] || []).push(u); groups[u.household] = groups[u.household] || []; });
       el.innerHTML = `<p class="hint">Alle angemeldeten Geräte aller Benutzer und Profile (${devs.length}). „Abmelden“ trennt das Gerät sofort.</p>
-      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, list]) => `<h3 class="devgh">${esc(hh)} <span class="hint">${list.length} Gerät${list.length === 1 ? "" : "e"}</span></h3>${deviceCards(list, true)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}`;
+      ${Object.entries(groups).sort(([a], [b]) => (b === "Laterna Home") - (a === "Laterna Home") || a.localeCompare(b)).map(([hh, list]) => `<h3 class="devgh">${esc(hh)} <span class="hint">${list.length} Gerät${list.length === 1 ? "" : "e"}</span></h3>${deviceCards(list, true, idleBy[hh] || [])}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}`;
       bindDevices(el, "/admin/devices", render);
     };
     await render();

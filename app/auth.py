@@ -147,7 +147,16 @@ def create_session(user_id: int, request: Request | None = None) -> str:
         "INSERT INTO sessions(token, user_id, created_at, expires_at, user_agent, ip, last_seen) VALUES(?,?,?,?,?,?,?)",
         (token, user_id, now, now + serverconf.session_seconds(), ua, ip, now),
     )
+    if ua and ua.startswith("Seerr/"):
+        prune_seerr(user_id)
     return token
+
+
+def prune_seerr(user_id: int | None = None) -> None:
+    """Seerr signs in anew on every "Mit Jellyfin anmelden" - keep only its newest session per user, not a pile of them."""
+    db.ex("""DELETE FROM sessions WHERE user_agent LIKE 'Seerr/%' AND (? IS NULL OR user_id = ?) AND token NOT IN (
+               SELECT token FROM (SELECT token, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC) rn
+                                  FROM sessions WHERE user_agent LIKE 'Seerr/%') WHERE rn = 1)""", (user_id, user_id))
 
 
 def session_id(token: str) -> str:

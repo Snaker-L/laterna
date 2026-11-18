@@ -658,7 +658,7 @@ input.secret{-webkit-text-security:disc;text-security:disc;font-family:inherit}
 .devcard.cur{border-color:var(--accent)}
 .devhead{display:flex;gap:.6em;align-items:flex-start}.devtitle{flex:1;min-width:0;line-height:1.25}.devtitle b{font-size:.95rem}.devtitle .hint{font-size:.8rem}
 .devout{flex:none;padding:.25em .6em;font-size:.75rem;border-radius:6px}
-.devuh{margin:.9em 0 .1em;font-size:1rem;font-weight:700}.devuh .hint{font-weight:400;font-size:.8rem;color:var(--muted);margin-left:.3em}
+.devuh{margin:.9em 0 .1em;font-size:1rem;font-weight:700}.devuh.idle{opacity:.65;margin-bottom:.4em}.devuh .hint{font-weight:400;font-size:.8rem;color:var(--muted);margin-left:.3em}
 .devico{width:30px;height:30px;flex:none;border-radius:8px;background:#ffffff10;display:flex;align-items:center;justify-content:center;color:var(--accent)}.devico svg{width:18px;height:18px}
 .devmeta{display:flex;flex-wrap:wrap;gap:.2em .9em;font-size:.78rem;color:var(--muted)}
 .devver{font-weight:700}.devver.ok{color:#5ec269}.devver.bad{color:var(--danger)}

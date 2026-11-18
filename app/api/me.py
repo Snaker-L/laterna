@@ -403,6 +403,8 @@ def _device_name(ua: str | None) -> str:
     if "LaternaDesktop/" in ua:
         osname = next((o for k, o in (("Windows", "Windows"), ("Mac OS X", "macOS"), ("Linux", "Linux")) if k in ua), "")
         return "Laterna Desktop" + (" auf " + osname if osname else "")
+    if ua.startswith("Seerr/"):  # "Mit Jellyfin anmelden" on the request page
+        return "Seerr (Anmeldung)"
     if "Tizen" in ua or "SMART-TV" in ua:
         return "Samsung-Fernseher"
     browser = next((b for k, b in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
@@ -619,6 +621,7 @@ def api_admin_devices(user: dict = Depends(auth.admin_user)):
     users = db.q("SELECT * FROM users")
     names = {u["id"]: u["full_name"] or u["username"] for u in users}
     hh = {u["id"]: auth.household(u) for u in users}
+    auth.prune_seerr()  # older Seerr sign-ins from before the clean-up existed
     out, tvl, latest, tvv = [], _tv_labels(), _latest_versions(), _tv_versions()
     watching = _watching_map()
     for r in _sessions([u["id"] for u in users]):
@@ -626,6 +629,23 @@ def api_admin_devices(user: dict = Depends(auth.admin_user)):
         h = hh.get(r["user_id"], "main")
         d["household"] = auth.household_name(h, None if h == "main" else names.get(int(h[1:]), "?"))
         out.append(d)
+    return out
+
+
+@router.get("/admin/devices-idle")
+def api_admin_devices_idle(user: dict = Depends(auth.admin_user)):
+    """Accounts and profiles without any signed-in device - so they don't vanish from the list (with their last activity)."""
+    users = db.q("SELECT * FROM users WHERE is_guest = 0 OR is_guest IS NULL")
+    names = {u["id"]: u["full_name"] or u["username"] for u in users}
+    active = {r["user_id"] for r in db.q("SELECT DISTINCT user_id FROM sessions WHERE expires_at > ?", (db.now(),))}
+    last = {r["user_id"]: r["m"] for r in db.q("SELECT user_id, MAX(last_seen) m FROM sessions GROUP BY user_id")}
+    out = []
+    for u in users:
+        if u["id"] in active:
+            continue
+        h = auth.household(u)
+        out.append({"user_id": u["id"], "user": names[u["id"]], "profile": bool(u["is_managed"]), "last_seen": last.get(u["id"]),
+                    "household": auth.household_name(h, None if h == "main" else names.get(int(h[1:]), "?"))})
     return out
 
 
