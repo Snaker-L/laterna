@@ -653,11 +653,11 @@ input.secret{-webkit-text-security:disc;text-security:disc;font-family:inherit}
 .pbcur,.pbup{width:72px;height:72px;object-fit:cover;border-radius:22%;display:block}.pbcur{box-shadow:0 0 0 3px var(--accent)}
 @media (max-width:700px){.pbrow{grid-template-columns:1fr 90px}.pbrow .avrow{grid-column:1/-1}}
 /* device cards (Alle Geräte / Geräte aller Benutzer) */
-.devgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.6em;margin:.3em 0 .9em}
+.devgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:.55em;margin:.3em 0 .9em}
 .devcard{background:#ffffff07;border:1px solid #ffffff0d;border-radius:10px;padding:.6em .75em;display:flex;flex-direction:column;gap:.4em;font-size:.9rem}
 .devcard.cur{border-color:var(--accent)}
 .devhead{display:flex;gap:.6em;align-items:flex-start}.devtitle{flex:1;min-width:0;line-height:1.25}.devtitle b{font-size:.95rem}.devtitle .hint{font-size:.8rem}
-.devout{flex:none;padding:.25em .6em;font-size:.75rem;border-radius:6px}
+.devout{flex:none;width:1.9em;height:1.9em;padding:0;font-size:.85rem;line-height:1;border-radius:6px;display:flex;align-items:center;justify-content:center}
 .devuh{margin:.9em 0 .1em;font-size:1rem;font-weight:700}.devuh.idle{opacity:.65;margin-bottom:.4em}.devuh .hint{font-weight:400;font-size:.8rem;color:var(--muted);margin-left:.3em}
 .devico{width:30px;height:30px;flex:none;border-radius:8px;background:#ffffff10;display:flex;align-items:center;justify-content:center;color:var(--accent)}.devico svg{width:18px;height:18px}
 .devmeta{display:flex;flex-wrap:wrap;gap:.2em .9em;font-size:.78rem;color:var(--muted)}
