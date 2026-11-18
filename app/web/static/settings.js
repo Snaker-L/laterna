@@ -1654,7 +1654,7 @@
     const byId = Object.fromEntries(users.map(u => [u.id, u]));
     // one block per household: Laterna Home first, then the others by name (user wish 2026-11-15: better structure)
     const role = (u, h) => u.is_admin ? "👑 Admin" : u.is_guest ? "Gast" : h.key !== "main" && u.id === h.owner_id ? "👑 führt den Haushalt" : u.is_managed ? "Profil" : "Konto";
-    const userRow = (u, h) => `<tr><td style="padding-left:1.2em">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})} <span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span> <button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button><br><span class="hint">${role(u, h)}</span></td>
+    const userRow = (u, h) => `<tr><td style="padding-left:1.2em"><div class="ucell"><button class="uavbtn" data-setav="${u.id}" title="Profilbild geben oder ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})}</button><span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span><button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button></div><span class="hint">${role(u, h)}</span></td>
         <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
         <td>${u.is_managed ? "<span class='muted'>Profil</span>" : `<label style="margin:0;color:inherit"><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? "checked" : ""} ${u.id === LATERNA.user.id ? "disabled" : ""} style="min-width:0;width:auto"> Admin</label>`}</td>
         <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
@@ -1693,6 +1693,8 @@
     };
     $("#bnsave", el).onclick = addBlocked;
     $("#bnames", el).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } };
+    el.querySelectorAll("[data-setav]").forEach(b => b.onclick = () => { const u = byId[+b.dataset.setav];
+      avatarPicker({id: u.id, display_name: u.display_name, avatar_url: u.avatar_url}, u.id === LATERNA.user.id, () => SECTIONS.benutzer(el)); });
     el.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
       const cur = $(`[data-name="${b.dataset.rename}"]`, el).textContent, name = prompt("Neuer Name:", cur);
       if (name === null || name.trim() === cur) return;
