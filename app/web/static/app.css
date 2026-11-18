@@ -326,7 +326,7 @@ body.hasabar main{padding-bottom:110px}
 .achaplist button{display:flex;width:100%;gap:.8em;align-items:baseline;background:none;border:none;border-radius:6px;padding:.5em .7em;text-align:left}
 .achaplist button:hover{background:var(--bg2)}.achaplist button.on{color:var(--accent)}
 .achaplist span{width:1.8em;text-align:right;color:var(--muted)}.achaplist b{flex:1;font-weight:500}.achaplist small{color:var(--muted);font-variant-numeric:tabular-nums}
-.tdone{color:var(--accent)}.tbar{width:60px;height:4px;border-radius:2px;background:#ffffff1f;overflow:hidden}.tbar i{display:block;height:100%;background:var(--accent)}
+.tdone{color:var(--accent)}.track .tmark{width:30px;height:30px;padding:0;margin-left:8px;opacity:.35;flex:none}.track:hover .tmark,.track .tmark.on{opacity:1}.track .tmark.on{color:var(--accent)}.track .tmark svg{width:16px;height:16px}.tbar{width:60px;height:4px;border-radius:2px;background:#ffffff1f;overflow:hidden}.tbar i{display:block;height:100%;background:var(--accent)}
 .mmeta .primary small{font-weight:400;opacity:.8}
 @media (max-width:700px){.ainfo{width:120px}.avol{display:none}.mhero{flex-direction:column;align-items:flex-start}.mcover{width:160px}
   .abar{flex-wrap:wrap;gap:.5em}.aseek{order:5;flex-basis:100%}.abook{order:6}.asleepinfo{min-width:0}}
