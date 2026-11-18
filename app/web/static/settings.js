@@ -281,8 +281,8 @@
   const deviceGrid = (devs, withUser) => `<div class="devgrid">${devs.slice().sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || (b.last_seen || 0) - (a.last_seen || 0)).map(d => {
     const online = d.last_seen && Date.now() / 1000 - d.last_seen < 300;
     return `<div class="devcard${d.current ? " cur" : ""}"><div class="devhead"><span class="devico">${IC[devKind(d)] || IC.devices}</span>
-      <div class="devtitle"><b>${esc(d.label || d.name)}</b> <button class="linkbtn" data-ren="${d.id}" data-cur="${esc(d.label || "")}" data-auto="${esc(d.name)}" title="Gerät benennen">✎</button>
-        <div class="hint">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div>
+      <div class="devtitle"><div class="devname"><b title="${esc(d.label || d.name)}">${esc(d.label || d.name)}</b><button class="linkbtn" data-ren="${d.id}" data-cur="${esc(d.label || "")}" data-auto="${esc(d.name)}" title="Gerät benennen">✎</button></div>
+        <div class="hint devsub">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div>
       ${admin() ? (d.current ? `<button class="danger devout" data-here="1" title="Von diesem Gerät abmelden" aria-label="Hier abmelden">⏻</button>` : `<button class="danger devout" data-rm="${d.id}" data-name="${esc(d.label || d.name)}" title="Gerät abmelden" aria-label="Abmelden">⏻</button>`) : ""}</div>
       ${d.watching ? `<div class="devwatch"><span class="watchplay">▶</span><div class="watchinfo">${d.watching.kind === "episode"
         ? `${d.watching.show ? `<span>Serie: <b>${esc(d.watching.show)}</b></span>` : ""}${d.watching.episode ? `<span>Folge: <b>${esc(d.watching.episode)}</b></span>` : ""}<span>Name: <b>${esc(d.watching.name)}</b></span>`
