@@ -1238,11 +1238,25 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
                         LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1 ORDER BY n DESC LIMIT 8""", (start,))
     for t in top_items:
         t["title"] = (db.q1("SELECT title FROM items WHERE id = ?", (t["id"],)) or {}).get("title", "?")
-    top_users = db.q("""SELECT u.username, COUNT(*) AS n FROM plays p JOIN users u ON u.id = p.user_id WHERE p.started_at > ?
-                        GROUP BY u.id ORDER BY n DESC LIMIT 8""", (start,))
+    # who watched it: per title the viewers, per viewer the titles, and the plays themselves (newest first)
+    who = db.q("""SELECT COALESCE(s.parent_id, i.id) AS id, COALESCE(u.full_name, u.username) AS user, COUNT(*) AS n
+                  FROM plays p JOIN items i ON i.id = p.item_id JOIN users u ON u.id = p.user_id
+                  LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1, u.id ORDER BY n DESC""", (start,))
+    for t in top_items:
+        t["users"] = [{"user": w["user"], "n": w["n"]} for w in who if w["id"] == t["id"]]
+    top_users = db.q("""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(*) AS n FROM plays p JOIN users u ON u.id = p.user_id WHERE p.started_at > ?
+                        GROUP BY u.id ORDER BY n DESC LIMIT 12""", (start,))
+    for u in top_users:
+        u["titles"] = db.q("""SELECT COALESCE(sh.title, i.title) AS title, COUNT(*) AS n, MAX(p.started_at) AS last FROM plays p JOIN items i ON i.id = p.item_id
+                              LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
+                              WHERE p.user_id = ? AND p.started_at > ? GROUP BY COALESCE(sh.id, i.id) ORDER BY n DESC, last DESC LIMIT 15""", (u["id"], start))
+    recent = db.q("""SELECT p.started_at AS t, p.method, i.id AS item_id, i.type, i.title, i.season_number AS s, i.episode_number AS e, sh.title AS show,
+                            COALESCE(u.full_name, u.username) AS user FROM plays p JOIN items i ON i.id = p.item_id JOIN users u ON u.id = p.user_id
+                     LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
+                     WHERE p.started_at > ? ORDER BY p.started_at DESC LIMIT 300""", (start,))
     methods = db.q("SELECT method, COUNT(*) AS n FROM plays WHERE started_at > ? GROUP BY method", (start,))
     return {"days": days, "sessions": streaming.active_sessions(), "scan": __import__("app.scanner", fromlist=["x"]).scan_state, "per_day": per_day, "top_items": top_items,
-            "top_users": top_users, "methods": methods}
+            "top_users": top_users, "methods": methods, "recent": recent}
 
 
 @router.get("/events")
