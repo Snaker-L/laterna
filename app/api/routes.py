@@ -2226,6 +2226,28 @@ def api_genres(user: dict = Depends(auth.current_user)):
 # seasonal "genres" from TMDB keywords (user request 2026-11-16): name -> (keyword ids, first day, last day as (month, day)).
 # Only shown in their season; horror films stay out (Terrifier 3 carries "christmas" too).
 SEASONS = {"Weihnachten": ((207317,), (11, 1), (1, 6))}
+# Klassiker, die zur Saison gehoeren, aber das Schlagwort nicht tragen (z. B. Sissi, Feuerzangenbowle) - feste TMDB-Film-IDs
+# (User-Wunsch 2026-11-18: was jedes Jahr zu Weihnachten im Fernsehen laeuft)
+SEASON_EXTRA = {"Weihnachten": {
+    8703,    # Drei Haselnüsse für Aschenbrödel (1973)
+    38602,   # Der kleine Lord (1980)
+    771, 772,  # Kevin – Allein zu Haus (1990) / Allein in New York (1992)
+    457, 458, 459,  # Sissi-Trilogie (1955–57)
+    928472,  # Weihnachten bei Hoppenstedts (Loriot)
+    878,     # Die Feuerzangenbowle (1944)
+    508,     # Tatsächlich… Liebe (2003)
+    5825,    # Schöne Bescherung (1989)
+    8871, 360920,  # Der Grinch (2000 / 2018)
+    10150,   # Das letzte Einhorn (1982)
+    54769,   # Drei Männer im Schnee (1955)
+    9647,    # Die Geister, die ich rief (1988)
+    562,     # Stirb langsam (1988)
+    109445,  # Die Eiskönigin (2013)
+    508965,  # Klaus (2019)
+    5255,    # Der Polarexpress (2004)
+    10719,   # Buddy – Der Weihnachtself (2003)
+    34584,   # Die unendliche Geschichte (1984)
+}}
 
 
 def _in_season(first: tuple[int, int], last: tuple[int, int]) -> bool:
@@ -2236,10 +2258,12 @@ def _in_season(first: tuple[int, int], last: tuple[int, int]) -> bool:
 
 def _season_items(user: dict, name: str) -> list[dict]:
     kws = set(SEASONS[name][0])
+    extra = SEASON_EXTRA.get(name, set())
     out = []
     for it in _label_rows(user, ("movie", "show")):
         rel = (json.loads(it.pop("extra") or "{}").get("rel") or {})
-        if kws & set(rel.get("kw") or []) and "Horror" not in _genres(it["genres"]):
+        fixed = it["type"] == "movie" and it.get("tmdb_id") in extra
+        if (fixed or kws & set(rel.get("kw") or [])) and "Horror" not in _genres(it["genres"]):
             out.append(it)
     return out
 
