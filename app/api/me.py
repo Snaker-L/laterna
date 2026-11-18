@@ -565,7 +565,8 @@ def api_client_ip(body: ClientIpBody, request: Request, user: dict = Depends(aut
 def api_devices(user: dict = Depends(auth.current_user)):
     tvl, latest, tvv = _tv_labels(), _latest_versions(), _tv_versions()
     watching = _watching_map()
-    return [_device(r, user.get("_session"), tvl, latest, tvv, watching) for r in _sessions(_my_device_users(user))]
+    order = {m["id"]: i for i, m in enumerate(auth.household_members(user))}
+    return [dict(_device(r, user.get("_session"), tvl, latest, tvv, watching), order=order.get(r["user_id"], 999)) for r in _sessions(_my_device_users(user))]
 
 
 def _sign_out(device_id: str, user_ids: list[int]) -> None:
@@ -615,6 +616,19 @@ def api_device_remove(device_id: str, user: dict = Depends(auth.admin_user)):
     return {"ok": True}
 
 
+def _profile_order(users: list[dict]) -> dict:
+    """Position of every account in its household, exactly as on the profile choice (Startmenü)."""
+    order, seen = {}, set()
+    for u in users:
+        h = auth.household(u)
+        if h in seen:
+            continue
+        seen.add(h)
+        for i, m in enumerate(auth.household_members(u)):
+            order[m["id"]] = i
+    return order
+
+
 # ---- admin: every device of every account
 @router.get("/admin/devices")
 def api_admin_devices(user: dict = Depends(auth.admin_user)):
@@ -624,8 +638,10 @@ def api_admin_devices(user: dict = Depends(auth.admin_user)):
     auth.prune_seerr()  # older Seerr sign-ins from before the clean-up existed
     out, tvl, latest, tvv = [], _tv_labels(), _latest_versions(), _tv_versions()
     watching = _watching_map()
+    order = _profile_order(users)
     for r in _sessions([u["id"] for u in users]):
         d = _device(r, user.get("_session"), tvl, latest, tvv, watching)
+        d["order"] = order.get(r["user_id"], 999)
         h = hh.get(r["user_id"], "main")
         d["household"] = auth.household_name(h, None if h == "main" else names.get(int(h[1:]), "?"))
         out.append(d)
@@ -639,12 +655,12 @@ def api_admin_devices_idle(user: dict = Depends(auth.admin_user)):
     names = {u["id"]: u["full_name"] or u["username"] for u in users}
     active = {r["user_id"] for r in db.q("SELECT DISTINCT user_id FROM sessions WHERE expires_at > ?", (db.now(),))}
     last = {r["user_id"]: r["m"] for r in db.q("SELECT user_id, MAX(last_seen) m FROM sessions GROUP BY user_id")}
-    out = []
+    out, order = [], _profile_order(users)
     for u in users:
         if u["id"] in active:
             continue
         h = auth.household(u)
-        out.append({"user_id": u["id"], "user": names[u["id"]], "profile": bool(u["is_managed"]), "last_seen": last.get(u["id"]),
+        out.append({"user_id": u["id"], "user": names[u["id"]], "profile": bool(u["is_managed"]), "last_seen": last.get(u["id"]), "order": order.get(u["id"], 999),
                     "household": auth.household_name(h, None if h == "main" else names.get(int(h[1:]), "?"))})
     return out
 

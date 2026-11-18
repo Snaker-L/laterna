@@ -272,8 +272,9 @@
     if (!withUser) return deviceGrid(devs, false);
     const by = {};
     devs.forEach(d => { const k = d.user + (d.profile ? " (Profil)" : ""); (by[k] = by[k] || []).push(d); });
-    idle.forEach(u => { by[u.user + (u.profile ? " (Profil)" : "")] = [{idle: true, user_id: u.user_id, last_seen: u.last_seen}]; });
-    return Object.entries(by).sort(([a, x], [b, y]) => (y[0].user_id === LATERNA.user.id) - (x[0].user_id === LATERNA.user.id) || a.localeCompare(b, "de"))
+    idle.forEach(u => { by[u.user + (u.profile ? " (Profil)" : "")] = [{idle: true, user_id: u.user_id, last_seen: u.last_seen, order: u.order}]; });
+    const ord = l => l[0].order ?? 999;  // same order as the profile choice
+    return Object.entries(by).sort(([a, x], [b, y]) => ord(x) - ord(y) || a.localeCompare(b, "de"))
       .map(([u, list]) => list[0].idle
         ? `<h4 class="devuh idle">👤 ${esc(u)} <span class="hint">kein Gerät angemeldet · ${list[0].last_seen ? "zuletzt aktiv " + fmtAgo(list[0].last_seen) : "noch nie angemeldet"}</span></h4>`
         : `<h4 class="devuh">👤 ${esc(u)} <span class="hint">${list.length}</span></h4>${deviceGrid(list, false)}`).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>";
