@@ -765,6 +765,9 @@ def _after_scan(lib: dict, started: int, count: int, refresh_metadata: bool = Tr
     if lib["type"] in ("tv", "mixed"):
         from . import segments  # intro/credits of new episodes, in the background
         segments.detect_async(lib["id"])
+    if lib["type"] in ("movie", "tv", "mixed", "other"):
+        from . import langdetect  # language of untagged audio/subtitle tracks, in the background
+        langdetect.detect_async()
 
 
 def scan_all(refresh_metadata: bool = True, scheduled: bool = False) -> list[dict]:

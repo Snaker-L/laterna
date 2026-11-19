@@ -21,6 +21,8 @@ RUN set -eux; \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
+# Whisper "base" model for the language of untagged audio tracks (app/langdetect.py), baked in: no download at runtime
+RUN python -c "from faster_whisper import download_model; download_model('base', output_dir='/opt/whisper/base')"
 COPY app ./app
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /config /transcode /mnt/shares
