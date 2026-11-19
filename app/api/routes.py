@@ -3201,3 +3201,45 @@ def api_health(response: Response):
     from .. import __version__, dlna
     return {"ok": True, "app": "laterna", "version": __version__, "name": db.get_setting("server_name") or "Laterna", "id": dlna.device_uuid(),
             "ffmpeg": ffmpeg.HW.ffmpeg_found}
+
+
+# ------------------------------------------------------------------ languages recognised by Laterna (files without tags)
+@router.get("/admin/langdetect")
+def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
+    """Films/shows whose flags come from Laterna's own detection (app/langdetect.py), not from the files - candidates for
+    a better release. Grouped by show; a replaced file is probed again and drops out of this list."""
+    from .. import langdetect
+    groups: dict = {}
+    for r in db.q("""SELECT i.id, i.type, i.title, i.year, i.media_info, sh.id AS show_id, sh.title AS show_title, sh.year AS show_year
+                     FROM items i LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
+                     WHERE i.type IN ('movie','episode','video') AND i.missing = 0 AND i.media_info LIKE '%lang_check%'"""):
+        try:
+            streams = json.loads(r["media_info"]).get("streams") or []
+        except (ValueError, TypeError):
+            continue
+        hits = [s for s in streams if s.get("lang_check")]
+        if not hits:
+            continue
+        key = r["show_id"] or r["id"]
+        g = groups.setdefault(key, {"id": key, "type": "show" if r["show_id"] else r["type"], "title": r["show_title"] or r["title"],
+                                    "year": r["show_year"] if r["show_id"] else r["year"], "files": 0, "audio": {}, "subs": {},
+                                    "unclear_audio": 0, "unclear_subs": 0, "min_p": None, "checked": 0})
+        g["files"] += 1
+        for s in hits:
+            lc = s["lang_check"]
+            kind = "audio" if s.get("type") == "audio" else "subs"
+            g["checked"] = max(g["checked"], lc.get("at") or 0)
+            if lc.get("lang"):
+                g[kind][lc["lang"]] = g[kind].get(lc["lang"], 0) + 1
+                g["min_p"] = lc.get("p") if g["min_p"] is None else min(g["min_p"], lc.get("p") or 0)
+            else:
+                g["unclear_" + kind] += 1
+    pending = len(langdetect._jobs()) if not langdetect.state["running"] else None
+    return {"available": langdetect.available(), "state": langdetect.state, "pending": pending,
+            "groups": sorted(groups.values(), key=lambda g: (-g["files"], g["title"].lower()))}
+
+
+@router.post("/admin/langdetect/run")
+def api_admin_langdetect_run(user: dict = Depends(auth.admin_user)):
+    from .. import langdetect
+    return {"started": langdetect.detect_async()}
