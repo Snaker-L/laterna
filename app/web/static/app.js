@@ -1797,7 +1797,7 @@ function initLiveSearch() {
     }
     if (raw.length < 2) { box.hidden = true; return; }
     const my = ++seq;
-    try { const items = await api(`/search?q=${encodeURIComponent(raw)}`); if (my === seq && input.value.trim() === raw) render(items, raw); } catch {}
+    try { const items = await api(`/search?q=${encodeURIComponent(raw)}&shows=1`); if (my === seq && input.value.trim() === raw) render(items, raw); } catch {}
     void hasCards;
   };
   input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 200); });

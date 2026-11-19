@@ -2534,7 +2534,9 @@ def api_home(user: dict = Depends(auth.current_user)):
 
 
 @router.get("/search")
-def api_search(q: str, user: dict = Depends(auth.current_user)):
+def api_search(q: str, shows: bool = False, user: dict = Depends(auth.current_user)):
+    """shows=1 (the drop-down while typing): series instead of their single episodes - a matching episode brings its
+    series, every series once, series and films first."""
     if len(q.strip()) < 2:
         return []
     hidden = [lib["id"] for lib in db.q("SELECT * FROM libraries") if scanner.library_options(lib)["visibility"] == "hidden"]
@@ -2544,6 +2546,20 @@ def api_search(q: str, user: dict = Depends(auth.current_user)):
                     AND missing = 0 AND (title LIKE ? OR (type IN ('movie','show') AND (genres LIKE ?
                         OR (extra LIKE ? AND EXISTS (SELECT 1 FROM json_each(json_extract(items.extra, '$.cast')) WHERE json_extract(value, '$.name') LIKE ?))))){excl}{_acl(user)[0]}
                     ORDER BY type, sort_title LIMIT 120""", (like, like, like, like, *hidden, *_acl(user)[1]))
+    if shows:
+        have = {r["id"] for r in rows if r["type"] == "show"}
+        ep_ids = [r["id"] for r in rows if r["type"] == "episode"]
+        extra = []
+        if ep_ids:
+            sids = [r["sid"] for r in db.q(f"""SELECT DISTINCT se.parent_id AS sid FROM items e JOIN items se ON se.id = e.parent_id
+                                               WHERE e.id IN ({','.join('?' * len(ep_ids))})""", ep_ids) if r["sid"] and r["sid"] not in have]
+            if sids:
+                extra = db.q(f"SELECT {ITEM_COLS} FROM items WHERE id IN ({','.join('?' * len(sids))}) AND missing = 0{_acl(user)[0]} ORDER BY sort_title",
+                             (*sids, *_acl(user)[1]))
+        order = {"show": 0, "movie": 1}
+        title_hit = q.strip().lower()
+        rows = sorted([r for r in rows if r["type"] != "episode"] + extra,
+                      key=lambda r: (order.get(r["type"], 2), title_hit not in (r["title"] or "").lower(), r.get("sort_title") or ""))
     return _with_progress(rows, user["id"])
 
 
