@@ -112,8 +112,9 @@ function lang2(code) { code = String(code || "").toLowerCase(); return LANG3[cod
 // detail page: all languages, more than 5 as a grid of 5 per row
 function langsBlock(langs, streams) {
   var l = String(langs || "").split(",").filter(function (x) { return x; }), tracks = {};
-  (streams || []).forEach(function (s) { var c = s.type === "audio" && lang2(s.language); if (c) tracks[c] = (tracks[c] || 0) + 1; });
-  var chip = function (c) { return '<span class="langchip">' + flagSvg(c) + "<span>" + (LANG_NAMES[c] || c.toUpperCase()) + "</span>" +
+  var guessed = {};
+  (streams || []).forEach(function (s) { var c = s.type === "audio" && lang2(s.language); if (c) { tracks[c] = (tracks[c] || 0) + 1; if (s.lang_check) guessed[c] = 1; } });
+  var chip = function (c) { return '<span class="langchip"' + (guessed[c] ? ' title="Sprache automatisch erkannt (Datei ohne Sprachangabe)"' : "") + '>' + flagSvg(c) + "<span>" + (LANG_NAMES[c] || c.toUpperCase()) + "</span>" +
     (tracks[c] > 1 ? '<span class="cnt" title="' + tracks[c] + ' Tonspuren">' + tracks[c] + "×</span>" : "") + "</span>"; };
   return '<span class="langchips' + (l.length > 5 ? " langgrid" : "") + '">' + l.map(chip).join("") + "</span>";
 }
@@ -186,7 +187,7 @@ function subsLine(streams) {
   (streams || []).filter(function (s) { return s.type === "subtitle"; }).forEach(function (s) {
     var c = lang2(s.language), key = c || s.language || "?";
     if (seen.indexOf(key) >= 0) return; seen.push(key);
-    h.push(c ? '<span class="langchip">' + flagSvg(c) + "<span>" + LANG_NAMES[c] + "</span></span>" : '<span class="langchip"><span>' + esc(s.language || "unbekannt") + "</span></span>");
+    h.push(c ? '<span class="langchip"' + (s.lang_check ? ' title="Sprache automatisch erkannt (Datei ohne Sprachangabe)"' : "") + '>' + flagSvg(c) + "<span>" + LANG_NAMES[c] + "</span></span>" : '<span class="langchip"><span>' + esc(s.language || "unbekannt") + "</span></span>");
   });
   return '<span class="langchips">' + h.join("") + "</span>";
 }
