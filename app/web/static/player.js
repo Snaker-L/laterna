@@ -310,7 +310,7 @@
   function renderCard() {
     const n = nextEp, pic = n.backdrop_url || n.thumb_url;
     // above the card (user request 2026-11-17): how many episodes of this season are still to come
-    nextCard.innerHTML = `${n.season_left ? `<div class="ncleft">${n.season_left === 1 ? "Letzte Folge" : `Noch ${n.season_left} Folgen`}</div>` : ""}<div class="nchead"><span class="nclabel">Als Nächstes in <b id="nccount"></b></span><button type="button" class="ncclose">✕ Schließen</button></div>
+    nextCard.innerHTML = `${n.season_left && n.season_left <= 2 ? `<div class="ncleft">${n.season_left === 1 ? "Letzte Folge" : `Noch ${n.season_left} Folgen`}</div>` : ""}<div class="nchead"><span class="nclabel">Als Nächstes in <b id="nccount"></b></span><button type="button" class="ncclose">✕ Schließen</button></div>
       <div class="ncbox"><div class="ncthumb" style="${pic ? `background-image:url('${pic}')` : ""}"><i>⏭</i><svg class="ncring" viewBox="0 0 84 84"><circle cx="42" cy="42" r="38"/><circle class="ncarc" cx="42" cy="42" r="38" stroke-dasharray="${RING.toFixed(1)}" stroke-dashoffset="${RING.toFixed(1)}" transform="rotate(-90 42 42)"/></svg></div>
       <div class="nctext"><small>${esc(item.show ? item.show.title : "")}</small><b>S${n.season_number}:F${n.episode_number} ${esc(n.title)}</b><span>${n.content_rating ? `<em class="fsk">${esc(String(n.content_rating).replace(/^(\d+)(?: \((?:DE|AT)\))?$/, "FSK $1"))}</em>` : ""}${n.duration ? Math.round(n.duration / 60) + " Min." : ""}</span></div></div>`;
     nextCard.querySelector(".ncclose").onclick = e => { e.stopPropagation(); cardClosed = true; nextCard.hidden = true; };

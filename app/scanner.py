@@ -244,6 +244,11 @@ def _upsert_file_item(library_id: int, item_type: str, parent_id: int | None, ti
     if not do_probe and not (existing and existing["media_info"]):
         fields["media_info"] = "{}"  # photos: nothing to probe, mark as seen
     if existing:
+        if existing["size"] and (existing["size"] != st.st_size or (existing["mtime"] or 0) != int(st.st_mtime)):
+            # a new file under the same name (e.g. Sonarr upgrade): intro/credits marks and audio fingerprints belong to the
+            # old file - drop them, the detection after the scan analyses the episode again
+            db.ex("DELETE FROM fingerprints WHERE item_id = ?", (existing["id"],))
+            db.ex("DELETE FROM segments WHERE item_id = ? AND source = 'auto'", (existing["id"],))
         if not existing["metadata_fetched"]:
             fields.update({"title": title, "sort_title": sort_key(title), "year": year})
         sets = ", ".join(f"{k} = ?" for k in fields)
