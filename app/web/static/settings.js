@@ -65,7 +65,7 @@
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"]]},
+      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["email", "E-Mail", "mail"],
@@ -194,7 +194,7 @@
   // ------------------------------------------------------------ Konto
   const SECTIONS = {};
   const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder",
-    "sprachen", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff"]);
+    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff"]);
 
   SECTIONS.konto = async el => {
     const me = await api("/me/profile"), full = await api("/auth/me");
@@ -617,6 +617,28 @@
     el.querySelectorAll("[data-setav]").forEach(b => b.onclick = () => { const u = list.find(x => x.id === +b.dataset.setav);
       avatarPicker({id: u.id, display_name: u.name, avatar_url: u.current}, u.id === LATERNA.user.id, () => SECTIONS.profilbilder(el)); });
     el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!confirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+  };
+
+  // tracks without a language tag whose language Laterna recognised itself (app/langdetect.py): candidates for a better release
+  SECTIONS.spracherkannt = async el => {
+    const d = await api("/admin/langdetect");
+    const chip = (c, n) => { const l = lang2(c); return `<span class="langchip">${l ? flagSvg(l) : ""}<span>${esc(l ? LANG_NAMES[l] : c)}</span>${n > 1 ? `<span class="cnt">${n}×</span>` : ""}</span>`; };
+    const chips = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(c, n)).join("");
+    const st = d.state || {};
+    const files = d.groups.reduce((n, g) => n + g.files, 0);
+    el.innerHTML = `<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
+      Geprüft werden nur Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache. Wird eine Datei durch eine neue Version ersetzt, gelten deren Angaben und der Titel verschwindet hier.</p>
+      ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image - nur Untertitel werden erkannt.</p>` : ""}
+      <p>${st.running ? `⏳ Erkennung läuft: ${st.done} von ${st.total} Spuren, ${st.found} erkannt.` : d.pending ? `${d.pending} Spuren warten auf die Erkennung (läuft nach jedem Scan).` : "Alle Spuren ohne Sprachangabe sind geprüft."}
+        ${!st.running && d.pending ? `<button id="ldrun">Jetzt prüfen</button>` : ""}</p>
+      ${d.groups.length ? `<p class="hint">${d.groups.length} Titel · ${files} Dateien</p><div class="tblwrap"><table class="ldtbl"><tr><th>Titel</th><th>Dateien</th><th>Ton</th><th>Untertitel</th><th>Sicherheit</th><th>Geprüft</th></tr>
+        ${d.groups.map(g => `<tr><td><a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}<br><span class="hint">${g.type === "show" ? "Serie" : g.type === "movie" ? "Film" : "Video"}</span></td>
+          <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_audio}× unklar</span>` : ""}</td>
+          <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_subs}× unklar</span>` : ""}</td>
+          <td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${g.checked ? new Date(g.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted">Noch keine erkannten Sprachen.</p>`}`;
+    const b = el.querySelector("#ldrun");
+    if (b) b.onclick = async () => { b.disabled = true; await api("/admin/langdetect/run", {method: "POST"}); setTimeout(() => SECTIONS.spracherkannt(el), 1500); };
+    if (st.running) setTimeout(() => { if (el.isConnected) SECTIONS.spracherkannt(el); }, 10000);
   };
 
   SECTIONS.zugriff = async el => {
