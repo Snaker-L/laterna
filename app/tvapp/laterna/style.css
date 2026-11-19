@@ -731,3 +731,17 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 
 /* "Noch 2 Folgen" / "Letzte Folge" above the "Als Nächstes" card (2026-11-17) */
 .pnext .ncleft { display: inline-block; margin: 0 0 10px 6px; padding: 6px 22px; border-radius: 24px; background: #7b3fe4; color: #fff; font-size: 22px; font-weight: bold; letter-spacing: 1px; text-shadow: none; }
+/* "Als Nächstes" compact (user wish 2026-11-19: smaller, more compact) */
+.pnext { width: 500px; right: 70px; bottom: 190px; }
+.pnext .ncbox { width: 500px; padding: 12px 14px; gap: 14px; border-radius: 14px; }
+.pnext .ncthumb { width: 150px; height: 84px; border-radius: 8px; }
+.pnext .ncthumb i { width: 46px; height: 46px; border-width: 3px; }
+.pnext .ncthumb i svg { width: 22px; height: 22px; margin-top: 12px; }
+.pnext .ncring { width: 64px; height: 64px; margin: -32px 0 0 -32px; }
+.pnext .nchead { height: 38px; margin-bottom: 6px; }
+.pnext .nchead .nclabel { font-size: 17px; line-height: 38px; letter-spacing: 2px; }
+.pnext .ncclose { font-size: 16px; padding: 5px 14px; line-height: 26px; }
+.pnext .nctext { gap: 2px; }
+.pnext small { font-size: 16px; } .pnext b { font-size: 20px; line-height: 1.2; } .pnext span { font-size: 16px; }
+.pnext .fsk { font-size: 14px; margin-right: 10px; }
+.pnext .ncleft { font-size: 16px; padding: 4px 14px; margin-bottom: 6px; }
