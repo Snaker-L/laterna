@@ -631,8 +631,8 @@
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image - nur Untertitel werden erkannt.</p>` : ""}
       <p>${st.running ? `⏳ Erkennung läuft: ${st.done} von ${st.total} Spuren, ${st.found} erkannt.` : d.pending ? `${d.pending} Spuren warten auf die Erkennung (läuft nach jedem Scan).` : "Alle Spuren ohne Sprachangabe sind geprüft."}
         ${!st.running && d.pending ? `<button id="ldrun">Jetzt prüfen</button>` : ""}</p>
-      ${d.groups.length ? `<p class="hint">${d.groups.length} Titel · ${files} Dateien</p><div class="tblwrap"><table class="ldtbl"><tr><th>Titel</th><th>Dateien</th><th>Ton</th><th>Untertitel</th><th>Sicherheit</th><th>Geprüft</th></tr>
-        ${d.groups.map(g => `<tr><td><a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}<br><span class="hint">${g.type === "show" ? "Serie" : g.type === "movie" ? "Film" : "Video"}</span></td>
+      ${d.groups.length ? `<p class="hint">${d.groups.length} Titel · ${files} Dateien</p><div class="tblwrap"><table class="ldtbl"><tr><th>Art</th><th>Titel</th><th>Dateien</th><th>Ton</th><th>Untertitel</th><th>Sicherheit</th><th>Geprüft</th></tr>
+        ${d.groups.map(g => `<tr><td class="hint">${g.type === "show" ? "Serie" : g.type === "movie" ? "Film" : "Video"}</td><td><a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}</td>
           <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_audio}× unklar</span>` : ""}</td>
           <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_subs}× unklar</span>` : ""}</td>
           <td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${g.checked ? new Date(g.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted">Noch keine erkannten Sprachen.</p>`}`;
