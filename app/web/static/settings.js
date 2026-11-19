@@ -623,18 +623,19 @@
   SECTIONS.spracherkannt = async el => {
     const d = await api("/admin/langdetect");
     const chip = (c, n) => { const l = lang2(c); return `<span class="langchip">${l ? flagSvg(l) : ""}<span>${esc(l ? LANG_NAMES[l] : c)}</span>${n > 1 ? `<span class="cnt">${n}×</span>` : ""}</span>`; };
+    const whyT = w => "Auch nach allen Stufen (15 Ausschnitte, größeres Modell bzw. ganzer Untertitel) nicht eindeutig - keine Sprache gesetzt:\n" + Object.entries(w || {}).map(([k, n]) => `${n}× ${k}`).join("\n");
     const chips = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(c, n)).join("");
     const st = d.state || {};
     const files = d.groups.reduce((n, g) => n + g.files, 0);
-    el.innerHTML = `<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
+    el.innerHTML = `<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Ist das Ergebnis unklar, prüft Laterna weiter: 15 Ausschnitte, dann ein größeres Modell bzw. der ganze Untertitel. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
       Geprüft werden nur Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache. Wird eine Datei durch eine neue Version ersetzt, gelten deren Angaben und der Titel verschwindet hier.</p>
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image - nur Untertitel werden erkannt.</p>` : ""}
       <p>${st.running ? `⏳ Erkennung läuft: ${st.done} von ${st.total} Spuren, ${st.found} erkannt.` : d.pending ? `${d.pending} Spuren warten auf die Erkennung (läuft nach jedem Scan).` : "Alle Spuren ohne Sprachangabe sind geprüft."}
         ${!st.running && d.pending ? `<button id="ldrun">Jetzt prüfen</button>` : ""}</p>
       ${d.groups.length ? `<p class="hint">${d.groups.length} Titel · ${files} Dateien</p><div class="tblwrap"><table class="ldtbl"><tr><th>Art</th><th>Titel</th><th>Dateien</th><th>Ton</th><th>Untertitel</th><th>Sicherheit</th><th>Geprüft</th></tr>
         ${d.groups.map(g => `<tr><td class="hint">${g.type === "show" ? "Serie" : g.type === "movie" ? "Film" : "Video"}</td><td><a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}</td>
-          <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_audio}× unklar</span>` : ""}</td>
-          <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint" title="Ergebnis zu unsicher - keine Sprache gesetzt"> ${g.unclear_subs}× unklar</span>` : ""}</td>
+          <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint ldwhy" title="${esc(whyT(g.why_audio))}"> ${g.unclear_audio}× unklar</span>` : ""}</td>
+          <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint ldwhy" title="${esc(whyT(g.why_subs))}"> ${g.unclear_subs}× unklar</span>` : ""}</td>
           <td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${g.checked ? new Date(g.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted">Noch keine erkannten Sprachen.</p>`}`;
     const b = el.querySelector("#ldrun");
     if (b) b.onclick = async () => { b.disabled = true; await api("/admin/langdetect/run", {method: "POST"}); setTimeout(() => SECTIONS.spracherkannt(el), 1500); };
