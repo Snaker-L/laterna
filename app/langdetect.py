@@ -74,7 +74,7 @@ def _jobs() -> list[dict]:
             again = bool(lc) and not lc.get("lang") and (lc.get("v") or 1) < STAGE_VERSION and lc.get("m") != "error"
             if (lc and not again) or (s.get("language") or "").strip().lower() not in UNTAGGED:
                 continue
-            if s.get("type") == "audio" and no_flag and audio_ok and (r["duration"] or 0) > 60:
+            if s.get("type") == "audio" and (no_flag or again) and audio_ok and (r["duration"] or 0) > 60:
                 jobs.append({"item": r["id"], "path": r["path"], "index": s["index"], "kind": "audio", "duration": r["duration"], "again": again})
             elif s.get("type") == "subtitle" and (no_sub_lang or again) and s.get("codec") in TEXT_SUBS:
                 jobs.append({"item": r["id"], "path": r["path"], "index": s["index"], "kind": "text", "again": again})
@@ -156,9 +156,16 @@ def _ffmpeg(args: list[str], timeout: int) -> bytes:
                           capture_output=True, timeout=timeout).stdout
 
 
+FIXED_SECONDS = tuple(range(60, 1800, 120))  # 1, 3, ... 29 min: when the stated duration is wrong (DVD .VOB: "26 hours")
+
+
 def _clip(job: dict, f: float):
+    return _clip_at(job, job["duration"] * f)
+
+
+def _clip_at(job: dict, sec: float):
     import numpy as np
-    raw = _ffmpeg(["-ss", f"{job['duration'] * f:.1f}", "-i", job["path"], "-map", f"0:{job['index']}", "-t", str(SAMPLE_LEN),
+    raw = _ffmpeg(["-ss", f"{sec:.1f}", "-i", job["path"], "-map", f"0:{job['index']}", "-t", str(SAMPLE_LEN),
                    "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], 180)
     if len(raw) < 16000 * 2 * 5:  # less than 5 s of sound
         return None
@@ -200,9 +207,16 @@ def _judge(votes: list, n_clips: int) -> dict:
 def _audio(models: dict, job: dict) -> dict:
     """Stage 1: 5 excerpts, base model. Stage 2: 10 more (15). Stage 3: the "small" model on all 15."""
     clips = [c for c in (_clip(job, f) for f in SAMPLES) if c is not None] if not job.get("again") else []
-    if not job.get("again"):
+    if not clips and _clip(job, SAMPLES[0]) is None:  # stated length wrong: fixed points in the first half hour
+        clips = [c for c in (_clip_at(job, t) for t in FIXED_SECONDS) if c is not None]
         if not clips:
             return {"method": "error"}
+        r = _judge(_vote(models["base"](), clips), len(clips))
+        if r["lang"] or not os.path.isdir(BIG_MODEL_DIR):
+            return {"method": "whisper", **r, "n": len(clips)}
+        r = _judge(_vote(models["small"](), clips), len(clips))
+        return {"method": "whisper-small", **r, "n": len(clips)}
+    if not job.get("again"):
         r = _judge(_vote(models["base"](), clips), len(SAMPLES))
         if r["lang"]:
             return {"method": "whisper", **r, "n": len(clips)}
