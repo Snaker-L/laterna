@@ -3223,7 +3223,7 @@ def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
         key = r["show_id"] or r["id"]
         g = groups.setdefault(key, {"id": key, "type": "show" if r["show_id"] else r["type"], "title": r["show_title"] or r["title"],
                                     "year": r["show_year"] if r["show_id"] else r["year"], "files": 0, "audio": {}, "subs": {},
-                                    "unclear_audio": 0, "unclear_subs": 0, "min_p": None, "checked": 0})
+                                    "unclear_audio": 0, "unclear_subs": 0, "why_audio": {}, "why_subs": {}, "min_p": None, "checked": 0})
         g["files"] += 1
         for s in hits:
             lc = s["lang_check"]
@@ -3234,6 +3234,8 @@ def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
                 g["min_p"] = lc.get("p") if g["min_p"] is None else min(g["min_p"], lc.get("p") or 0)
             else:
                 g["unclear_" + kind] += 1
+                why = lc.get("why") or "unsicher"
+                g["why_" + kind][why] = g["why_" + kind].get(why, 0) + 1
     pending = len(langdetect._jobs()) if not langdetect.state["running"] else None
     return {"available": langdetect.available(), "state": langdetect.state, "pending": pending,
             "groups": sorted(groups.values(), key=lambda g: (-g["files"], g["title"].lower()))}
