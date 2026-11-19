@@ -363,7 +363,7 @@
     var s = heroSlides(), dots = screen.querySelectorAll(".hero .hdots i"), cur = 0;
     for (var i = 0; i < s.length; i++) if (/\bon\b/.test(s[i].className)) cur = i;
     var next = cur + dir;
-    if (next < 0) next = s.length - 1;  // wraps around: on the banner ← → only page through the titles, never into the menu
+    if (next < 0) next = s.length - 1;  // wraps around (→ pages; ← leads into the menu)
     if (next >= s.length) next = 0;
     for (var j = 0; j < s.length; j++) { s[j].className = "hs" + (j === next ? " on" : ""); if (dots[j]) dots[j].className = j === next ? "on" : ""; }
     return true;
@@ -1979,7 +1979,7 @@
     if (name === "tileorder" && toKey(k)) { if (ev.preventDefault) ev.preventDefault(); return; }
     if (focused && focused.tagName === "INPUT" && (k === K.LEFT || k === K.RIGHT || k === K.BACKSPACE)) return;  // let the text field handle it
     switch (k) {
-      case K.LEFT: ev.preventDefault(); if (focused && focused.getAttribute("data-hero") && heroShow(-1)) return; return move("left");
+      case K.LEFT: ev.preventDefault(); return move("left");  // on the banner too: ← opens the menu (user wish 2026-11-19), → pages through the titles
       case K.RIGHT: ev.preventDefault(); if (focused && focused.getAttribute("data-hero") && heroShow(1)) return; return move("right");
       case K.UP: ev.preventDefault(); return move("up");
       case K.DOWN: ev.preventDefault(); return move("down");

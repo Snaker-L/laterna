@@ -301,7 +301,13 @@ function bindHero() {
   // keyboard: ← / → page through the banner while it is on the page (desktop app, TV browsers, keyboards)
   document.addEventListener("keydown", e => {
     if (!document.body.contains(h) || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "ArrowLeft") { show(cur - 1); start(); } else if (e.key === "ArrowRight") { show(cur + 1); start(); }
+    const inHero = !document.activeElement || document.activeElement === document.body || h.contains(document.activeElement);
+    if (!inHero) return;  // focus elsewhere (rows, menu): the arrows move there as usual
+    if (e.key === "ArrowLeft") {  // ← goes into the menu (user wish 2026-11-19: no longer locked in the banner); the banner pages with → / arrows / dots
+      const menu = [...document.querySelectorAll("#sidebar .sidenav a")].filter(a => a.offsetParent), target = menu.find(a => a.classList.contains("active")) || menu[0];
+      if (target) { e.preventDefault(); target.focus(); return; }
+      show(cur - 1); start();
+    } else if (e.key === "ArrowRight") { show(cur + 1); start(); }
   });
   // swipe left/right on touch screens; vertical movement keeps scrolling the page
   let x0 = null, y0 = 0;
