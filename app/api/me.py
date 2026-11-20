@@ -1239,8 +1239,10 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
     for t in top_items:
         t["title"] = (db.q1("SELECT title FROM items WHERE id = ?", (t["id"],)) or {}).get("title", "?")
     # who watched what: per viewer the titles, and the plays themselves (newest first)
-    top_users = db.q("""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(*) AS n FROM plays p JOIN users u ON u.id = p.user_id WHERE p.started_at > ?
-                        GROUP BY u.id ORDER BY n DESC LIMIT 12""", (start,))
+    # every user, also those without plays in the period (user wish 2026-11-20: "alle Benutzer sehen")
+    top_users = db.q("""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(p.id) AS n FROM users u
+                        LEFT JOIN plays p ON p.user_id = u.id AND p.started_at > ?
+                        GROUP BY u.id ORDER BY n DESC, username COLLATE NOCASE""", (start,))
     for u in top_users:
         u["titles"] = db.q("""SELECT COALESCE(sh.title, i.title) AS title, COUNT(*) AS n, MAX(p.started_at) AS last FROM plays p JOIN items i ON i.id = p.item_id
                               LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
