@@ -39,7 +39,7 @@ class Session:
 
     def to_dict(self) -> dict:
         return {
-            "id": self.id, "user": self.username, "login_session": self.login_session, "item_id": self.item_id, "title": self.title,
+            "id": self.id, "user": self.username, "user_id": self.user_id, "login_session": self.login_session, "item_id": self.item_id, "title": self.title,
             "method": self.method, "quality": self.quality, "hw": self.hw,
             "started": int(self.started), "last_seen": int(self.last_seen), "position": round(self.position, 1),
             "bytes_sent": self.bytes_sent, "active": self.proc is not None and self.proc.poll() is None,

@@ -239,6 +239,7 @@ def public_user(user: dict) -> dict:
             "avatar_url": f"/api/users/{user['id']}/avatar?v={user.get('has_avatar') or 0}" if user.get("has_avatar") else None,
             "display_name": user.get("full_name") or user["username"].split("@")[0],
             "in_home": bool(user.get("home")) and not user.get("is_guest"), "household_owner": household_owner(user),
+            "is_owner": is_owner(user), "household_admin": is_household_admin(user),
             "must_rename": _must_rename(user)}
 
 
@@ -297,3 +298,47 @@ def admin_user(user: dict = Depends(current_user)) -> dict[str, Any]:
     if not user["is_admin"]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin-Rechte erforderlich")
     return user
+
+
+# ---- roles (user wish 2026-11-21): the server's host is the "Hauptadmin" (can hand that role to another account);
+# whoever runs a household of their own (Jörg, Andi …) is automatically admin of THAT household only: members and
+# profiles, access and age ratings, devices and TVs, dashboard/statistics and screensaver - nothing of the server.
+def owner_id() -> int | None:
+    v = db.get_setting("owner_id")
+    if v and db.q1("SELECT 1 FROM users WHERE id = ? AND is_admin = 1", (int(v),)):
+        return int(v)
+    r = db.q1("SELECT id FROM users WHERE is_admin = 1 AND is_managed = 0 ORDER BY id LIMIT 1")
+    return r["id"] if r else None
+
+
+def is_owner(user: dict) -> bool:
+    return bool(user and user.get("is_admin")) and user.get("id") == owner_id()
+
+
+def is_household_admin(user: dict) -> bool:
+    """Admin of the whole server, or of the own household (runs one outside Laterna Home)."""
+    return bool(user.get("is_admin")) or household_owner(user)
+
+
+def household_admin(user: dict = Depends(current_user)) -> dict[str, Any]:
+    if not is_household_admin(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin-Rechte für den Haushalt erforderlich")
+    return user
+
+
+def owner_user(user: dict = Depends(current_user)) -> dict[str, Any]:
+    if not is_owner(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Nur der Hauptadmin darf das")
+    return user
+
+
+def scope_ids(user: dict) -> set[int] | None:
+    """Accounts this admin is responsible for: None = everyone (server admin), else the own household's members."""
+    if user.get("is_admin"):
+        return None
+    return {m["id"] for m in household_members(user)}
+
+
+def in_scope(user: dict, target_id: int) -> bool:
+    ids = scope_ids(user)
+    return ids is None or target_id in ids

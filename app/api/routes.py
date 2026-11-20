@@ -2709,6 +2709,10 @@ def api_update_user(user_id: int, body: UserUpdateBody, user: dict = Depends(aut
     if body.is_admin is not None:
         if user_id == user["id"] and not body.is_admin:
             raise HTTPException(400, "Eigene Admin-Rechte nicht entziehbar")
+        if user_id == auth.owner_id() and not body.is_admin:
+            raise HTTPException(400, "Der Hauptadmin bleibt Admin. Übertrage die Rolle zuerst an jemand anderen.")
+        if not auth.is_owner(user):
+            raise HTTPException(403, "Admin-Rechte vergibt und entzieht nur der Hauptadmin")
         db.ex("UPDATE users SET is_admin = ? WHERE id = ?", (int(body.is_admin), user_id))
     return {"ok": True}
 
@@ -2732,8 +2736,36 @@ def api_invite_user(user_id: int, request: Request, user: dict = Depends(auth.ad
     return {"ok": True}
 
 
+class OwnerBody(BaseModel):
+    user_id: int
+
+
+@router.get("/owner")
+def api_owner(user: dict = Depends(auth.current_user)):
+    oid = auth.owner_id()
+    o = db.q1("SELECT id, username, full_name FROM users WHERE id = ?", (oid,)) if oid else None
+    return {"owner_id": oid, "owner_name": (o["full_name"] or o["username"]) if o else None, "you": auth.is_owner(user)}
+
+
+@router.post("/owner")
+def api_owner_transfer(body: OwnerBody, user: dict = Depends(auth.owner_user)):
+    """The Hauptadmin hands the role to another account (it becomes admin of Laterna Home); the old one stays admin."""
+    t = db.q1("SELECT * FROM users WHERE id = ?", (body.user_id,))
+    if not t or t["is_managed"] or t["is_guest"] or t["password_hash"] == "!managed":
+        raise HTTPException(400, "Nur ein Konto mit eigener Anmeldung kann Hauptadmin werden")
+    if t["id"] == user["id"]:
+        return {"ok": True}
+    db.ex("UPDATE users SET is_admin = 1, home = 1, home_owner = NULL WHERE id = ?", (t["id"],))
+    db.ex("UPDATE users SET home_owner = NULL, home = 1 WHERE home_owner = ?", (t["id"],))  # its profiles move along into Laterna Home
+    db.set_setting("owner_id", str(t["id"]))
+    events.record("user", f"{user['username']} hat die Rolle Hauptadmin an {t['full_name'] or t['username']} übergeben")
+    return {"ok": True}
+
+
 @router.delete("/users/{user_id}")
 def api_delete_user(user_id: int, user: dict = Depends(auth.admin_user)):
+    if user_id == auth.owner_id():
+        raise HTTPException(400, "Der Hauptadmin kann nicht gelöscht werden")
     if user_id == user["id"]:
         raise HTTPException(400, "Eigenen Benutzer nicht löschbar")
     db.ex("DELETE FROM users WHERE home_owner = ?", (user_id,))  # the profiles of that account's household
@@ -3208,7 +3240,10 @@ def api_sessions(user: dict = Depends(auth.admin_user)):
 
 
 @router.delete("/sessions/{session_id}")
-def api_stop_session(session_id: str, user: dict = Depends(auth.admin_user)):
+def api_stop_session(session_id: str, user: dict = Depends(auth.household_admin)):
+    s = streaming.SESSIONS.get(session_id)
+    if s and not auth.in_scope(user, s.user_id):
+        raise HTTPException(403, "Diese Wiedergabe gehört nicht zu deinem Haushalt")
     streaming.stop_session(session_id)
     return {"ok": True}
 

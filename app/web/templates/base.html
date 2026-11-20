@@ -79,6 +79,6 @@
 <script>window.LATERNA = {user: {{ user | tojson if user else 'null' }}, prefs: {{ prefs | tojson }}, providers: {{ providers | tojson }}, server: {{ server_name | tojson }}, page: "{% block page %}{{ page or '' }}{% endblock %}", pageId: {{ page_id | tojson if page_id is defined else 'null' }}};
 window.LATERNA_DL_SHARED = {{ 'true' if downloads_shared else 'false' }};</script>
 <script src="/static/skins.js?v={{ version }}"></script>
-{% block scripts %}<script src="/static/app.js?v={{ version }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/screensaver.js?v={{ version }}"></script><script src="/static/app.js?v={{ version }}"></script>{% endblock %}
 </body>
 </html>

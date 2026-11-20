@@ -609,13 +609,13 @@ def api_device_rename(device_id: str, body: DeviceLabel, user: dict = Depends(au
 
 
 @router.patch("/admin/devices/{device_id}")
-def api_admin_device_rename(device_id: str, body: DeviceLabel, user: dict = Depends(auth.admin_user)):
-    _rename(device_id, [u["id"] for u in db.q("SELECT id FROM users")], body.label)
+def api_admin_device_rename(device_id: str, body: DeviceLabel, user: dict = Depends(auth.household_admin)):
+    _rename(device_id, _scoped_user_ids(user), body.label)
     return {"ok": True}
 
 
 @router.delete("/me/devices/{device_id}")
-def api_device_remove(device_id: str, user: dict = Depends(auth.admin_user)):
+def api_device_remove(device_id: str, user: dict = Depends(auth.household_admin)):
     """Sign a device out - only the admin (signing out the own browser goes through /auth/logout)."""
     _sign_out(device_id, _my_device_users(user))
     return {"ok": True}
@@ -634,10 +634,17 @@ def _profile_order(users: list[dict]) -> dict:
     return order
 
 
-# ---- admin: every device of every account
+def _scoped_user_ids(user: dict) -> list[int]:
+    """Accounts whose devices this admin manages: all (server admin) or the own household's (household admin)."""
+    ids = auth.scope_ids(user)
+    return [u["id"] for u in db.q("SELECT id FROM users") if ids is None or u["id"] in ids]
+
+
+# ---- admin: every device of every account (household admin: of the own household)
 @router.get("/admin/devices")
-def api_admin_devices(user: dict = Depends(auth.admin_user)):
-    users = db.q("SELECT * FROM users")
+def api_admin_devices(user: dict = Depends(auth.household_admin)):
+    ids = auth.scope_ids(user)
+    users = [u for u in db.q("SELECT * FROM users") if ids is None or u["id"] in ids]
     names = {u["id"]: u["full_name"] or u["username"] for u in users}
     hh = {u["id"]: auth.household(u) for u in users}
     auth.prune_seerr()  # older Seerr sign-ins from before the clean-up existed
@@ -654,9 +661,10 @@ def api_admin_devices(user: dict = Depends(auth.admin_user)):
 
 
 @router.get("/admin/devices-idle")
-def api_admin_devices_idle(user: dict = Depends(auth.admin_user)):
+def api_admin_devices_idle(user: dict = Depends(auth.household_admin)):
     """Accounts and profiles without any signed-in device - so they don't vanish from the list (with their last activity)."""
-    users = db.q("SELECT * FROM users WHERE is_guest = 0 OR is_guest IS NULL")
+    ids = auth.scope_ids(user)
+    users = [u for u in db.q("SELECT * FROM users WHERE is_guest = 0 OR is_guest IS NULL") if ids is None or u["id"] in ids]
     names = {u["id"]: u["full_name"] or u["username"] for u in users}
     active = {r["user_id"] for r in db.q("SELECT DISTINCT user_id FROM sessions WHERE expires_at > ?", (db.now(),))}
     last = {r["user_id"]: r["m"] for r in db.q("SELECT user_id, MAX(last_seen) m FROM sessions GROUP BY user_id")}
@@ -671,8 +679,8 @@ def api_admin_devices_idle(user: dict = Depends(auth.admin_user)):
 
 
 @router.delete("/admin/devices/{device_id}")
-def api_admin_device_remove(device_id: str, user: dict = Depends(auth.admin_user)):
-    _sign_out(device_id, [u["id"] for u in db.q("SELECT id FROM users")])
+def api_admin_device_remove(device_id: str, user: dict = Depends(auth.household_admin)):
+    _sign_out(device_id, _scoped_user_ids(user))
     return {"ok": True}
 
 
@@ -1150,10 +1158,22 @@ class AccessBody(BaseModel):
 
 
 @router.put("/users/{user_id}/access")
-def api_user_access(user_id: int, body: AccessBody, user: dict = Depends(auth.admin_user)):
+def api_user_access(user_id: int, body: AccessBody, user: dict = Depends(auth.household_admin)):
     target = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
     if not target:
         raise HTTPException(404)
+    if not user["is_admin"]:
+        # household admin: only the members of the own household, not themselves; libraries only from their own;
+        # upload rights and Laterna Home stay with the server admins
+        if target["id"] == user["id"] or not auth.in_scope(user, target["id"]):
+            raise HTTPException(403, "Du kannst nur die Mitglieder deines Haushalts bearbeiten")
+        own = json.loads(user["allowed_libraries"]) if user["allowed_libraries"] else None
+        if own is not None:
+            if body.allowed_libraries is None:
+                body.allowed_libraries = list(own)
+            elif any(x not in own for x in body.allowed_libraries):
+                raise HTTPException(403, "Du kannst nur Mediatheken freigeben, die du selbst siehst")
+        body.home, body.upload_library_id = None, -1
     db.ex("UPDATE users SET allowed_libraries = ? WHERE id = ?",
           (json.dumps(body.allowed_libraries) if body.allowed_libraries is not None else None, user_id))
     if body.home is not None and not target["is_managed"]:
@@ -1182,8 +1202,9 @@ def api_user_access(user_id: int, body: AccessBody, user: dict = Depends(auth.ad
 
 
 @router.get("/users/access")
-def api_users_access(user: dict = Depends(auth.admin_user)):
-    rows = db.q("SELECT * FROM users ORDER BY is_admin DESC, is_managed, username")
+def api_users_access(user: dict = Depends(auth.household_admin)):
+    ids = auth.scope_ids(user)
+    rows = [u for u in db.q("SELECT * FROM users ORDER BY is_admin DESC, is_managed, username") if ids is None or u["id"] in ids]
     names = {u["id"]: u["full_name"] or u["username"] for u in rows}
     # which household each account belongs to, so the admin sees whose profiles these are
     return [{**_public(u), "allowed_libraries": json.loads(u["allowed_libraries"]) if u["allowed_libraries"] else None,
@@ -1228,11 +1249,42 @@ def api_webhook_test(hook_id: int, user: dict = Depends(auth.admin_user)):
 
 # ---------------------------------------------------------------- dashboard, events, console, conversions
 
+# ---------------------------------------------------------------- screensaver (per household, user wish 2026-11-21)
+SCREENSAVER_DEFAULT = 5
+
+
+class ScreensaverBody(BaseModel):
+    minutes: int  # 0 = off
+
+
+@router.get("/screensaver")
+def api_screensaver(user: dict = Depends(auth.current_user)):
+    """Minutes without input until the lantern screensaver starts on every device of the user's household (0 = off)."""
+    key = auth.household(user)
+    row = db.q1("SELECT screensaver FROM households WHERE key = ?", (key,))
+    minutes = row["screensaver"] if row and row["screensaver"] is not None else SCREENSAVER_DEFAULT
+    return {"minutes": minutes, "default": SCREENSAVER_DEFAULT, "can_edit": auth.is_household_admin(user), "household": auth.household_name(key)}
+
+
+@router.put("/screensaver")
+def api_screensaver_set(body: ScreensaverBody, user: dict = Depends(auth.household_admin)):
+    minutes = max(0, min(240, int(body.minutes)))
+    key = auth.household(user)
+    db.ex("""INSERT INTO households(key, name, screensaver) VALUES(?, '', ?)
+             ON CONFLICT(key) DO UPDATE SET screensaver = excluded.screensaver""", (key, minutes))
+    events.record("user", f"{user['username']} hat den Bildschirmschoner für {auth.household_name(key)} auf "
+                  + (f"{minutes} Minuten" if minutes else "aus") + " gestellt")
+    return {"ok": True, "minutes": minutes}
+
+
 @router.get("/dashboard")
-def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
+def api_dashboard(days: int = 14, user: dict = Depends(auth.household_admin)):
+    # household admins (user wish 2026-11-21) see only their own household: its members' plays and streams
+    ids = auth.scope_ids(user)
+    uf, ua = ("", ()) if ids is None else (f" AND p.user_id IN ({','.join('?' * len(ids))})", tuple(ids))
     # days = 0: the whole time since the first play (tab "Gesamt"); then months instead of days once it spans > 3 months
     all_time = days <= 0
-    first = (db.q1("SELECT MIN(started_at) AS m FROM plays") or {}).get("m")
+    first = (db.q1("SELECT MIN(p.started_at) AS m FROM plays p WHERE 1=1" + uf, ua) or {}).get("m")
     if all_time:
         start = 0
         days = max(1, int((db.now() - (first or db.now())) // 86400) + 1)
@@ -1242,27 +1294,31 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
     bucket = "month" if all_time and days > 92 else "day"
     fmt = "%Y-%m" if bucket == "month" else "%Y-%m-%d"
     per_day = db.q(f"""SELECT strftime('{fmt}', p.started_at, 'unixepoch', 'localtime') AS day, i.type, COUNT(*) AS n
-                      FROM plays p JOIN items i ON i.id = p.item_id WHERE p.started_at > ? GROUP BY day, i.type ORDER BY day""", (start,))
-    top_items = db.q("""SELECT COALESCE(s.parent_id, i.id) AS id, COUNT(*) AS n FROM plays p JOIN items i ON i.id = p.item_id
-                        LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1 ORDER BY n DESC LIMIT 8""", (start,))
+                      FROM plays p JOIN items i ON i.id = p.item_id WHERE p.started_at > ?{uf} GROUP BY day, i.type ORDER BY day""", (start, *ua))
+    top_items = db.q(f"""SELECT COALESCE(s.parent_id, i.id) AS id, COUNT(*) AS n FROM plays p JOIN items i ON i.id = p.item_id
+                        LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ?{uf} GROUP BY 1 ORDER BY n DESC LIMIT 8""", (start, *ua))
     for t in top_items:
         t["title"] = (db.q1("SELECT title FROM items WHERE id = ?", (t["id"],)) or {}).get("title", "?")
     # who watched what: per viewer the titles, and the plays themselves (newest first)
     # every user, also those without plays in the period (user wish 2026-11-20: "alle Benutzer sehen")
-    top_users = db.q("""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(p.id) AS n FROM users u
-                        LEFT JOIN plays p ON p.user_id = u.id AND p.started_at > ?
-                        GROUP BY u.id ORDER BY n DESC, username COLLATE NOCASE""", (start,))
+    uu = "" if ids is None else f" WHERE u.id IN ({','.join('?' * len(ids))})"
+    top_users = db.q(f"""SELECT u.id, COALESCE(u.full_name, u.username) AS username, COUNT(p.id) AS n FROM users u
+                        LEFT JOIN plays p ON p.user_id = u.id AND p.started_at > ?{uu}
+                        GROUP BY u.id ORDER BY n DESC, username COLLATE NOCASE""", (start, *ua))
     for u in top_users:
         u["titles"] = db.q("""SELECT COALESCE(sh.title, i.title) AS title, COUNT(*) AS n, MAX(p.started_at) AS last FROM plays p JOIN items i ON i.id = p.item_id
                               LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
                               WHERE p.user_id = ? AND p.started_at > ? GROUP BY COALESCE(sh.id, i.id) ORDER BY n DESC, last DESC LIMIT 15""", (u["id"], start))
-    recent = db.q("""SELECT p.started_at AS t, p.method, i.id AS item_id, i.type, i.title, i.season_number AS s, i.episode_number AS e, sh.title AS show,
+    recent = db.q(f"""SELECT p.started_at AS t, p.method, i.id AS item_id, i.type, i.title, i.season_number AS s, i.episode_number AS e, sh.title AS show,
                             COALESCE(u.full_name, u.username) AS user FROM plays p JOIN items i ON i.id = p.item_id JOIN users u ON u.id = p.user_id
                      LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
-                     WHERE p.started_at > ? ORDER BY p.started_at DESC LIMIT ?""", (start, 2000 if all_time else 300))
-    methods = db.q("SELECT method, COUNT(*) AS n FROM plays WHERE started_at > ? GROUP BY method", (start,))
-    return {"days": days, "all": all_time, "bucket": bucket, "first": first, "sessions": streaming.active_sessions(), "scan": __import__("app.scanner", fromlist=["x"]).scan_state, "per_day": per_day, "top_items": top_items,
-            "top_users": top_users, "methods": methods, "recent": recent}
+                     WHERE p.started_at > ?{uf} ORDER BY p.started_at DESC LIMIT ?""", (start, *ua, 2000 if all_time else 300))
+    methods = db.q(f"SELECT p.method, COUNT(*) AS n FROM plays p WHERE p.started_at > ?{uf} GROUP BY p.method", (start, *ua))
+    sessions = [s for s in streaming.active_sessions() if ids is None or s.get("user_id") in ids]
+    scan = __import__("app.scanner", fromlist=["x"]).scan_state if ids is None else {"running": False}
+    return {"days": days, "all": all_time, "bucket": bucket, "first": first, "sessions": sessions, "scan": scan, "per_day": per_day, "top_items": top_items,
+            "top_users": top_users, "methods": methods, "recent": recent, "scoped": ids is not None,
+            "household_name": None if ids is None else auth.household_name(auth.household(user))}
 
 
 @router.get("/events")

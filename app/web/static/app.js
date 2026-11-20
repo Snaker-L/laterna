@@ -2634,3 +2634,12 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
   const upd = () => document.body.classList.toggle("scrolled", window.scrollY > 40);
   window.addEventListener("scroll", upd, {passive: true}); upd();
 })();
+
+// Bildschirmschoner (screensaver.js): lanterns after the household's idle time, never under a running player or video
+(() => {
+  if (!window.LaternaScreensaver || window.top !== window || /^\/play\//.test(location.pathname) || !window.LATERNA || !LATERNA.user) return;
+  LaternaScreensaver.init({
+    fetchMinutes: cb => api("/screensaver").then(r => cb(r.minutes)).catch(() => {}),
+    busy: () => !!document.querySelector(".playerframe") || [...document.querySelectorAll("video,audio")].some(m => !m.paused && !m.ended),
+  });
+})();
