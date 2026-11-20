@@ -762,6 +762,13 @@ async function toggleEpWatched(b) {
   th.querySelectorAll(".watched,.bar").forEach(x => x.remove());  // gesehen: Haken; ungesehen: auch kein Fortschritt mehr
   if (on) th.insertAdjacentHTML("beforeend", "<div class='watched'>✓</div>");
   card.setAttribute("href", card.getAttribute("href").replace(/\?t=\d+$/, ""));
+  // the season card above the list (✓ / eye in the middle) follows at once, not only after a reload
+  const list = card.closest(".seasoneps .eplist"), sc = document.querySelector(".seasonpick .card.selseason .poster");
+  if (list && sc) {
+    const n = list.querySelectorAll(".epwatch").length, seen = list.querySelectorAll(".epwatch.on").length;
+    sc.querySelectorAll(".seenc").forEach(x => x.remove());
+    sc.insertAdjacentHTML("beforeend", seenBadge({type: "season", episode_count: n, unwatched_count: n - seen}));
+  }
 }
 
 function episodeList(eps) {
