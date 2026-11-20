@@ -756,6 +756,7 @@ async function toggleEpWatched(b) {
   b.classList.add("busy");
   try { await api(`/items/${b.dataset.w}/watched?value=${on}`, {method: "POST"}); } catch (err) { b.classList.remove("busy"); return toast(err.message || "Fehler"); }
   b.classList.remove("busy");
+  watchedChanged();
   b.outerHTML = epWatchBtn(b.dataset.w, on);
   if (!card) return;
   const th = card.querySelector(".thumb");
@@ -1478,7 +1479,7 @@ async function musicPage(app, it) {
   $("#playall").onclick = () => book ? AudioPlayer.play(queue, resume.index, resume.time) : AudioPlayer.play(queue, 0);
   if ($("#fromstart")) $("#fromstart").onclick = () => AudioPlayer.play(queue, 0, 0);
   // gehoert / ungehoert markieren: ganzes Hoerbuch (alle Teile) oder ein Teil; danach die Seite neu aufbauen
-  const remark = async (id, v) => { await api(`/items/${id}/watched?value=${v === "1"}`, {method: "POST"}); musicPage(app, await api(`/items/${it.id}`)); };
+  const remark = async (id, v) => { await api(`/items/${id}/watched?value=${v === "1"}`, {method: "POST"}); watchedChanged(); musicPage(app, await api(`/items/${it.id}`)); };
   if ($("#bookmark")) $("#bookmark").onclick = () => remark(it.id, $("#bookmark").dataset.v);
   app.querySelectorAll(".tmark").forEach(b => b.onclick = e => { e.stopPropagation(); remark(b.dataset.id, b.dataset.v); });
   if ($("#shuffle")) $("#shuffle").onclick = () => AudioPlayer.play([...queue].sort(() => Math.random() - .5), 0);
@@ -2115,7 +2116,7 @@ async function detailPage(app, it) {
   // bindings
   const mo = $("#moreov"); if (mo) mo.onclick = e => { e.preventDefault(); $("#ov").classList.toggle("open"); mo.textContent = $("#ov").classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
   const wl = $("#wl"); if (wl) wl.onclick = async () => { await api(`/items/${it.id}/watchlist`, {method: it.in_watchlist ? "DELETE" : "POST"}); location.reload(); };
-  $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!watched}`, {method: "POST"}); location.reload(); };
+  $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!watched}`, {method: "POST"}); watchedChanged(); location.reload(); };
   $("#share").onclick = async () => { const url = location.origin + "/item/" + it.id; try { await navigator.clipboard.writeText(url); toast("Link kopiert"); } catch { prompt("Link:", url); } };
   $("#rate").onclick = () => ratingDialog(it);
   const off = $("#offline"); if (off) off.onclick = () => offlineDialog(it);
@@ -2335,6 +2336,22 @@ function stillBlocked(it) {
 // Back/forward restores pages from the browser's back-forward cache with their old content (a series marked as watched
 // still showed the eye on the home page): such a restored page loads fresh
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+
+// Watched/unwatched changed in one Laterna page: every other open page (home, library in another tab or window) shows
+// it too - a visible one reloads within a moment, a hidden one as soon as it is looked at again (user wish 2026-11-21)
+const WATCH_KEY = "laterna.watchedChanged";
+function watchedChanged() { try { localStorage.setItem(WATCH_KEY, String(Date.now())); } catch (e) {} }
+(() => {
+  if (/^\/play\//.test(location.pathname) || window.top !== window) return;  // never under a running player
+  let stale = false, timer = null;
+  const refresh = () => { if (document.querySelector(".modal,.playerframe")) { stale = true; return; } location.reload(); };
+  window.addEventListener("storage", e => {
+    if (e.key !== WATCH_KEY) return;
+    if (document.hidden) { stale = true; return; }
+    clearTimeout(timer); timer = setTimeout(refresh, 600);  // several clicks in a row: reload once
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && stale) { stale = false; refresh(); } });
+})();
 
 window.addEventListener("click", e => {
   const w = e.target.closest && e.target.closest(".epwatch");
