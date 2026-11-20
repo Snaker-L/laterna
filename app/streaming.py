@@ -108,7 +108,21 @@ def _register(user: dict, item: dict, method: str, quality: str, hw: str, sessio
             _kill(old)
             old.method, old.quality, old.hw, old.last_seen = method, quality, hw, time.time()
             old.login_session = user.get("_session") or old.login_session
-            return old
+            if old.item_id == item["id"] and old.user_id == user["id"]:
+                return old  # seek / quality change within the same play: not a new play
+            # The TV app keeps ONE session id from app start for every play (all profiles, all episodes): another title
+            # or profile in a known session is a new play - count it and show the current viewer/title live
+            old.user_id, old.username, old.item_id, old.title = user["id"], user["username"], item["id"], item["title"]
+            old.started, old.position, old.bytes_sent = time.time(), 0.0, 0
+            s = old
+        else:
+            s = None
+    if s is not None:
+        db.ex("INSERT INTO plays(user_id, item_id, method, started_at) VALUES(?,?,?,?)", (user["id"], item["id"], method, db.now()))
+        from . import webhooks
+        webhooks.dispatch("media.play", {"user": user["username"], "method": method, "quality": quality, **webhooks.item_payload(item["id"])})
+        return s
+    with _lock:
         # one active session per user+item, drop older ones
         for k, s in list(SESSIONS.items()):
             if s.user_id == user["id"] and s.item_id == item["id"]:
