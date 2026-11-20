@@ -1659,17 +1659,34 @@
       if (entry.isFile) out.push({file: await new Promise((res, rej) => entry.file(res, rej)), rel: prefix + entry.name});
       else if (entry.isDirectory) for (const e of await readAll(entry.createReader())) await walk(e, prefix + entry.name + "/", out);
     }
-    const area = $("#uparea", el);
-    area.ondragover = e => { e.preventDefault(); area.classList.add("drag"); };
-    area.ondragleave = () => area.classList.remove("drag");
-    area.ondrop = async e => {
-      e.preventDefault(); area.classList.remove("drag");
-      const entries = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
-      if (!entries.length) return queue(fromFiles(e.dataTransfer.files));
-      const out = [];
-      for (const en of entries) await walk(en, "", out);
-      queue(out);
+    // Die ganze Seite nimmt Dateien an, nicht nur die gestrichelte Fläche: daneben fallen gelassen hätte der Browser
+    // sonst das Video selbst geöffnet und die Seite (samt laufender Uploads) verlassen.
+    const area = $("#uparea", el), cover = document.createElement("div");
+    cover.className = "updrop"; cover.hidden = true;
+    cover.innerHTML = `<div>${IC.upload}<b>Loslassen zum Hochladen</b><span>Dateien und ganze Ordner</span></div>`;
+    el.appendChild(cover);
+    const hasFiles = e => [...((e.dataTransfer || {}).types || [])].includes("Files");
+    let depth = 0;
+    const show = on => { cover.hidden = !on; area.classList.toggle("drag", on); };
+    const off = () => { ["dragenter", "dragover", "dragleave", "drop"].forEach(t => window.removeEventListener(t, H[t])); };
+    const H = {
+      dragenter: e => { if (!el.isConnected) return off(); if (!hasFiles(e)) return; e.preventDefault(); depth++; show(true); },
+      dragover: e => { if (!el.isConnected) return off(); if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; },
+      dragleave: e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; show(false); } },
+      drop: async e => {
+        if (!el.isConnected) return off();
+        if (!hasFiles(e)) return;
+        e.preventDefault(); depth = 0; show(false);
+        const entries = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+        const files = [...e.dataTransfer.files];  // vor dem ersten await sichern, danach ist dataTransfer leer
+        if (!entries.length) return queue(fromFiles(files));
+        const out = [];
+        for (const en of entries) await walk(en, "", out);
+        queue(out);
+      },
     };
+    off();  // nach erneutem Öffnen des Abschnitts keine doppelten Handler
+    ["dragenter", "dragover", "dragleave", "drop"].forEach(t => window.addEventListener(t, H[t]));
   };
 
   SECTIONS.benutzer = async el => {
