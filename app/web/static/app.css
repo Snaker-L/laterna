@@ -391,7 +391,7 @@ body.hasabar .sidebar{height:calc(100vh - 72px)}
 kbd{background:#ffffff18;border-radius:4px;padding:.1em .5em;font-family:inherit;border-bottom:2px solid #0006}
 .helplist li{margin:.4em 0;line-height:1.5}
 .notes{display:flex;flex-direction:column;gap:.4em;max-height:60vh;overflow:auto}.note{display:flex;gap:.8em;padding:.6em;border-radius:6px;background:#ffffff08}.note:hover{background:#ffffff12}.note.tip{opacity:.75}
-body.nowatched .card .watched,body.nowatched .card .ubadge,body.nowatched .ubadge,body.nowatched .wbadge{display:none}
+body.nowatched .card .seenc,body.nowatched .card .watched,body.nowatched .card .ubadge,body.nowatched .ubadge,body.nowatched .wbadge{display:none}
 .card .ubadge,.dposterimg .ubadge{position:absolute;top:0;right:0;background:#000d;color:#fff;font-size:.8rem;font-weight:700;padding:.25em .55em;border-bottom-left-radius:6px;font-style:normal}
 /* home tabs */
 .hometabs{display:flex;align-items:center;margin:.2em 0 1em;border-bottom:1px solid #ffffff10}
@@ -1118,3 +1118,7 @@ body.playeropen { overflow: hidden; }
 .ep .epwatch.on svg circle{fill:var(--accent);stroke:var(--accent)}
 .ep .epwatch.on svg path{stroke:#fff}
 .ep .epwatch.busy{opacity:.4;pointer-events:none}
+/* Auge oben mittig auf dem Poster: schon (teilweise) gesehen */
+.card .seenc{position:absolute;top:.45em;left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;justify-content:center;width:1.9em;height:1.9em;border-radius:50%;background:var(--accent);color:#fff;box-shadow:0 1px 6px #0009;pointer-events:auto}
+.card .seenc svg{width:1.2em;height:1.2em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.card .seenc.full{font-size:.95rem;font-weight:700;line-height:1}

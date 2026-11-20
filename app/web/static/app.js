@@ -236,15 +236,32 @@ function card(item, opts = {}) {
   return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
     <div class="poster">${artwork(item, wide)}
       ${playable ? `<div class="play"><i>▶</i></div>` : ""}
-      ${p && p.watched ? `<div class="watched">✓</div>` : ""}
+      ${seenBadge(item)}
       ${fskOf(item) && ["movie", "show", "season"].includes(item.type) ? `<div class="fskc">${esc(fskLabel(fskOf(item)))}</div>` : ""}
       ${["movie", "show", "season", "episode", "video"].includes(item.type) ? flagsHtml(item.audio_langs) : ""}
-      ${item.unwatched_count ? `<div class="ubadge">${item.unwatched_count}</div>` : (["show", "season"].includes(item.type) && item.episode_count ? `<div class="watched">✓</div>` : "")}
+      ${item.unwatched_count ? `<div class="ubadge">${item.unwatched_count}</div>` : ""}
       ${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
       ${item.incomplete ? incompleteHtml(item.incomplete) : ""}
     </div>
     <div class="ctitle" title="${esc(item.title)}">${esc(item.title)}</div>
     <div class="csub">${sub || "&nbsp;"}</div></a>`;
+}
+
+// one symbol at the top centre of a poster (user wish 2026-11-21, instead of the tick at the top right):
+// ✓ = fully watched, eye = started / some episodes watched
+function seenBadge(item) {
+  let tip = "", full = false;
+  if (["show", "season"].includes(item.type)) {
+    const n = item.episode_count || 0, seen = n - (item.unwatched_count || 0);
+    if (!n || seen <= 0) return "";
+    full = seen >= n; tip = full ? "Alle Folgen gesehen" : `${seen} von ${n} Folgen gesehen`;
+  } else if (["movie", "video", "episode"].includes(item.type)) {
+    const p = item.progress;
+    if (!p || !(p.watched || p.position > 30)) return "";
+    full = !!p.watched; tip = full ? "Gesehen" : "Angefangen";
+  } else return "";
+  if (full) return `<div class="seenc full" title="${tip}">✓</div>`;
+  return `<div class="seenc" title="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>`;
 }
 
 function section(title, items, opts = {}) {
