@@ -816,28 +816,39 @@
     setupChecklist(ck).catch(() => { ck.innerHTML = ""; });
     el = $("#dashbody", el);
     let whoFilter = "", openUsers = new Set(), showAll = false;  // kept across the 5-second refresh
+    // Zeitraum-Reiter der Statistik (0 = Gesamt), pro Browser gemerkt
+    const RANGES = [[14, "14 Tage"], [30, "30 Tage"], [90, "90 Tage"], [0, "Gesamt"]];
+    let range = 14;
+    try { const v = localStorage.getItem("laterna.dashRange"); if (v !== null && RANGES.some(r => String(r[0]) === v)) range = +v; } catch {}
     const render = async () => {
       if (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;  // don't redraw under an open filter
-      const d = await api("/dashboard");
-      const days = [], byDay = {};
-      for (let i = d.days - 1; i >= 0; i--) { const t = new Date(Date.now() - i * 86400000); days.push(t.toISOString().slice(0, 10)); }
+      const d = await api(`/dashboard?days=${range}`);
+      const days = [], byDay = {}, monthly = d.bucket === "month";
+      if (monthly) {  // "Gesamt" über mehr als 3 Monate: ein Balken pro Monat seit der ersten Wiedergabe
+        const f = new Date((d.first || Date.now() / 1000) * 1000), now = new Date();
+        for (let y = f.getFullYear(), m = f.getMonth(); y < now.getFullYear() || (y === now.getFullYear() && m <= now.getMonth()); m === 11 ? (y++, m = 0) : m++)
+          days.push(`${y}-${String(m + 1).padStart(2, "0")}`);
+      } else {
+        for (let i = d.days - 1; i >= 0; i--) { const t = new Date(Date.now() - i * 86400000); days.push(t.toISOString().slice(0, 10)); }
+      }
       d.per_day.forEach(r => { (byDay[r.day] = byDay[r.day] || {})[r.type] = r.n; });
       const types = Object.keys(TYPE_COLORS).filter(t => d.per_day.some(r => r.type === t));
       const max = Math.max(1, ...days.map(day => types.reduce((a, t) => a + ((byDay[day] || {})[t] || 0), 0)));
       const W = 640, H = 180, bw = (W - 40) / days.length;
       const bars = days.map((day, i) => { let y = H - 20; return types.map(t => { const n = (byDay[day] || {})[t] || 0; if (!n) return ""; const h = Math.max(2, n / max * (H - 40)); y -= h;
         return `<rect x="${30 + i * bw + 2}" y="${y + 1}" width="${Math.max(2, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${TYPE_COLORS[t]}"><title>${day}: ${n} ${TYPE_NAMES[t]}</title></rect>`; }).join(""); }).join("");
-      const axis = days.map((day, i) => i % Math.ceil(days.length / 7) === 0 ? `<text x="${30 + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${day.slice(8, 10)}.${day.slice(5, 7)}.</text>` : "").join("");
+      const axis = days.map((day, i) => i % Math.ceil(days.length / 7) === 0 ? `<text x="${30 + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${monthly ? `${day.slice(5, 7)}/${day.slice(2, 4)}` : `${day.slice(8, 10)}.${day.slice(5, 7)}.`}</text>` : "").join("");
       const hbars = (rows, label, top) => { const mx = top || Math.max(1, ...rows.map(r => r.n)); return rows.map(r => `<div class="hb"><span class="hbl" title="${esc(r[label])}">${esc(r[label])}</span><span class="hbt"><i style="width:${r.n / mx * 100}%"></i></span><span class="hbn">${r.n}</span></div>`).join("") || "<p class='hint'>Noch keine Daten.</p>"; };
       el.innerHTML = `<h3 class="fhead">Wird abgespielt</h3>${d.sessions.length ? `<div class="nowplaying">${d.sessions.map(s => `<div class="np"><div class="npimg"><img src="/api/items/${s.item_id}/image/thumb" alt="" onerror="this.remove()"></div>
           <div><b>${esc(s.title)}</b><br><span class="muted">${esc(s.user)} · ${s.method === "transcode" ? `Transcode ${esc(s.quality)} (${esc(s.hw)})` : "Direct Play"}</span><br><span class="muted">${fmtDur(s.position)} · ${fmtBytes(s.bytes_sent)}</span></div>
           <button data-stop="${s.id}" title="Wiedergabe beenden">✕</button></div>`).join("")}</div>` : `<div class="npempty">Derzeit wird nichts gespielt</div>`}
         ${d.scan.running ? `<p class="hint">🔍 Scan läuft: ${esc(d.scan.library || "")} ${esc(d.scan.progress || "")}</p>` : ""}
-        <h3 class="fhead">Wiedergaben der letzten ${d.days} Tage</h3>
+        <div class="arttabs dashtabs" style="margin-top:1.4em">${RANGES.map(([v, l]) => `<button type="button" data-range="${v}" class="${v === range ? "on" : ""}">${l}</button>`).join("")}</div>
+        <h3 class="fhead">${d.all ? `Wiedergaben gesamt${d.first ? ` <span class="muted">seit ${new Date(d.first * 1000).toLocaleDateString("de-AT")}</span>` : ""}` : `Wiedergaben der letzten ${d.days} Tage`}</h3>
         ${types.length ? `<div class="legend">${types.map(t => `<span><i style="background:${TYPE_COLORS[t]}"></i>${TYPE_NAMES[t]}</span>`).join("")}</div>
           <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Wiedergaben pro Tag"><line x1="30" x2="${W - 10}" y1="${H - 20}" y2="${H - 20}" class="base"/>
           <text x="24" y="20" text-anchor="end">${max}</text><text x="24" y="${H - 20}" text-anchor="end">0</text>${bars}${axis}</svg>
-          <details><summary class="hint">Als Tabelle</summary><table><tr><th>Tag</th>${types.map(t => `<th>${TYPE_NAMES[t]}</th>`).join("")}</tr>${days.filter(day => byDay[day]).map(day => `<tr><td>${day}</td>${types.map(t => `<td>${(byDay[day] || {})[t] || 0}</td>`).join("")}</tr>`).join("")}</table></details>`
+          <details><summary class="hint">Als Tabelle</summary><table><tr><th>${monthly ? "Monat" : "Tag"}</th>${types.map(t => `<th>${TYPE_NAMES[t]}</th>`).join("")}</tr>${days.filter(day => byDay[day]).map(day => `<tr><td>${day}</td>${types.map(t => `<td>${(byDay[day] || {})[t] || 0}</td>`).join("")}</tr>`).join("")}</table></details>`
           : "<p class='hint'>Noch keine Wiedergaben. Die Statistik füllt sich ab jetzt.</p>"}
         <div class="cols"><div><h3 class="fhead">Beliebte Titel</h3>${hbars(d.top_items, "title")}</div>
           <div><h3 class="fhead">Aktivste Benutzer</h3>${d.top_users.length ? d.top_users.map(u => `<details class="hbuser" data-uid="${u.id}" ${openUsers.has(u.id) ? "open" : ""}><summary>${hbars([u], "username", Math.max(1, ...d.top_users.map(x => x.n)))}</summary>
@@ -852,6 +863,11 @@
       el.querySelectorAll(".hbuser").forEach(x => x.ontoggle = () => { x.open ? openUsers.add(+x.dataset.uid) : openUsers.delete(+x.dataset.uid); });
       const wf = $("#whof", el); if (wf) wf.onchange = () => { whoFilter = wf.value; showAll = false; wf.blur(); render(); };
       const wm = $("#whomore", el); if (wm) wm.onclick = () => { showAll = true; render(); };
+      el.querySelectorAll("[data-range]").forEach(b => b.onclick = () => {
+        range = +b.dataset.range; showAll = false;
+        try { localStorage.setItem("laterna.dashRange", String(range)); } catch {}
+        render();
+      });
       el.querySelectorAll("[data-stop]").forEach(b => b.onclick = async () => { await api(`/sessions/${b.dataset.stop}`, {method: "DELETE"}); render(); });
     };
     await render();

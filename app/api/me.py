@@ -1230,9 +1230,18 @@ def api_webhook_test(hook_id: int, user: dict = Depends(auth.admin_user)):
 
 @router.get("/dashboard")
 def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
-    days = max(7, min(90, days))
-    start = db.now() - days * 86400
-    per_day = db.q("""SELECT date(p.started_at, 'unixepoch', 'localtime') AS day, i.type, COUNT(*) AS n
+    # days = 0: the whole time since the first play (tab "Gesamt"); then months instead of days once it spans > 3 months
+    all_time = days <= 0
+    first = (db.q1("SELECT MIN(started_at) AS m FROM plays") or {}).get("m")
+    if all_time:
+        start = 0
+        days = max(1, int((db.now() - (first or db.now())) // 86400) + 1)
+    else:
+        days = max(7, min(365, days))
+        start = db.now() - days * 86400
+    bucket = "month" if all_time and days > 92 else "day"
+    fmt = "%Y-%m" if bucket == "month" else "%Y-%m-%d"
+    per_day = db.q(f"""SELECT strftime('{fmt}', p.started_at, 'unixepoch', 'localtime') AS day, i.type, COUNT(*) AS n
                       FROM plays p JOIN items i ON i.id = p.item_id WHERE p.started_at > ? GROUP BY day, i.type ORDER BY day""", (start,))
     top_items = db.q("""SELECT COALESCE(s.parent_id, i.id) AS id, COUNT(*) AS n FROM plays p JOIN items i ON i.id = p.item_id
                         LEFT JOIN items s ON s.id = i.parent_id AND i.type = 'episode' WHERE p.started_at > ? GROUP BY 1 ORDER BY n DESC LIMIT 8""", (start,))
@@ -1250,9 +1259,9 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.admin_user)):
     recent = db.q("""SELECT p.started_at AS t, p.method, i.id AS item_id, i.type, i.title, i.season_number AS s, i.episode_number AS e, sh.title AS show,
                             COALESCE(u.full_name, u.username) AS user FROM plays p JOIN items i ON i.id = p.item_id JOIN users u ON u.id = p.user_id
                      LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
-                     WHERE p.started_at > ? ORDER BY p.started_at DESC LIMIT 300""", (start,))
+                     WHERE p.started_at > ? ORDER BY p.started_at DESC LIMIT ?""", (start, 2000 if all_time else 300))
     methods = db.q("SELECT method, COUNT(*) AS n FROM plays WHERE started_at > ? GROUP BY method", (start,))
-    return {"days": days, "sessions": streaming.active_sessions(), "scan": __import__("app.scanner", fromlist=["x"]).scan_state, "per_day": per_day, "top_items": top_items,
+    return {"days": days, "all": all_time, "bucket": bucket, "first": first, "sessions": streaming.active_sessions(), "scan": __import__("app.scanner", fromlist=["x"]).scan_state, "per_day": per_day, "top_items": top_items,
             "top_users": top_users, "methods": methods, "recent": recent}
 
 
