@@ -119,8 +119,23 @@ def sort_key(title: str) -> str:
 TRAILER_RE = re.compile(r"(?:^|[-._\s])trailer(?:\d*)$", re.IGNORECASE)
 
 
+SAMPLE_RE = re.compile(r"(?:^|[-._\s(\[])sample(?:$|[-._\s)\]\d])", re.IGNORECASE)
+SAMPLE_MAX_BYTES = 500 * 1024**2  # release samples are a few seconds / MB (20-200 MB even for 4K); episodes are bigger
+
+
+def _is_sample(p: Path) -> bool:
+    """Preview clip of a download ("xyz-sample.mkv", folder "Sample"). The word alone is not enough: Lilo & Stitch S01E34
+    is really called "Sample" (Sonarr: "S01E34 - Sample.mkv", 763 MB) - so only small files count as samples."""
+    if p.parent.name.lower() != "sample" and not SAMPLE_RE.search(p.stem):
+        return False
+    try:
+        return p.stat().st_size < SAMPLE_MAX_BYTES
+    except OSError:
+        return True
+
+
 def _is_video(p: Path) -> bool:
-    return p.suffix.lower() in config.VIDEO_EXTENSIONS and not p.name.startswith(".") and "sample" not in p.stem.lower()
+    return p.suffix.lower() in config.VIDEO_EXTENSIONS and not p.name.startswith(".") and not _is_sample(p)
 
 
 def _is_trailer(p: Path) -> bool:
