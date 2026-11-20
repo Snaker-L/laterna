@@ -68,7 +68,7 @@ def api_status(request: Request, user: dict = Depends(tv_user)):
         t["covered"] = bool(cert and t["duid"] in cert.get("duids", []))
         t["added_by_me"] = t.get("added_by") == user["id"]
         t["added_by_name"] = names.get(t.get("added_by"))
-        t["can_remove"] = bool(user["is_admin"])  # only the admin removes/updates TVs
+        t["can_remove"] = auth.is_household_admin(user)  # the admin / the household's admin removes/updates TVs
     from .. import dlna
     try:
         server_ip = dlna.lan_ip()
@@ -113,9 +113,9 @@ async def api_add_tv(body: IpBody, user: dict = Depends(tv_user)):
 
 
 @router.delete("/api/tizen/tvs/{ip}")
-def api_remove_tv(ip: str, user: dict = Depends(auth.admin_user)):
-    tv = _get_tv(ip, user)
-    if not user["is_admin"] and tv.get("added_by") != user["id"]:
+def api_remove_tv(ip: str, user: dict = Depends(auth.household_admin)):
+    tv = _get_tv(ip, user)  # household admin: only TVs of the own household are found here
+    if not auth.is_household_admin(user) and tv.get("added_by") != user["id"]:
         raise HTTPException(403, "Diesen Fernseher hat jemand anderer hinzugefügt. Entfernen kann ihn nur diese Person oder ein Admin.")
     tizen.save_tvs([t for t in tizen.tvs() if t["ip"] != ip])
     return {"ok": True}
@@ -280,7 +280,7 @@ class InstallBody(BaseModel):
 
 
 @router.post("/api/tizen/install")
-def api_install(body: InstallBody, request: Request, user: dict = Depends(auth.admin_user)):
+def api_install(body: InstallBody, request: Request, user: dict = Depends(auth.household_admin)):
     if body.app not in tizen.APPS:
         raise HTTPException(400, "Unbekannte App")
     _check_tv(body.ip, user)
@@ -381,9 +381,9 @@ def api_job(job_id: str, user: dict = Depends(tv_user)):
 
 
 @router.post("/api/tizen/uninstall")
-async def api_uninstall(body: InstallBody, user: dict = Depends(auth.admin_user)):
+async def api_uninstall(body: InstallBody, user: dict = Depends(auth.household_admin)):
     tv = _check_tv(body.ip, user)
-    if not user["is_admin"] and tv.get("added_by") != user["id"]:
+    if not auth.is_household_admin(user) and tv.get("added_by") != user["id"]:
         raise HTTPException(403, "Löschen kann die App nur, wer den Fernseher eingerichtet hat, oder ein Admin")
     try:
         return {"output": await asyncio.to_thread(tizen.uninstall, body.ip, body.app)}

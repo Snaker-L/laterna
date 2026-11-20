@@ -1,7 +1,9 @@
 /* Laterna settings: sidebar navigation like Plex (Konto · Laterna Web · Server), one section per hash. */
 (() => {
   const admin = () => LATERNA.user.is_admin;
-  const allowed = r => !r || admin() || (r === "home" && (LATERNA.user.in_home || LATERNA.user.household_owner));
+  // "hhadmin": server admins and the admins of a household (whoever runs one) - they manage only their own household
+  const hhAdmin = () => admin() || !!(LATERNA.user && LATERNA.user.household_admin);
+  const allowed = r => !r || admin() || (r === "home" && (LATERNA.user.in_home || LATERNA.user.household_owner)) || (r === "hhadmin" && hhAdmin());
   const SERVER = () => esc(LATERNA.server || "Laterna");
   const LANGS = [["", "Standard der Datei"], ["ger", "Deutsch"], ["eng", "Englisch"], ["fre", "Französisch"], ["ita", "Italienisch"], ["spa", "Spanisch"], ["tur", "Türkisch"],
     ["pol", "Polnisch"], ["rus", "Russisch"], ["jpn", "Japanisch"], ["kor", "Koreanisch"], ["nld", "Niederländisch"], ["por", "Portugiesisch"]];
@@ -44,6 +46,8 @@
     cpu: I('<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>'),
     lang: I('<path d="M4 5h9M8.5 3v2M6 5c.5 4 3 7 6 8M11 5c-.5 4-3 7-6 8"/><path d="M13 21l4-10 4 10M14.5 17.5h5"/>'),
     clock: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    lantern: I('<path d="M9 3h6M10 3v2M14 3v2M8 5h8l1 3H7zM7 8h10v10H7zM6 18h12M9 21h6M12 11v4"/>'),
+    crown: I('<path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/>'),
     film: I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>'),
     mail: I('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
     key: I('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>'),
@@ -60,7 +64,7 @@
   // [key, label, icon, restriction?]  restriction: true = admins only, "home" = household members (Laterna Home) and admins
   const NAV = [
     {id: "account", title: "Mein Konto", items: [["konto", "Profil & Sicherheit", "user"], ["meinesprachen", "Sprachen", "lang"], ["layout", "Layout & Design", "palette"], ["meinemediatheken", "Mediatheken", "library"], ["senderstudios", "Sender, Studios & Genre", "tv"], ["datenschutz", "Datenschutz", "lock"]]},
-    {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", true]]},
+    {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", "hhadmin"], ["bildschirmschoner", "Bildschirmschoner", "lantern", "hhadmin"]]},
     {id: "apps", title: "Apps & Fernseher", items: [["geraete", "Alle Geräte", "devices"], ["desktop", "Desktop-App", "desktop"], ["mobile", "Handy & Tablet", "phone"], ["samsungtv", "Samsung TV", "tv"], ["androidtv", "Android TV & Fire TV", "tv"]]},
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"]]},
@@ -71,6 +75,10 @@
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["email", "E-Mail", "mail"],
       ["webhooks", "Webhooks", "hook"], ["fehlerbehebung", "Fehlerbehebung", "wrench"], ["konsole", "Konsole", "terminal"]]},
   ];
+  // household admins (not server admins) get their household's dashboard and devices inside "Haushalt"
+  if (LATERNA.user && !LATERNA.user.is_admin && LATERNA.user.household_admin)
+    NAV[1].items.push(["dashboard", "Dashboard & Statistik", "chart", "hhadmin"], ["allegeraete", "Geräte im Haushalt", "devices", "hhadmin"]);
+  if (LATERNA.user && LATERNA.user.is_admin) NAV.find(g => g.id === "access").items.unshift(["hauptadmin", "Hauptadmin", "crown"]);
   if (LATERNA.user && (LATERNA.user.can_upload || LATERNA.user.is_admin))
     NAV.splice(2, 0, {id: "upload", title: "Hochladen", items: [["hochladen", "Dateien & Ordner hochladen", "upload"]]});
   const TITLES = {}, GROUP_OF = {};
@@ -590,7 +598,7 @@
       ${ageFields(u)}
       <label style="margin-top:1em">Abspielverlauf teilen</label><select id="ahv" style="width:100%"><option value="private" ${u.history_visibility !== "users" ? "selected" : ""}>Privat – nur der Benutzer selbst (und du als Admin)</option><option value="users" ${u.history_visibility === "users" ? "selected" : ""}>Für die anderen im Haushalt sichtbar („Gesehen von …“, Bewertungen, Aktivität)</option></select>
       <p class="hint" style="margin-top:.3em">Das ist dieselbe Einstellung, die der Benutzer unter Mein Konto bzw. Datenschutz selbst wählen kann.</p>
-      ${!u.is_managed ? `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>
+      ${!u.is_managed && admin() ? `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>
       <label style="color:inherit;margin-top:1em;display:block">Darf Dateien hochladen in</label>
       <select id="aup" style="width:100%"><option value="">— kein Upload —</option>${libs.map(l => `<option value="${l.id}" ${u.upload_library_id === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>` : ""}</div>
       <div class="row" style="margin-top:1em"><button class="primary" id="aok">Speichern</button><button id="ax">Abbrechen</button></div>`);
@@ -640,6 +648,40 @@
     const b = el.querySelector("#ldrun");
     if (b) b.onclick = async () => { b.disabled = true; await api("/admin/langdetect/run", {method: "POST"}); setTimeout(() => SECTIONS.spracherkannt(el), 1500); };
     if (st.running) setTimeout(() => { if (el.isConnected) SECTIONS.spracherkannt(el); }, 10000);
+  };
+
+  // Bildschirmschoner (user wish 2026-11-21): lanterns after X minutes without input, on every device of the household
+  SECTIONS.bildschirmschoner = async el => {
+    const st = await api("/screensaver");
+    const opts = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+    if (!opts.includes(st.minutes)) opts.push(st.minutes), opts.sort((a, b) => a - b);
+    el.innerHTML = `<p class="hint">Nach der eingestellten Zeit ohne Bedienung zeigt Laterna auf allen Geräten von <b>${esc(st.household)}</b> schwebende Laternen mit Uhrzeit – im Browser, in der Desktop- und Handy-App und auf den Fernsehern. Während einer Wiedergabe startet er nie. Eine Taste, ein Klick oder eine Berührung beendet ihn.</p>
+      <div class="frow-inline" style="margin:1em 0"><label for="ssmin">Starten nach</label><select id="ssmin" ${st.can_edit ? "" : "disabled"}>${opts.map(m => `<option value="${m}" ${m === st.minutes ? "selected" : ""}>${m ? `${m} Minute${m === 1 ? "" : "n"}${m === st.default ? " (Standard)" : ""}` : "Aus"}</option>`).join("")}</select></div>
+      <div class="row"><button id="sstest">Jetzt ansehen</button></div>
+      ${st.can_edit ? "" : `<p class="hint">Das stellt der Admin deines Haushalts ein.</p>`}`;
+    const sel = $("#ssmin", el);
+    sel.onchange = async () => {
+      try { const r = await api("/screensaver", {method: "PUT", body: {minutes: +sel.value}}); if (window.LaternaScreensaver) LaternaScreensaver.setMinutes(r.minutes); toast(r.minutes ? `Bildschirmschoner nach ${r.minutes} Min.` : "Bildschirmschoner aus"); }
+      catch (e) { alert(e.message); }
+    };
+    $("#sstest", el).onclick = () => window.LaternaScreensaver && LaternaScreensaver.show();
+  };
+
+  // Hauptadmin: the server's host; only they hand the role on and grant/revoke admin rights
+  SECTIONS.hauptadmin = async el => {
+    const [o, users] = await Promise.all([api("/owner"), api("/users/access")]);
+    const cands = users.filter(u => !u.is_managed && u.id !== o.owner_id && !u.is_guest);
+    el.innerHTML = `<p class="hint">Der Hauptadmin betreibt diesen Laterna-Server. Nur er vergibt und entzieht Admin-Rechte und kann diese Rolle weitergeben. Wer einen eigenen Haushalt führt, ist automatisch Admin dieses Haushalts – er verwaltet dort Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und sieht die Statistik seines Haushalts, aber nichts vom Server.</p>
+      <p style="margin:1em 0">👑 Hauptadmin: <b>${esc(o.owner_name || "–")}</b>${o.you ? " (du)" : ""}</p>
+      ${o.you ? (cands.length ? `<div class="frow-inline"><label for="ownto">Übergeben an</label><select id="ownto">${cands.map(u => `<option value="${u.id}">${esc(u.display_name)}${u.household_name && u.household !== "main" ? " · " + esc(u.household_name) : ""}</option>`).join("")}</select><button class="danger" id="ownbtn">Übergeben</button></div>
+        <p class="hint">Der neue Hauptadmin wird Admin von Laterna Home (seine Profile ziehen mit um). Du bleibst Admin, bis er dir die Rechte entzieht.</p>` : `<p class="hint">Es gibt noch kein anderes Konto mit eigener Anmeldung.</p>`)
+        : `<p class="hint">Nur ${esc(o.owner_name || "der Hauptadmin")} kann diese Rolle weitergeben.</p>`}`;
+    const b = $("#ownbtn", el);
+    if (b) b.onclick = async () => {
+      const sel = $("#ownto", el), name = sel.options[sel.selectedIndex].textContent;
+      if (!confirm(`Rolle Hauptadmin wirklich an ${name} übergeben? Das kann nur ${name} wieder rückgängig machen.`)) return;
+      try { await api("/owner", {method: "POST", body: {user_id: +sel.value}}); toast("Hauptadmin übergeben"); location.reload(); } catch (e) { alert(e.message); }
+    };
   };
 
   SECTIONS.zugriff = async el => {
@@ -839,7 +881,7 @@
         return `<rect x="${30 + i * bw + 2}" y="${y + 1}" width="${Math.max(2, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${TYPE_COLORS[t]}"><title>${day}: ${n} ${TYPE_NAMES[t]}</title></rect>`; }).join(""); }).join("");
       const axis = days.map((day, i) => i % Math.ceil(days.length / 7) === 0 ? `<text x="${30 + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${monthly ? `${day.slice(5, 7)}/${day.slice(2, 4)}` : `${day.slice(8, 10)}.${day.slice(5, 7)}.`}</text>` : "").join("");
       const hbars = (rows, label, top) => { const mx = top || Math.max(1, ...rows.map(r => r.n)); return rows.map(r => `<div class="hb"><span class="hbl" title="${esc(r[label])}">${esc(r[label])}</span><span class="hbt"><i style="width:${r.n / mx * 100}%"></i></span><span class="hbn">${r.n}</span></div>`).join("") || "<p class='hint'>Noch keine Daten.</p>"; };
-      el.innerHTML = `<h3 class="fhead">Wird abgespielt</h3>${d.sessions.length ? `<div class="nowplaying">${d.sessions.map(s => `<div class="np"><div class="npimg"><img src="/api/items/${s.item_id}/image/thumb" alt="" onerror="this.remove()"></div>
+      el.innerHTML = `${d.scoped ? `<p class="hint">Du siehst nur deinen Haushalt: <b>${esc(d.household_name || "")}</b></p>` : ""}<h3 class="fhead">Wird abgespielt</h3>${d.sessions.length ? `<div class="nowplaying">${d.sessions.map(s => `<div class="np"><div class="npimg"><img src="/api/items/${s.item_id}/image/thumb" alt="" onerror="this.remove()"></div>
           <div><b>${esc(s.title)}</b><br><span class="muted">${esc(s.user)} · ${s.method === "transcode" ? `Transcode ${esc(s.quality)} (${esc(s.hw)})` : "Direct Play"}</span><br><span class="muted">${fmtDur(s.position)} · ${fmtBytes(s.bytes_sent)}</span></div>
           <button data-stop="${s.id}" title="Wiedergabe beenden">✕</button></div>`).join("")}</div>` : `<div class="npempty">Derzeit wird nichts gespielt</div>`}
         ${d.scan.running ? `<p class="hint">🔍 Scan läuft: ${esc(d.scan.library || "")} ${esc(d.scan.progress || "")}</p>` : ""}
