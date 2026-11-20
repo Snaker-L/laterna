@@ -2215,7 +2215,7 @@ function moreMenu(anchor, it, pos) {
 async function artworkDialog(it) {
   const label = {movie: "Film", show: "Serie", season: "Staffel"}[it.type] || "";
   const m = modal(`<h2>Bilder ändern: ${esc(it.title)}</h2>
-    <div class="arttabs"><button class="on" data-kind="poster">Poster</button><button data-kind="backdrop">Hintergrund</button>${["show", "season"].includes(it.type) ? `<button data-kind="episodes">Folgen</button>` : ""}</div>
+    <div class="arttabs"><button class="on" data-kind="poster">Poster</button><button data-kind="backdrop">Hintergrund</button>${it.type === "show" ? `<button data-kind="seasons">Staffeln</button>` : ""}${["show", "season"].includes(it.type) ? `<button data-kind="episodes">Folgen</button>` : ""}</div>
     <div class="artcur" id="artcur"></div>
     <div class="artup"><label class="btnlike">Eigenes Bild hochladen…<input type="file" id="artfile" accept="image/*" hidden></label><span class="muted" id="artinfo">Lade Bilder von TMDB…</span></div>
     <div class="artgrid" id="artgrid"></div>
@@ -2237,8 +2237,19 @@ async function artworkDialog(it) {
     const eps = await api(`/items?parent_id=${sid}&sort=episode`);
     g.innerHTML = eps.map(e => `<button class="artpick" data-ep="${e.id}" title="Bild dieser Folge ändern"><img src="${e.backdrop_url || `/api/items/${e.id}/image/thumb`}" alt="" loading="lazy"><i>${e.episode_number || ""} ${esc(e.title)}</i></button>`).join("") || `<p class="muted">Keine Folgen.</p>`;
   };
+  // tab "Staffeln" (show): every season with its poster (or the frame grab shown instead), a click opens the picture
+  // dialog of that season - the show page has no own season page any more, so this is the way to a season's pictures
+  const renderSeasons = async () => {
+    const g = $("#artgrid", m); g.className = "artgrid poster"; $("#artcur", m).innerHTML = "";
+    $(".artup", m).hidden = true;
+    g.innerHTML = `<p class="muted">Lade Staffeln…</p>`;
+    if (!seasons) seasons = await api(`/items?parent_id=${it.id}&type=season&sort=episode`);
+    if (kind !== "seasons") return;
+    g.innerHTML = seasons.map(s => `<button class="artpick" data-season="${s.id}" title="Bilder dieser Staffel ändern"><img src="${s.poster_url || s.thumb_url || ""}" alt="" loading="lazy"><i>${esc(s.title)}${s.poster_url ? "" : " · kein Poster"}</i></button>`).join("") || `<p class="muted">Keine Staffeln.</p>`;
+  };
   const render = () => {
     $(".artup", m).hidden = false;
+    if (kind === "seasons") { $("#artinfo", m).textContent = ""; renderSeasons(); return; }
     if (kind === "episodes") { $("#artinfo", m).textContent = ""; renderEpisodes(); return; }
     const cur = kind === "poster" ? it.poster_url : it.backdrop_url;
     $("#artcur", m).innerHTML = cur ? `<span class="muted">Aktuell:</span><img src="${cur}" alt="" class="${kind}">` : `<span class="muted">Aktuell kein ${kind === "poster" ? "Poster" : "Hintergrundbild"}.</span>`;
@@ -2253,6 +2264,7 @@ async function artworkDialog(it) {
   $("#artgrid", m).onclick = async e => {
     const b = e.target.closest(".artpick"); if (!b || changed) return;
     if (b.dataset.ep) { m.remove(); episodePictureDialog(+b.dataset.ep); return; }
+    if (b.dataset.season) { const s = seasons.find(x => x.id === +b.dataset.season); m.remove(); artworkDialog({...s, title: `${it.title} – ${s.title}`}); return; }
     b.classList.add("busy");
     try { await api(`/items/${it.id}/artwork`, {method: "POST", body: {kind, path: b.dataset.path}}); done(); }
     catch (err) { b.classList.remove("busy"); alert(err.message); }
