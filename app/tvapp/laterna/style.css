@@ -745,3 +745,19 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 .pnext small { font-size: 16px; } .pnext b { font-size: 20px; line-height: 1.2; } .pnext span { font-size: 16px; }
 .pnext .fsk { font-size: 14px; margin-right: 10px; }
 .pnext .ncleft { font-size: 16px; padding: 4px 14px; margin-bottom: 6px; }
+
+/* gesehen-Symbol oben mittig auf Postern (wie im Web) */
+.card .seenc { right: auto; left: 50%; margin-left: -22px; top: 10px; width: 44px; height: 44px; line-height: 44px; font-size: 24px; font-weight: bold; color: #fff; z-index: 2; }
+.card .seenc svg { vertical-align: middle; margin-top: -4px; }
+/* Folgenliste: Umschalter gesehen/ungesehen rechts neben jeder Folge */
+.eprow { position: relative; margin-bottom: 18px; }
+.eprow .ep { margin-bottom: 0; margin-right: 124px; }
+.epw { position: absolute; right: 0; top: 0; width: 106px; height: 170px; border-radius: 10px; background: #23272b; text-align: center; }
+.epw span { display: inline-block; margin-top: 50px; width: 66px; height: 66px; line-height: 62px; border-radius: 50%; border: 3px solid #9ea2a8; color: #9ea2a8; font-size: 34px; font-weight: bold; }
+.epw.on span { background: #6c5ce7; border-color: #6c5ce7; color: #fff; }
+.epw.focus { background: #3a3f45; box-shadow: 0 0 0 5px #fff !important; }
+.skin-netflix .epw { background: #1f1f1f; border-radius: 4px; } .skin-netflix .epw.on span { background: #e50914; border-color: #e50914; }
+.skin-disney .epw { background: rgba(26,33,81,.8); } .skin-disney .epw.on span { background: #0089ec; border-color: #0089ec; }
+.skin-prime .epw { background: #1a242f; } .skin-prime .epw.on span { background: #1a98ff; border-color: #1a98ff; }
+.skin-joyn .epw { background: rgba(255,255,255,.07); border-radius: 18px; } .skin-joyn .epw.on span { background: #fff; border-color: #fff; color: #000; }
+.epw.focus { -webkit-transform: none; transform: none; }

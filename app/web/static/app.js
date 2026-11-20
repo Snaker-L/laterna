@@ -2332,6 +2332,10 @@ function stillBlocked(it) {
 // picture (it never comes back, not even with the next metadata update) or back to the automatic picture.
 // "🖼 Bild" button on the episode picture in the list: it sits inside the play link, so stop the click on the window
 // in the capture phase (before the link, the player frame and every other handler) and open the picture dialog
+// Back/forward restores pages from the browser's back-forward cache with their old content (a series marked as watched
+// still showed the eye on the home page): such a restored page loads fresh
+window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+
 window.addEventListener("click", e => {
   const w = e.target.closest && e.target.closest(".epwatch");
   if (w) { e.preventDefault(); e.stopImmediatePropagation(); toggleEpWatched(w); return; }
