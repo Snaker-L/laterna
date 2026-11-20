@@ -411,8 +411,10 @@ body.nowatched .card .watched,body.nowatched .card .ubadge,body.nowatched .ubadg
 .switchuser.me .av{box-shadow:0 0 0 3px #ffffff40}
 .pininput{font-size:2rem;letter-spacing:.6em;text-align:center;width:9em}
 /* detail page */
-.dbg{position:fixed;inset:0;z-index:-1;background:center 20%/cover no-repeat;opacity:.18;filter:blur(2px)}
+.dbg{position:fixed;inset:0;z-index:0;background:center 20%/cover no-repeat;opacity:.18;filter:blur(2px)}
 .dbg:after{content:"";position:absolute;inset:0;background:linear-gradient(var(--bg) 0,#1f232600 30%,var(--bg) 85%)}
+/* above .dbg: a negative z-index put the picture behind the page background of html/body (invisible) */
+.detail{position:relative;z-index:1}
 .dcrumbs{color:var(--muted);margin:.4em 0 1em}
 .dtop{display:flex;gap:2.6em;align-items:flex-start}
 .dposter{width:300px;flex:none}.dposterimg{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--bg3);box-shadow:0 10px 40px #000a}
