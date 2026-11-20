@@ -233,10 +233,10 @@ function card(item, opts = {}) {
     : item.type === "video" ? fmtDur(item.duration)
     : item.type === "show" && item.season_count ? `${item.season_count} Staffel${item.season_count === 1 ? "" : "n"}`
     : [item.year, item.type === "show" ? "Serie" : null, item.rating ? "★ " + item.rating.toFixed(1) : null].filter(Boolean).join(" · ");
-  return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" data-item="${item.id}" ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
+  return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" data-item="${item.id}" ${opts.play ? "data-noseen" : ""} ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
     <div class="poster">${artwork(item, wide)}
       ${playable ? `<div class="play"><i>▶</i></div>` : ""}
-      ${seenBadge(item)}
+      ${opts.play ? "" : seenBadge(item)}
       ${fskOf(item) && ["movie", "show", "season"].includes(item.type) ? `<div class="fskc">${esc(fskLabel(fskOf(item)))}</div>` : ""}
       ${["movie", "show", "season", "episode", "video"].includes(item.type) ? flagsHtml(item.audio_langs) : ""}
       ${["show", "season"].includes(item.type) && item.episode_count ? `<div class="ubadge" title="${item.episode_count} Folge${item.episode_count === 1 ? "" : "n"}">${item.episode_count}</div>` : ""}
@@ -2355,7 +2355,7 @@ async function refreshSeen() {
     const it = st[c.dataset.item], po = c.querySelector(".poster");
     if (!it || !po) return;
     po.querySelectorAll(".seenc,.bar").forEach(x => x.remove());
-    po.insertAdjacentHTML("beforeend", seenBadge(it));
+    if (!c.hasAttribute("data-noseen")) po.insertAdjacentHTML("beforeend", seenBadge(it));  // not in "Weiterschauen"
     const p = it.progress, pct = p && !p.watched && it.duration ? Math.min(100, p.position / it.duration * 100) : 0;
     if (pct) po.insertAdjacentHTML("beforeend", `<div class="bar"><i style="width:${pct}%"></i></div>`);
   });
