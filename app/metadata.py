@@ -735,6 +735,8 @@ def fetch_show(client: httpx.Client, show: dict) -> bool:
             _download(client, season["id"], "poster", sd.get("poster_path") or (d.get("poster_path") if running else None), "w500")
     if plan["sonarr"]:
         log.info("%s: %d Folgen kennt TMDB nicht, Daten von TheTVDB über Sonarr", show["title"], plan["sonarr"])
+    if plan["en_text"]:
+        log.info("%s: %d Folgen ohne deutschen Text bei TMDB - englischer Text eingesetzt", show["title"], plan["en_text"])
     if plan["by_title"]:
         log.info("%s: %d Folgen über den Titel im Dateinamen zugeordnet (Nummerierung TVDB/TMDB verschieden)", show["title"], plan["by_title"])
     for ep, e, name in plan["episodes"]:
@@ -830,6 +832,7 @@ class _TitleIndex:
 
     def __init__(self, client: httpx.Client, tmdb_id: int, d: dict, season_cache: dict):
         self.en_by_id: dict[int, str] = {}
+        self.en_overview: dict[int, str] = {}  # English text where TMDB has none in German
         self.entries: list[tuple[str, dict, int, int, list[str]]] = []  # key, TMDB episode (de), segment, n segments, de segments
         for x in d.get("seasons") or []:
             n = x.get("season_number")
@@ -837,6 +840,7 @@ class _TitleIndex:
             season_cache[n] = de
             en = _get(client, f"/tv/{tmdb_id}/season/{n}", lang="en-US") or {}
             en_names = {e["id"]: e.get("name") or "" for e in en.get("episodes") or []}
+            self.en_overview.update({e["id"]: e["overview"] for e in en.get("episodes") or [] if e.get("overview")})
             for e in de.get("episodes") or []:
                 self.en_by_id[e["id"]] = en_names.get(e["id"], "")
                 segs_de = [p for p in SEGMENT_RE.split(e.get("name") or "") if p]
@@ -890,7 +894,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     cache: dict = {}
     if sd1 is not None:
         cache[1] = sd1
-    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0}
+    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0, "en_text": 0}
     index: _TitleIndex | None = None
 
     def get_index() -> _TitleIndex:
@@ -1004,6 +1008,16 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 if _generic_name(name):  # German name is only "Folge 42": English name, else TheTVDB's
                     name = readable(e, name) or name
                 out["episodes"].append((ep, e, name, sv))
+    # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TMDB's English text,
+    # else TheTVDB's via Sonarr (keyed by the file's own numbers, so it always belongs to this file) - better than none
+    for i, (ep, e, name, sv) in enumerate(out["episodes"]):
+        if e.get("overview"):
+            continue
+        ov = None if str(e.get("id", "")).startswith("sonarr:") else get_index().en_overview.get(e.get("id"))
+        ov = ov or (sv or {}).get("overview")
+        if ov:
+            out["episodes"][i] = (ep, {**e, "overview": ov}, name, sv)
+            out["en_text"] += 1
     out["episodes"] = _split_shared_parts(out["episodes"])
     return out
 
