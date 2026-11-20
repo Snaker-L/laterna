@@ -248,7 +248,7 @@
     if (ended) return; ended = true;
     // transcode stream may end early if ffmpeg stops; treat as ended only near the end
     if (duration && cur() < duration - 15 && mode === "transcode") { load(cur()); return; }
-    await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {});
+    await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); try { localStorage.setItem("laterna.watchedChanged", String(Date.now())); } catch (e) {}
     if (nextEp) goNext(); else leaveBack();  // series: the next episode starts by itself (like Disney+/Netflix)
   });
   // transcoded stream dropped (MEDIA_ERR_NETWORK, e.g. after a long pause): reconnect at the current position by itself,
@@ -317,7 +317,7 @@
   }
   async function goNext() {
     if (goingNext || !nextEp) return; goingNext = true;
-    await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {});
+    await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); try { localStorage.setItem("laterna.watchedChanged", String(Date.now())); } catch (e) {}
     location.href = `/play/${nextEp.id}`;
   }
   function updateSkip() {
@@ -336,7 +336,7 @@
       if (left <= 0 && !video.paused) goNext();
     } else if (!nextEp && seg.credits && t >= seg.credits.start - 0.5 && t < duration - 1) {
       label = "Abspann überspringen";
-      act = async () => { ended = true; await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); leaveBack(); };
+      act = async () => { ended = true; await api(`/items/${itemId}/progress`, {method: "POST", body: {position: duration, duration, watched: true, session_id: sessionId}}).catch(() => {}); try { localStorage.setItem("laterna.watchedChanged", String(Date.now())); } catch (e) {} leaveBack(); };
     }
     if (!card) cardFrom = null;
     skipAction = act; skipBtn.textContent = label || ""; skipBtn.hidden = !label || inTrailer;
