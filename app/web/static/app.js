@@ -239,7 +239,7 @@ function card(item, opts = {}) {
       ${seenBadge(item)}
       ${fskOf(item) && ["movie", "show", "season"].includes(item.type) ? `<div class="fskc">${esc(fskLabel(fskOf(item)))}</div>` : ""}
       ${["movie", "show", "season", "episode", "video"].includes(item.type) ? flagsHtml(item.audio_langs) : ""}
-      ${item.unwatched_count ? `<div class="ubadge">${item.unwatched_count}</div>` : ""}
+      ${["show", "season"].includes(item.type) && item.episode_count ? `<div class="ubadge" title="${item.episode_count} Folge${item.episode_count === 1 ? "" : "n"}">${item.episode_count}</div>` : ""}
       ${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
       ${item.incomplete ? incompleteHtml(item.incomplete) : ""}
     </div>
