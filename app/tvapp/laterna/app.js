@@ -1513,6 +1513,7 @@
             if (!P || P.started === start) return; P.started = start;
             if (P.scrub && !P.hold) hideStrip();
             if (P.mode !== "direct") setTimeout(releaseFrame, 800);
+            if (P.wantPlay) { P.paused = false; P.wantPlay = false; }  // OK/Play pressed while the jump was loading
             try { if (av.getState() !== "PLAYING") av.play(); if (P.paused) av.pause(); } catch (e) {}  // play once so the picture shows, then keep a pause
             $("spin").style.display = "none";
             if (P.seekTarget === start) { P.seekTarget = null; P.pos = start; }
@@ -1522,7 +1523,7 @@
             var wantPause = P.paused;
             try { av.play(); } catch (e) {}
             whenPlaying(function (st) {
-              var j2 = function (how) { dlog("Neu geöffnet und gesprungen (" + how + ") auf " + Math.round(start) + " s"); P.paused = wantPause; go(); };
+              var j2 = function (how) { dlog("Neu geöffnet und gesprungen (" + how + ") auf " + Math.round(start) + " s"); if (!P) return; P.paused = P.wantPlay ? false : wantPause; go(); };
               try { av.jumpForward(Math.floor(start * 1000), function () { j2("jumpForward"); }, function (e) {
                 try { av.seekTo(Math.floor(start * 1000), function () { j2("seekTo"); }, function (e2) { dlog("auch seekTo abgelehnt: " + e2); j2("fehlgeschlagen"); }); } catch (x) { j2("Fehler " + x); }
               }); } catch (e) { try { av.seekTo(Math.floor(start * 1000), function () { j2("seekTo"); }, function () { j2("fehlgeschlagen"); }); } catch (x) { j2("Fehler " + x); } }
@@ -1692,7 +1693,7 @@
   function scrub(dir) {
     if (!P) return;
     var now = Date.now();
-    P.committed = null;
+    P.committed = null; P.wantPlay = false;
     if (!P.scrub) {
       P.scrub = true; P.resume = !P.paused; P.scrubN = 0;
       var tl = screen.querySelector('[data-c="tl"]'); if (tl) setFocus(tl);
@@ -1769,6 +1770,7 @@
       if (finishedSeek || !P) return; finishedSeek = true;
       dlog("Sprung fertig (" + how + ") auf " + Math.round(t) + " s, weiter: " + resume);
       if (P.seekTarget === t) { P.seekTarget = null; P.pos = t; }
+      if (P.wantPlay) { resume = true; P.wantPlay = false; }  // OK/Play pressed while the jump was loading
       P.paused = !resume; if (!P.hold) hideStrip();
       try { if (av) { if (resume) av.play(); else av.pause(); } } catch (e) {}
       setMode(); showPos(t);
@@ -1826,14 +1828,19 @@
   }
   function togglePause(force) {
     if (!P) return;
-    if (P.hold) {  // after a jump: Play/OK continues from the chosen spot and the strip goes away; Pause keeps it
-      if (force === true) return;
-      P.hold = false; P.scrub = false; P.committed = null; clearTimeout(P.seekTimer); force = false;
-    } else if (P.scrub) return commitScrub();
+    if (P.hold || P.scrub) {
+      // OK/Play while jumping: straight to the chosen spot and play - no waiting for the picture, no second press
+      // (user wish 2026-11-20). Pause keeps the old behaviour: jump there and stay paused with the strip.
+      if (force === true) { if (!P.hold) commitScrub(); return; }
+      var pend = !P.hold && P.seekTarget != null && P.committed !== P.seekTarget ? P.seekTarget : null;
+      clearTimeout(P.seekTimer); P.hold = false; P.scrub = false; P.committed = null; P.wantPlay = pend != null || P.seekTarget != null; force = false;
+      setMode();
+      if (pend != null) { P.paused = false; var bp = screen.querySelector('[data-c="pp"]'); if (bp) bp.innerHTML = "&#10074;&#10074;"; doSeek(pend, true); wake(); return; }
+    }
     var pause = force === undefined ? !P.paused : force;
     try { if (av) { if (pause) av.pause(); else av.play(); } else if (pause) $("vid").pause(); else $("vid").play(); } catch (e) {}
     P.paused = pause; var b = screen.querySelector('[data-c="pp"]'); if (b) b.innerHTML = pause ? "&#9654;" : "&#10074;&#10074;";
-    if (!pause) releaseFrame();
+    if (!pause && P.seekTarget == null) releaseFrame();  // a jump still loading keeps its still picture until it is there
     showPos(P.seekTarget != null ? P.seekTarget : P.pos);
     // while paused the end time keeps moving later, so refresh it every 20 s
     clearInterval(P.pauseClock);
@@ -1870,7 +1877,10 @@
     if (c === "stillno") { return leavePlayer(true); }
     if (c === "pp" || c === "tl") return togglePause();
     if (c === "back") { return leavePlayer(true); }
-    if (c === "restart") { P.seekTarget = 0; return doSeek(0, true); }
+    if (c === "restart") {  // ends a jump still under way (its timer would otherwise jump back to the scrubbed spot)
+      clearTimeout(P.seekTimer); clearTimeout(P.stripTimer); P.scrub = false; P.hold = false; P.committed = null; P.wantPlay = false;
+      P.paused = false; setMode(); P.seekTarget = 0; return doSeek(0, true);
+    }
     if (c.indexOf("menu:") === 0) return openMenu(c.slice(5));
     if (c.indexOf("audio:") === 0) { closeMenu(false); pickAudio(+c.slice(6)); var ca = screen.querySelector('[data-id="ch-audio"]'); if (ca) setFocus(ca); return; }
     if (c.indexOf("combo:") === 0) { var cp = c.split(":"); return pickCombo(+cp[1], cp[2]); }
@@ -1961,7 +1971,9 @@
       if (k === K.RW) return scrub(-1);
       if (k === K.LEFT || k === K.RIGHT) {
         var c = focused && focused.getAttribute("data-c");
-        if (wasHidden || P.scrub || c === "tl" || c === "pp") { ev.preventDefault(); return scrub(k === K.LEFT ? -1 : 1); }
+        // only on the timeline / play button (or with hidden controls): in the bar below (Von Anfang an, Ton, Vorherige
+        // Folge …) ←/→ move the focus, also right after a jump - before, they kept jumping and OK hit the wrong button
+        if (wasHidden || c === "tl" || c === "pp") { ev.preventDefault(); return scrub(k === K.LEFT ? -1 : 1); }
       }
       if (wasHidden && k === K.OK && P.skip) {  // the offer on the picture (skip button / next episode) is what OK means here
         var sk = $("pskip") && $("pskip").style.display !== "none" ? $("pskip") : ($("pnext") && $("pnext").style.display !== "none" ? $("pnext").querySelector('[data-c="nextnow"]') : null);

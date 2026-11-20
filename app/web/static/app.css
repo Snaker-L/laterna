@@ -1110,3 +1110,11 @@ body.playeropen { overflow: hidden; }
 
 /* Erkannte Sprachen */
 .ldtbl td{vertical-align:middle}.ldtbl td:first-child{white-space:nowrap}.ldtbl .ldwhy{cursor:help;text-decoration:underline dotted}.ldtbl .langchip{display:inline-flex;align-items:center;gap:.4em;margin:0 .3em .3em 0;padding:.15em .6em .15em .35em;border-radius:999px;background:rgba(255,255,255,.07);white-space:nowrap;font-size:.9em}.ldtbl .langchip .flag{width:1.35em;height:.9em;flex:none;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.45)}.ldtbl .langchip .cnt{color:var(--accent,#8b7cf6);font-weight:600;font-size:.9em}
+/* gesehen/ungesehen-Knopf rechts in der Folgenliste */
+.ep .epwatch{flex:none;align-self:center;display:flex;align-items:center;justify-content:center;width:2.6em;height:2.6em;margin-right:.9em;border-radius:50%;color:var(--muted);cursor:pointer;transition:color .15s,background .15s,opacity .15s}
+.ep .epwatch svg{width:1.7em;height:1.7em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ep .epwatch:hover,.ep .epwatch:focus-visible{color:#fff;background:#ffffff14}
+.ep .epwatch.on{color:var(--accent)}
+.ep .epwatch.on svg circle{fill:var(--accent);stroke:var(--accent)}
+.ep .epwatch.on svg path{stroke:#fff}
+.ep .epwatch.busy{opacity:.4;pointer-events:none}

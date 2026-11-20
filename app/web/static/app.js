@@ -729,12 +729,31 @@ function episodeNumberLabel(episode) {
   return end > episode.episode_number ? `${episode.episode_number}–${end}` : episode.episode_number;
 }
 
+// round tick on the right of every episode: mark it as watched / not watched without leaving the list (user wish 2026-11-20)
+function epWatchBtn(id, on) {
+  return `<span class="epwatch${on ? " on" : ""}" role="button" tabindex="0" data-w="${id}" title="${on ? "Gesehen – klicken: als ungesehen markieren" : "Als gesehen markieren"}" aria-pressed="${on}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg></span>`;
+}
+async function toggleEpWatched(b) {
+  if (b.classList.contains("busy")) return;
+  const on = !b.classList.contains("on"), card = b.closest(".ep");
+  b.classList.add("busy");
+  try { await api(`/items/${b.dataset.w}/watched?value=${on}`, {method: "POST"}); } catch (err) { b.classList.remove("busy"); return toast(err.message || "Fehler"); }
+  b.classList.remove("busy");
+  b.outerHTML = epWatchBtn(b.dataset.w, on);
+  if (!card) return;
+  const th = card.querySelector(".thumb");
+  th.querySelectorAll(".watched,.bar").forEach(x => x.remove());  // gesehen: Haken; ungesehen: auch kein Fortschritt mehr
+  if (on) th.insertAdjacentHTML("beforeend", "<div class='watched'>✓</div>");
+  card.setAttribute("href", card.getAttribute("href").replace(/\?t=\d+$/, ""));
+}
+
 function episodeList(eps) {
   return `<div class="eplist">${eps.map(e => {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
       <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" title="Bild dieser Folge ändern oder sperren">🖼 Bild</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div></a>`;
+      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div>
+      ${LATERNA.user ? epWatchBtn(e.id, !!(p && p.watched)) : ""}</a>`;
   }).join("")}</div>`;
 }
 
@@ -2290,17 +2309,21 @@ function stillBlocked(it) {
 // "🖼 Bild" button on the episode picture in the list: it sits inside the play link, so stop the click on the window
 // in the capture phase (before the link, the player frame and every other handler) and open the picture dialog
 window.addEventListener("click", e => {
+  const w = e.target.closest && e.target.closest(".epwatch");
+  if (w) { e.preventDefault(); e.stopImmediatePropagation(); toggleEpWatched(w); return; }
   const b = e.target.closest && e.target.closest(".epbadimg");
   if (!b) return;
   e.preventDefault(); e.stopImmediatePropagation();
   episodePictureDialog(+b.dataset.id);
 }, true);
 window.addEventListener("keydown", e => {
+  const w = e.target.closest && e.target.closest(".epwatch");
+  if (w && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopImmediatePropagation(); toggleEpWatched(w); return; }
   const b = e.target.closest && e.target.closest(".epbadimg");
   if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopImmediatePropagation(); episodePictureDialog(+b.dataset.id); }
 }, true);
 ["pointerdown", "mousedown", "auxclick"].forEach(t => window.addEventListener(t, e => {
-  if (e.target.closest && e.target.closest(".epbadimg")) e.stopImmediatePropagation();
+  if (e.target.closest && e.target.closest(".epbadimg,.epwatch")) e.stopImmediatePropagation();
 }, true));
 
 async function episodePictureDialog(id) {
