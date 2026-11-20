@@ -275,11 +275,26 @@
       '<div class="img" style="' + bg(image) + '">' + (image ? "" : '<div class="ph"><span>' + esc(it.title) + "</span></div>") +
       (fskOf(it) && (it.type === "movie" || it.type === "show" || it.type === "season") ? '<div class="fskc">' + esc(fsk(fskOf(it))) + "</div>" : "") +
       ((it.type === "movie" || it.type === "show" || it.type === "season" || it.type === "episode") ? flagsHtml(it.audio_langs) : "") +
-      (it.unwatched_count ? '<div class="badge">' + it.unwatched_count + "</div>" : "") + (p && p.watched ? '<div class="watched">✓</div>' : "") +
+      ((it.type === "show" || it.type === "season") && it.episode_count ? '<div class="badge">' + it.episode_count + "</div>" : "") + seenBadge(it) +
       (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + incHtml(it.incomplete) + "</div>" +
       // albums: artist first, then the album, then the year (the home rows bring the artist along)
       (albumArtist(it) ? '<div class="t">' + esc(albumArtist(it)) + '</div><div class="s alb">' + esc(it.title) + "</div>" : '<div class="t">' + esc(it.title) + "</div>") +
       '<div class="s">' + esc(sub) + "</div></div>";
+  }
+  // one symbol at the top centre of a poster, same as the web app: ✓ = fully watched, eye = started / some episodes watched
+  var EYE_SVG = '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+  function seenBadge(it) {
+    var full;
+    if (it.type === "show" || it.type === "season") {
+      var n = it.episode_count || 0, seen = n - (it.unwatched_count || 0);
+      if (!n || seen <= 0) return "";
+      full = seen >= n;
+    } else if (it.type === "movie" || it.type === "video" || it.type === "episode") {
+      var p = it.progress;
+      if (!p || !(p.watched || p.position > 30)) return "";
+      full = !!p.watched;
+    } else return "";
+    return '<div class="watched seenc">' + (full ? "✓" : EYE_SVG) + "</div>";
   }
   function albumArtist(it) { return it.type === "album" && it.artist && it.artist.title ? it.artist.title : ""; }
   // yellow "!" triangle for incomplete shows/seasons/artists/albums (server: completeness.py, Sonarr/Lidarr), same as the web app
@@ -1176,11 +1191,33 @@
       for (var i = 0; i < eps.length; i++) {
         var e = eps[i], p = e.progress, pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
         var end = Number(e.episode_end), episodeNumber = end > e.episode_number ? e.episode_number + "–" + end : e.episode_number;
-        h += '<div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' + flagsHtml(e.audio_langs) +
+        h += '<div class="eprow"><div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' + flagsHtml(e.audio_langs) +
           (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + episodeNumber + ". " + esc(e.title) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
-          "</span><p>" + esc(e.overview || "") + "</p></div></div>";
+          "</span><p>" + esc(e.overview || "") + "</p></div></div>" + epWatchBtn(e.id, !!(p && p.watched)) + "</div>";
       }
       $("eps").innerHTML = h;
+    });
+  }
+  // round tick right of every episode (→ from the episode): OK marks it as watched / not watched - same as the web app
+  function epWatchBtn(id, on) {
+    return '<div class="epw f' + (on ? " on" : "") + '" data-id="w' + id + '" data-epw="' + id + '"><span>✓</span></div>';
+  }
+  function epWatchToggle(el) {
+    if (el.getAttribute("data-busy")) return;
+    var id = el.getAttribute("data-epw"), on = !/\bon\b/.test(el.className);
+    el.setAttribute("data-busy", "1");
+    api("POST", "/items/" + id + "/watched?value=" + on, {}, function (err) {
+      el.removeAttribute("data-busy");
+      if (err) return toast(err, 5000);
+      el.className = el.className.replace(/\s*\bon\b/g, "") + (on ? " on" : "");
+      var ep = screen.querySelector('[data-id="e' + id + '"]'), th = ep && ep.querySelector(".th");
+      if (th) {
+        var old = th.querySelectorAll(".watched,.bar");
+        for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]);
+        if (on) th.insertAdjacentHTML("beforeend", '<div class="watched">✓</div>');
+        ep.setAttribute("data-t", "0");
+      }
+      toast(on ? "Als gesehen markiert" : "Als ungesehen markiert", 1800);
     });
   }
   function detailAction(el) {
@@ -1898,6 +1935,7 @@
     if (el.getAttribute("data-rldask")) { var rlNow = el.getAttribute("data-rldask") === "now"; back(); if (rlNow) reloadApp(); return; }
     if (el.getAttribute("data-updask")) { var upNow = el.getAttribute("data-updask") === "now"; back(); if (upNow) installNow(); return; }
     if (el.getAttribute("data-hero")) return heroOpen();
+    if (el.getAttribute("data-epw")) return epWatchToggle(el);
     if (el.getAttribute("data-policy")) return policyAnswer(el.getAttribute("data-policy"));
     if (el.getAttribute("data-go")) return sideAction(el);
     if (el.getAttribute("data-manage") === "1") return ensureManage("manage");
