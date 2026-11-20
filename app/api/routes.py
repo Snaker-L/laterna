@@ -952,6 +952,24 @@ def api_items(request: Request, library_id: int | None = None, type: str | None 
     return _with_progress(rows, user["id"])
 
 
+@router.get("/seen-state")
+def api_seen_state(ids: str = "", user: dict = Depends(auth.current_user)):
+    """Watched state of the given items for the current user - the web app updates its ✓/eye symbols with it in
+    place instead of reloading the page (other tab/window marked something as watched)."""
+    idl = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().isdigit()))[:1000]
+    if not idl:
+        return {}
+    marks = ",".join("?" * len(idl))
+    items = [dict(r) for r in db.q(f"SELECT id, type, duration FROM items WHERE id IN ({marks})", tuple(idl))]
+    prog = {r["item_id"]: r for r in db.q(f"SELECT item_id, position, watched FROM progress WHERE user_id = ? AND item_id IN ({marks})",
+                                          (user["id"], *idl))}
+    for i in items:
+        p = prog.get(i["id"])
+        i["progress"] = {"position": p["position"], "watched": bool(p["watched"])} if p else None
+    _child_counts([i for i in items if i["type"] in ("show", "season")], user["id"])
+    return {str(i["id"]): i for i in items}
+
+
 @router.get("/items/{item_id}")
 def api_item(item_id: int, user: dict = Depends(auth.current_user)):
     item = db.q1(f"SELECT {ITEM_COLS}, path, media_info FROM items WHERE id = ?", (item_id,))

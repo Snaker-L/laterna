@@ -233,7 +233,7 @@ function card(item, opts = {}) {
     : item.type === "video" ? fmtDur(item.duration)
     : item.type === "show" && item.season_count ? `${item.season_count} Staffel${item.season_count === 1 ? "" : "n"}`
     : [item.year, item.type === "show" ? "Serie" : null, item.rating ? "★ " + item.rating.toFixed(1) : null].filter(Boolean).join(" · ");
-  return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
+  return `<a class="card ${wide ? "wide" : ""} ${square ? "square" : ""} t-${item.type}" href="${link}" data-item="${item.id}" ${item.type === "photo" ? `data-photo="${item.id}"` : ""}>
     <div class="poster">${artwork(item, wide)}
       ${playable ? `<div class="play"><i>▶</i></div>` : ""}
       ${seenBadge(item)}
@@ -757,6 +757,10 @@ async function toggleEpWatched(b) {
   try { await api(`/items/${b.dataset.w}/watched?value=${on}`, {method: "POST"}); } catch (err) { b.classList.remove("busy"); return toast(err.message || "Fehler"); }
   b.classList.remove("busy");
   watchedChanged();
+  applyEpWatched(b, on);
+}
+function applyEpWatched(b, on) {
+  const card = b.closest(".ep");
   b.outerHTML = epWatchBtn(b.dataset.w, on);
   if (!card) return;
   const th = card.querySelector(".thumb");
@@ -2335,16 +2339,37 @@ function stillBlocked(it) {
 // in the capture phase (before the link, the player frame and every other handler) and open the picture dialog
 // Back/forward restores pages from the browser's back-forward cache with their old content (a series marked as watched
 // still showed the eye on the home page): such a restored page loads fresh
-window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+window.addEventListener("pageshow", e => { if (e.persisted) refreshSeen(); });
 
 // Watched/unwatched changed in one Laterna page: every other open page (home, library in another tab or window) shows
 // it too - a visible one reloads within a moment, a hidden one as soon as it is looked at again (user wish 2026-11-21)
 const WATCH_KEY = "laterna.watchedChanged";
 function watchedChanged() { try { localStorage.setItem(WATCH_KEY, String(Date.now())); } catch (e) {} }
+// fetch the current watched state of every card / episode tick on this page and swap only the symbols - no reload
+async function refreshSeen() {
+  const cards = [...document.querySelectorAll(".card[data-item]")], ticks = [...document.querySelectorAll(".epwatch[data-w]")];
+  const ids = [...new Set([...cards.map(c => c.dataset.item), ...ticks.map(b => b.dataset.w)])];
+  const st = {};
+  for (let i = 0; i < ids.length; i += 400) Object.assign(st, await api(`/seen-state?ids=${ids.slice(i, i + 400).join(",")}`));
+  cards.forEach(c => {
+    const it = st[c.dataset.item], po = c.querySelector(".poster");
+    if (!it || !po) return;
+    po.querySelectorAll(".seenc,.bar").forEach(x => x.remove());
+    po.insertAdjacentHTML("beforeend", seenBadge(it));
+    const p = it.progress, pct = p && !p.watched && it.duration ? Math.min(100, p.position / it.duration * 100) : 0;
+    if (pct) po.insertAdjacentHTML("beforeend", `<div class="bar"><i style="width:${pct}%"></i></div>`);
+  });
+  ticks.forEach(b => {
+    const it = st[b.dataset.w];
+    if (!it) return;
+    const on = !!(it.progress && it.progress.watched);
+    if (on !== b.classList.contains("on")) applyEpWatched(b, on);
+  });
+}
 (() => {
   if (/^\/play\//.test(location.pathname) || window.top !== window) return;  // never under a running player
   let stale = false, timer = null;
-  const refresh = () => { if (document.querySelector(".modal,.playerframe")) { stale = true; return; } location.reload(); };
+  const refresh = () => { refreshSeen().catch(() => {}); };
   window.addEventListener("storage", e => {
     if (e.key !== WATCH_KEY) return;
     if (document.hidden) { stale = true; return; }
