@@ -266,7 +266,7 @@
     return '<div class="flags" title="Tonspuren: ' + l.join(", ").toUpperCase() + '">' + h + "</div>";
   }
   
-  function card(it, wide) {
+  function card(it, wide, noSeen) {
     var p = it.progress, pct = p && !p.watched && it.duration ? Math.min(100, p.position / it.duration * 100) : 0;
     var image = wide ? (it.backdrop_url || it.thumb_url) : (it.poster_url || it.thumb_url);
     var sub = it.type === "episode" ? (it.show ? it.show.title + " · " : "") + "S" + it.season_number + " F" + it.episode_number
@@ -275,7 +275,7 @@
       '<div class="img" style="' + bg(image) + '">' + (image ? "" : '<div class="ph"><span>' + esc(it.title) + "</span></div>") +
       (fskOf(it) && (it.type === "movie" || it.type === "show" || it.type === "season") ? '<div class="fskc">' + esc(fsk(fskOf(it))) + "</div>" : "") +
       ((it.type === "movie" || it.type === "show" || it.type === "season" || it.type === "episode") ? flagsHtml(it.audio_langs) : "") +
-      ((it.type === "show" || it.type === "season") && it.episode_count ? '<div class="badge">' + it.episode_count + "</div>" : "") + seenBadge(it) +
+      ((it.type === "show" || it.type === "season") && it.episode_count ? '<div class="badge">' + it.episode_count + "</div>" : "") + (noSeen ? "" : seenBadge(it)) +
       (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + incHtml(it.incomplete) + "</div>" +
       // albums: artist first, then the album, then the year (the home rows bring the artist along)
       (albumArtist(it) ? '<div class="t">' + esc(albumArtist(it)) + '</div><div class="s alb">' + esc(it.title) + "</div>" : '<div class="t">' + esc(it.title) + "</div>") +
@@ -313,7 +313,7 @@
     for (var m = 0; m < items.length; m++) if (albumArtist(items[m])) { music = true; break; }
     var nf = skinOf(LY ? LY.cur : PREFS.layout) === "netflix" && !music;  // Netflix: landscape tiles with the backdrop in every row
     var h = "<h2>" + esc(title) + '</h2><div class="row' + (wide || nf ? " wide" : "") + (music ? " music" : "") + '"><div class="track">';
-    for (var i = 0; i < items.length; i++) h += card(items[i], wide || (nf && (items[i].type === "movie" || items[i].type === "show" || items[i].type === "season")));
+    for (var i = 0; i < items.length; i++) h += card(items[i], wide || (nf && (items[i].type === "movie" || items[i].type === "show" || items[i].type === "season")), wide === true);  // wide=true: "Weiterschauen" - no ✓/eye there
     return h + "</div></div>";
   }
   // Top 10 (streaming layouts): big outlined number next to the poster, OK opens the title
