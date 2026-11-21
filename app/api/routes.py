@@ -2709,8 +2709,8 @@ def api_update_user(user_id: int, body: UserUpdateBody, user: dict = Depends(aut
     if body.is_admin is not None:
         if user_id == user["id"] and not body.is_admin:
             raise HTTPException(400, "Eigene Admin-Rechte nicht entziehbar")
-        if user_id == auth.owner_id() and not body.is_admin:
-            raise HTTPException(400, "Der Hauptadmin bleibt Admin. Übertrage die Rolle zuerst an jemand anderen.")
+        if user_id in auth.owner_ids() and not body.is_admin:
+            raise HTTPException(400, "Ein Hauptadmin bleibt Admin. Entziehe zuerst die Rolle Hauptadmin.")
         if not auth.is_owner(user):
             raise HTTPException(403, "Admin-Rechte vergibt und entzieht nur der Hauptadmin")
         db.ex("UPDATE users SET is_admin = ? WHERE id = ?", (int(body.is_admin), user_id))
@@ -2740,32 +2740,53 @@ class OwnerBody(BaseModel):
     user_id: int
 
 
+def _uname(u) -> str:
+    return u["full_name"] or u["username"]
+
+
 @router.get("/owner")
 def api_owner(user: dict = Depends(auth.current_user)):
-    oid = auth.owner_id()
-    o = db.q1("SELECT id, username, full_name FROM users WHERE id = ?", (oid,)) if oid else None
-    return {"owner_id": oid, "owner_name": (o["full_name"] or o["username"]) if o else None, "you": auth.is_owner(user)}
+    ids = auth.owner_ids()
+    rows = {r["id"]: r for r in db.q("SELECT id, username, full_name FROM users WHERE id IN (%s)" % ",".join("?" * len(ids)), tuple(ids))} if ids else {}
+    owners = [{"id": i, "name": _uname(rows[i])} for i in ids if i in rows]
+    return {"owners": owners, "owner_ids": ids, "owner_id": ids[0] if ids else None,
+            "owner_name": ", ".join(o["name"] for o in owners) or None, "you": auth.is_owner(user)}
 
 
 @router.post("/owner")
-def api_owner_transfer(body: OwnerBody, user: dict = Depends(auth.owner_user)):
-    """The Hauptadmin hands the role to another account (it becomes admin of Laterna Home); the old one stays admin."""
+def api_owner_grant(body: OwnerBody, user: dict = Depends(auth.owner_user)):
+    """A Hauptadmin grants the role to another account as well (it becomes admin of Laterna Home); nobody loses it."""
     t = db.q1("SELECT * FROM users WHERE id = ?", (body.user_id,))
     if not t or t["is_managed"] or t["is_guest"] or t["password_hash"] == "!managed":
         raise HTTPException(400, "Nur ein Konto mit eigener Anmeldung kann Hauptadmin werden")
-    if t["id"] == user["id"]:
+    ids = auth.owner_ids()
+    if t["id"] in ids:
         return {"ok": True}
     db.ex("UPDATE users SET is_admin = 1, home = 1, home_owner = NULL WHERE id = ?", (t["id"],))
     db.ex("UPDATE users SET home_owner = NULL, home = 1 WHERE home_owner = ?", (t["id"],))  # its profiles move along into Laterna Home
-    db.set_setting("owner_id", str(t["id"]))
-    events.record("user", f"{user['username']} hat die Rolle Hauptadmin an {t['full_name'] or t['username']} übergeben")
+    auth.set_owner_ids(ids + [t["id"]])
+    events.record("user", f"{user['username']} hat {_uname(t)} zusätzlich die Rolle Hauptadmin erteilt")
+    return {"ok": True}
+
+
+@router.delete("/owner/{user_id}")
+def api_owner_revoke(user_id: int, user: dict = Depends(auth.owner_user)):
+    """Takes the role away again (the account stays admin); at least one Hauptadmin always remains."""
+    ids = auth.owner_ids()
+    if user_id not in ids:
+        return {"ok": True}
+    if len(ids) == 1:
+        raise HTTPException(400, "Es muss immer mindestens einen Hauptadmin geben")
+    auth.set_owner_ids([i for i in ids if i != user_id])
+    t = db.q1("SELECT username, full_name FROM users WHERE id = ?", (user_id,))
+    events.record("user", f"{user['username']} hat {_uname(t) if t else user_id} die Rolle Hauptadmin entzogen")
     return {"ok": True}
 
 
 @router.delete("/users/{user_id}")
 def api_delete_user(user_id: int, user: dict = Depends(auth.admin_user)):
-    if user_id == auth.owner_id():
-        raise HTTPException(400, "Der Hauptadmin kann nicht gelöscht werden")
+    if user_id in auth.owner_ids():
+        raise HTTPException(400, "Ein Hauptadmin kann nicht gelöscht werden. Entziehe zuerst die Rolle Hauptadmin.")
     if user_id == user["id"]:
         raise HTTPException(400, "Eigenen Benutzer nicht löschbar")
     db.ex("DELETE FROM users WHERE home_owner = ?", (user_id,))  # the profiles of that account's household

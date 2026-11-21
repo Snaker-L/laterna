@@ -303,16 +303,29 @@ def admin_user(user: dict = Depends(current_user)) -> dict[str, Any]:
 # ---- roles (user wish 2026-11-21): the server's host is the "Hauptadmin" (can hand that role to another account);
 # whoever runs a household of their own (Jörg, Andi …) is automatically admin of THAT household only: members and
 # profiles, access and age ratings, devices and TVs, dashboard/statistics and screensaver - nothing of the server.
-def owner_id() -> int | None:
-    v = db.get_setting("owner_id")
-    if v and db.q1("SELECT 1 FROM users WHERE id = ? AND is_admin = 1", (int(v),)):
-        return int(v)
+def owner_ids() -> list[int]:
+    """All Hauptadmins (user wish 2026-11-21: the role is granted additionally, not handed away). Setting
+    "owner_ids" (comma list; the old single "owner_id" is still read); only accounts that are still admins count."""
+    raw = db.get_setting("owner_ids") or db.get_setting("owner_id") or ""
+    ids = [int(x) for x in str(raw).split(",") if x.strip().isdigit()]
+    ids = [i for i in ids if db.q1("SELECT 1 FROM users WHERE id = ? AND is_admin = 1", (i,))]
+    if ids:
+        return ids
     r = db.q1("SELECT id FROM users WHERE is_admin = 1 AND is_managed = 0 ORDER BY id LIMIT 1")
-    return r["id"] if r else None
+    return [r["id"]] if r else []
+
+
+def set_owner_ids(ids: list[int]) -> None:
+    db.set_setting("owner_ids", ",".join(str(i) for i in dict.fromkeys(ids)))
+
+
+def owner_id() -> int | None:
+    ids = owner_ids()
+    return ids[0] if ids else None
 
 
 def is_owner(user: dict) -> bool:
-    return bool(user and user.get("is_admin")) and user.get("id") == owner_id()
+    return bool(user and user.get("is_admin")) and user.get("id") in owner_ids()
 
 
 def is_household_admin(user: dict) -> bool:
