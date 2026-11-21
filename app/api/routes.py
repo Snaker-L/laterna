@@ -2489,7 +2489,9 @@ def _home_stamp(user: dict) -> str:
     p = db.q1("SELECT COUNT(*) c, COALESCE(MAX(updated_at), 0) m, COALESCE(SUM(watched), 0) w FROM progress WHERE user_id = ?", (uid,)) or {}
     w = db.q1("SELECT COUNT(*) c, COALESCE(MAX(added_at), 0) m FROM watchlist WHERE user_id = ?", (uid,)) or {}
     r = db.q1("SELECT COUNT(*) c, COALESCE(MAX(updated_at), 0) m FROM ratings WHERE user_id = ?", (uid,)) or {}
-    it = db.q1("SELECT COUNT(*) c, COALESCE(SUM(missing), 0) s, COALESCE(MAX(added_at), 0) a, COALESCE(MAX(updated_at), 0) u FROM items") or {}
+    # not MAX(updated_at): background jobs (metadata, logos, analysis) touch some title every few seconds - such
+    # changes arrive with _HOME_TTL; new, removed and missing titles count right away
+    it = db.q1("SELECT COUNT(*) c, COALESCE(SUM(missing), 0) s, COALESCE(MAX(added_at), 0) a FROM items") or {}
     lib = db.q1("SELECT COUNT(*) n, COALESCE(MAX(created_at), 0) t, GROUP_CONCAT(name || COALESCE(icon, '') || COALESCE(options, '') || COALESCE(position, ''), '|') o FROM libraries") or {}
     own = (user.get("prefs"), user.get("allowed_libraries"), user.get("max_age"), user.get("block_unrated"), user.get("is_admin"))
     return repr((p, w, r, it, lib, own, int(time.time() // 86400), serverconf.get("combine_recent")))
