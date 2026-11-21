@@ -594,17 +594,17 @@
     const allowed = u.allowed_libraries;
     const m = modal(`<h2>Zugriff für ${esc(u.display_name)}</h2><div class="settings"><label>Mediatheken</label>${libs.map(l => `<label style="color:inherit;display:flex;gap:.5em;align-items:center">
       <input type="checkbox" class="al" value="${l.id}" ${!allowed || allowed.includes(l.id) ? "checked" : ""} style="min-width:0;width:auto"> ${libIcon(l.type)} ${esc(l.name)}</label>`).join("")}
-      ${ageFields(u)}
+      ${u.is_admin ? `<p class="hint">Ausgeblendete Mediatheken sieht ${u.id === LATERNA.user.id ? "du" : "dieser Admin"} nirgends (Seitenleiste, Startseite, Suche, TV). Für Admins gibt es keine Altersgrenze.</p>` : ageFields(u)}
       <label style="margin-top:1em">Abspielverlauf teilen</label><select id="ahv" style="width:100%"><option value="private" ${u.history_visibility !== "users" ? "selected" : ""}>Privat – nur der Benutzer selbst (und du als Admin)</option><option value="users" ${u.history_visibility === "users" ? "selected" : ""}>Für die anderen im Haushalt sichtbar („Gesehen von …“, Bewertungen, Aktivität)</option></select>
       <p class="hint" style="margin-top:.3em">Das ist dieselbe Einstellung, die der Benutzer unter Mein Konto bzw. Datenschutz selbst wählen kann.</p>
-      ${!u.is_managed && admin() ? `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>
+      ${!u.is_managed && admin() ? `${u.id === LATERNA.user.id ? "" : `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>`}
       <label style="color:inherit;margin-top:1em;display:block">Darf Dateien hochladen in</label>
       <select id="aup" style="width:100%"><option value="">— kein Upload —</option>${libs.map(l => `<option value="${l.id}" ${u.upload_library_id === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>` : ""}</div>
       <div class="row" style="margin-top:1em"><button class="primary" id="aok">Speichern</button><button id="ax">Abbrechen</button></div>`);
     $("#ax", m).onclick = () => m.remove();
     $("#aok", m).onclick = async () => {
       const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
-      const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...ageValue(m), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
+      const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...(u.is_admin ? {} : ageValue(m)), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
       try { await api(`/users/${userId}/access`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
     };
   }
@@ -675,9 +675,9 @@
     groups.forEach(g => g.users.sort((a, b) => b.is_admin - a.is_admin || b.owner - a.owner || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)));
     el.innerHTML = `<p class="hint">Lege fest, welche Mediatheken jeder Benutzer sieht und bis zu welcher Altersfreigabe. Administratoren haben keine Altersgrenze, können Mediatheken aber für sich ausblenden.</p><table><tr><th>Benutzer</th>${libs.map(l => `<th>${libIcon(l.type)} ${esc(l.name)}</th>`).join("")}<th>Altersfreigabe</th><th></th></tr>
       ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? `🏠 ${esc(g.name || "Laterna Home")} (dein Haushalt)` : `👤 ${esc(g.name || "Haushalt von " + (g.owner || "?"))}`}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}${u.is_admin ? " 👑" : ""}
-        <br><span class="hint">${u.is_admin ? "Admin" : u.is_guest ? "Gast" : u.owner ? "führt diesen Haushalt" : u.is_managed ? (g.key === "main" ? "Verwalteter Benutzer" : "Profil von " + esc(g.owner || "?")) : "Mitglied"}</span></td>${libs.map(l => `<td>${u.is_admin || !u.allowed_libraries || u.allowed_libraries.includes(l.id) ? "<span class='ok'>✓</span>" : "<span class='muted'>–</span>"}</td>`).join("")}
-      <td>${u.is_admin ? "<span class='muted'>alle</span>" : esc(ageLabel(u) || "alle")}</td>
-      <td>${u.is_admin ? "" : `<button data-acc="${u.id}">Bearbeiten</button>`}</td></tr>`).join("")).join("")}</table>`;
+        <br><span class="hint">${u.is_admin ? "Admin" : u.is_guest ? "Gast" : u.owner ? "führt diesen Haushalt" : u.is_managed ? (g.key === "main" ? "Verwalteter Benutzer" : "Profil von " + esc(g.owner || "?")) : "Mitglied"}</span></td>${libs.map(l => `<td>${!u.allowed_libraries || u.allowed_libraries.includes(l.id) ? "<span class='ok'>✓</span>" : `<span class='muted'${u.is_admin ? ' title="Für sich ausgeblendet"' : ""}>–</span>`}</td>`).join("")}
+      <td>${u.is_admin ? "<span class='muted'>keine Grenze</span>" : esc(ageLabel(u) || "alle")}</td>
+      <td>${u.is_admin && !admin() ? "" : `<button data-acc="${u.id}">Bearbeiten</button>`}</td></tr>`).join("")).join("")}</table>`;
     el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.zugriff(el)));
   };
 
@@ -1767,7 +1767,7 @@
         <td>${roleCol(u, h)}</td>
         <td>${libCol(u)}</td>
         <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
-        <td class="uacts">${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_admin || u.is_guest ? "" : `<button data-move="${u.id}" title="In einen anderen oder einen neuen eigenen Haushalt verschieben – alle Daten bleiben">⇄ Haushalt</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
+        <td class="uacts"><button data-acc="${u.id}">Zugriff</button> ${u.is_admin || u.is_guest ? "" : `<button data-move="${u.id}" title="In einen anderen oder einen neuen eigenen Haushalt verschieben – alle Daten bleiben">⇄ Haushalt</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
         ${u.id !== LATERNA.user.id && !isOwner(u) ? `<button class="danger" data-del="${u.id}" title="Benutzer löschen">✕</button>` : ""}</td></tr>`;
     const hhHead = h => `<tr class="hhhead"><td colspan="6"><span class="hhname">${h.key === "main" ? "🏠" : "👤"} <b data-hhname="${esc(h.key)}">${esc(h.name)}</b></span> <button class="iconbtn" data-hhrename="${esc(h.key)}" title="Haushalt umbenennen">${ICON.pencil}</button>
         <span class="hint hhsub">${h.key === "main" ? "Haushalt des Servers, geführt von den Admins" : "geführt von " + esc(h.owner_name || "?") + " (Haushalts-Admin)"}${h.custom_name && h.key !== "main" ? "" : ""} · ${h.members.length} ${h.members.length === 1 ? "Mitglied" : "Mitglieder"}</span></td></tr>`;
