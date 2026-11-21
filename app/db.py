@@ -391,9 +391,32 @@ def cursor(commit: bool = True) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+_tl = threading.local()
+
+
+def _read_conn() -> sqlite3.Connection:
+    """One reading connection per worker thread, kept open (2026-11-21: the start page alone ran ~670 queries, and
+    opening + closing a connection for each one cost about a second on a busy host). WAL mode: every SELECT sees
+    what other connections committed; plain SELECTs open no transaction, so nothing is held."""
+    conn = getattr(_tl, "conn", None)
+    if conn is None:
+        conn = _tl.conn = connect()
+    return conn
+
+
+def _read(conn: sqlite3.Connection, sql: str, params) -> list[dict[str, Any]]:
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    if conn.in_transaction:  # a statement that wrote after all: never keep a write lock open on the shared connection
+        conn.commit()
+    return rows
+
+
 def q(sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
-    with cursor(commit=False) as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    try:
+        return _read(_read_conn(), sql, params)
+    except sqlite3.ProgrammingError:  # closed/broken connection: start over once
+        _tl.conn = None
+        return _read(_read_conn(), sql, params)
 
 
 def q1(sql: str, params: tuple | list = ()) -> dict[str, Any] | None:
