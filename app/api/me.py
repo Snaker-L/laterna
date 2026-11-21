@@ -1251,6 +1251,7 @@ def api_webhook_test(hook_id: int, user: dict = Depends(auth.admin_user)):
 
 # ---------------------------------------------------------------- screensaver (per household, user wish 2026-11-21)
 SCREENSAVER_DEFAULT = 5
+SCREENSAVER_STEPS = (5, 10, 15, 20, 30)
 
 
 class ScreensaverBody(BaseModel):
@@ -1268,7 +1269,8 @@ def api_screensaver(user: dict = Depends(auth.current_user)):
 
 @router.put("/screensaver")
 def api_screensaver_set(body: ScreensaverBody, user: dict = Depends(auth.household_admin)):
-    minutes = max(0, min(240, int(body.minutes)))
+    # only Aus / 5 / 10 / 15 / 20 / 30 minutes (user wish 2026-11-21); anything else snaps to the nearest step
+    minutes = 0 if int(body.minutes) <= 0 else min(SCREENSAVER_STEPS, key=lambda m: abs(m - int(body.minutes)))
     key = auth.household(user)
     db.ex("""INSERT INTO households(key, name, screensaver) VALUES(?, '', ?)
              ON CONFLICT(key) DO UPDATE SET screensaver = excluded.screensaver""", (key, minutes))

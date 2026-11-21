@@ -652,7 +652,7 @@
   // Bildschirmschoner (user wish 2026-11-21): lanterns after X minutes without input, on every device of the household
   SECTIONS.bildschirmschoner = async el => {
     const st = await api("/screensaver");
-    const opts = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+    const opts = [0, 5, 10, 15, 20, 30];  // user wish 2026-11-21: only these steps
     if (!opts.includes(st.minutes)) opts.push(st.minutes), opts.sort((a, b) => a - b);
     el.innerHTML = `<p class="hint">Nach der eingestellten Zeit ohne Bedienung zeigt Laterna auf allen Geräten von <b>${esc(st.household)}</b> schwebende Laternen mit Uhrzeit – im Browser, in der Desktop- und Handy-App und auf den Fernsehern. Während einer Wiedergabe startet er nie. Eine Taste, ein Klick oder eine Berührung beendet ihn.</p>
       <div class="frow-inline" style="margin:1em 0"><label for="ssmin">Starten nach</label><select id="ssmin" ${st.can_edit ? "" : "disabled"}>${opts.map(m => `<option value="${m}" ${m === st.minutes ? "selected" : ""}>${m ? `${m} Minute${m === 1 ? "" : "n"}${m === st.default ? " (Standard)" : ""}` : "Aus"}</option>`).join("")}</select></div>
