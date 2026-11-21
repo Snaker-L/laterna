@@ -2045,7 +2045,7 @@ def _recommended(user: dict, uid: int, limit: int = 20) -> list[dict]:
     excl, hidden = _hidden_excl()
     cols = (f"{ITEM_COLS}, json_extract(extra, '$.vote_count') AS votes, json_extract(extra, '$.rel.recs') AS recs, "
             f"json_extract(extra, '$.rel.similar') AS sim, json_extract(extra, '$.rel.collection') AS col")
-    pool = db.q(f"SELECT {cols} FROM items WHERE type IN ('movie','show') AND missing = 0{excl}{acl}", (*hidden, *acl_p))
+    pool = _pooled(f"SELECT {cols} FROM items WHERE type IN ('movie','show') AND missing = 0{excl}{acl}", (*hidden, *acl_p))
     for r in pool:
         r["recs"], r["sim"], r["col"] = set(_rec_json(r["recs"])), set(_rec_json(r["sim"])), _rec_json(r["col"])
     # what the user watched/rated: their TMDB links, film series and audience
@@ -2193,12 +2193,29 @@ def _genre_set(s: str | None) -> set[str]:
     return out - GENRE_SKIP
 
 
+_POOL_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_POOL_TTL = 120  # seconds; new titles reach the genre/studio/network rows at most 2 minutes later
+
+
+def _pooled(sql: str, params: tuple) -> list[dict]:
+    """Big catalogue reads of the start page (all films/shows with genres or labels) are shared for _POOL_TTL seconds
+    between requests and users with the same filter (2026-11-21: they were read up to five times per start page).
+    Every caller gets its own copies, since the rows get progress/badges added."""
+    key, now = (sql, tuple(params)), time.time()
+    hit = _POOL_CACHE.get(key)
+    if not hit or now - hit[0] > _POOL_TTL:
+        if len(_POOL_CACHE) > 64:
+            _POOL_CACHE.clear()
+        hit = _POOL_CACHE[key] = (now, db.q(sql, params))
+    return [dict(r) for r in hit[1]]
+
+
 def _genre_pool(user: dict) -> list[dict]:
     acl, acl_p = _acl(user)
     hidden = [lib["id"] for lib in db.q("SELECT * FROM libraries") if scanner.library_options(lib)["visibility"] == "hidden"]
     excl = f" AND library_id NOT IN ({','.join('?' * len(hidden))})" if hidden else ""
-    return db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0 AND genres IS NOT NULL{excl}{acl}",
-                (*hidden, *acl_p))
+    return _pooled(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0 AND genres IS NOT NULL{excl}{acl}",
+                   (*hidden, *acl_p))
 
 
 def _genre_rows(user: dict, uid: int) -> list[dict]:
@@ -2333,8 +2350,8 @@ def _label_rows(user: dict, types: tuple[str, ...]) -> list[dict]:
     acl, acl_p = _acl(user)
     excl, hidden = _hidden_excl()
     ph = ",".join("?" * len(types))
-    return db.q(f"SELECT {ITEM_COLS}, extra FROM items WHERE type IN ({ph}) AND missing = 0 AND extra IS NOT NULL{excl}{acl}",
-                (*types, *hidden, *acl_p))
+    return _pooled(f"SELECT {ITEM_COLS}, extra FROM items WHERE type IN ({ph}) AND missing = 0 AND extra IS NOT NULL{excl}{acl}",
+                   (*types, *hidden, *acl_p))
 
 
 def _tiles(rows: list[dict], key: str, min_titles: int = 1) -> list[dict]:

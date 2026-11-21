@@ -99,6 +99,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=metadata.logo_backfill, daemon=True, name="laterna-logos").start()
     threading.Thread(target=metadata.title_logo_backfill, daemon=True, name="laterna-titlelogos").start()
     threading.Thread(target=metadata.arr_loop, daemon=True, name="laterna-arr").start()
+    from . import completeness  # Sonarr/Lidarr lists right at the start, so the first start page never waits for them
+    threading.Thread(target=lambda: completeness.annotate([{"id": 0, "type": "show"}]), daemon=True, name="laterna-completeness").start()
     log.info("Laterna %s gestartet auf Port %s (Config: %s)", __version__, config.PORT, config.CONFIG_DIR)
     from . import events, optimize
     events.record("server", f"{db.get_setting('server_name') or 'Laterna'} {__version__} gestartet, wartet auf Ereignisse.")
@@ -304,7 +306,7 @@ def setup_page(request: Request):
 
 @app.post("/setup", include_in_schema=False)
 def setup_submit(request: Request, email: str = Form(...), password: str = Form(...)):
-    """First account = administrator. User name is the e-mail address."""
+    """The first account gets admin rights. User name is the e-mail address."""
     if auth.user_count() > 0:
         return RedirectResponse("/login", status_code=303)
     email = email.strip().lower()
