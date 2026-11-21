@@ -1157,3 +1157,4 @@ body.playeropen { overflow: hidden; }
 .accbtn{background:none;border:1px solid transparent;border-radius:6px;min-width:2em;padding:.15em .5em;cursor:pointer;font:inherit}
 .accbtn:hover{border-color:var(--bg2);background:var(--card)}
 .acctable th .acchead{font-size:inherit;color:inherit;padding:0;text-align:left}
+.evbar{gap:1em}.evbar .evbtns{display:flex;gap:.4em;flex:none;flex-wrap:wrap;justify-content:flex-end}
