@@ -1730,7 +1730,15 @@
   };
 
   SECTIONS.benutzer = async el => {
-    const [users, st, hhs, own] = await Promise.all([api("/users/access"), api("/settings"), api("/households"), api("/owner").catch(() => ({}))]);
+    const [users, st, hhs, own, libs] = await Promise.all([api("/users/access"), api("/settings"), api("/households"), api("/owner").catch(() => ({})), api("/libraries?all=1").catch(() => [])]);
+    // "Mediatheken" column (user wish 2026-11-21): how many libraries the user sees + age limit, hidden ones on hover
+    const libCol = u => {
+      const vis = u.allowed_libraries ? libs.filter(l => u.allowed_libraries.includes(l.id)) : libs, hid = libs.filter(l => !vis.includes(l));
+      const age = u.is_admin ? "" : ageLabel(u);
+      const txt = !hid.length ? "Alle" : `${vis.length} von ${libs.length}`;
+      const tip = hid.length ? `${u.is_admin ? "Für sich ausgeblendet" : "Ausgeblendet"}: ${hid.map(l => l.name).join(", ")}` : "Sieht alle Mediatheken";
+      return `<span title="${esc(tip)}"${hid.length ? ' style="cursor:help;border-bottom:1px dotted currentColor"' : ""}>${txt}</span>${age ? `<br><span class="hint">${esc(age)}</span>` : ""}`;
+    };
     const byId = Object.fromEntries(users.map(u => [u.id, u]));
     const ownerIds = own.owner_ids || [], isOwner = u => ownerIds.includes(u.id), iAmOwner = !!own.you;
     // one block per household: Laterna Home first, then the others by name (user wish 2026-11-15: better structure)
@@ -1757,10 +1765,11 @@
     const userRow = (u, h) => `<tr><td style="padding-left:1.2em"><div class="ucell"><button class="uavbtn" data-setav="${u.id}" title="Profilbild geben oder ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})}</button><span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span><button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button></div><span class="hint">${role(u, h)}</span></td>
         <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
         <td>${roleCol(u, h)}</td>
-        <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
+        <td>${libCol(u)}</td>
+        <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
         <td class="uacts">${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_admin || u.is_guest ? "" : `<button data-move="${u.id}" title="In einen anderen oder einen neuen eigenen Haushalt verschieben – alle Daten bleiben">⇄ Haushalt</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
         ${u.id !== LATERNA.user.id && !isOwner(u) ? `<button class="danger" data-del="${u.id}" title="Benutzer löschen">✕</button>` : ""}</td></tr>`;
-    const hhHead = h => `<tr class="hhhead"><td colspan="5"><span class="hhname">${h.key === "main" ? "🏠" : "👤"} <b data-hhname="${esc(h.key)}">${esc(h.name)}</b></span> <button class="iconbtn" data-hhrename="${esc(h.key)}" title="Haushalt umbenennen">${ICON.pencil}</button>
+    const hhHead = h => `<tr class="hhhead"><td colspan="6"><span class="hhname">${h.key === "main" ? "🏠" : "👤"} <b data-hhname="${esc(h.key)}">${esc(h.name)}</b></span> <button class="iconbtn" data-hhrename="${esc(h.key)}" title="Haushalt umbenennen">${ICON.pencil}</button>
         <span class="hint hhsub">${h.key === "main" ? "Haushalt des Servers, geführt von den Admins" : "geführt von " + esc(h.owner_name || "?") + " (Haushalts-Admin)"}${h.custom_name && h.key !== "main" ? "" : ""} · ${h.members.length} ${h.members.length === 1 ? "Mitglied" : "Mitglieder"}</span></td></tr>`;
     el.innerHTML = `<div class="row"><input id="nu" placeholder="Benutzername" style="min-width:160px"><input id="nm" type="email" placeholder="E-Mail" style="min-width:220px"><input id="np" type="password" placeholder="Passwort (leer = generieren)" autocomplete="new-password">
       <label style="margin:0;color:inherit"><input type="checkbox" id="na" style="min-width:0;width:auto"> Admin</label><label style="margin:0;color:inherit"><input type="checkbox" id="ns" style="min-width:0;width:auto" ${st.mail_configured ? "checked" : "disabled"}> Zugangsdaten per Mail</label>
@@ -1771,7 +1780,7 @@
         <div><b>🛡️ Haushalts-Admin</b><span>Verwaltet nur den eigenen Haushalt: Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und Statistik. Wer den Haushalt führt, ist es immer; weitere Mitglieder per Haken.</span></div>
       </div>
       <p class="hint">Neue Konten ohne Admin-Rechte bekommen einen eigenen Haushalt. Mit „⇄ Haushalt“ verschiebst du Konten und Profile zwischen den Haushalten oder in einen neuen eigenen – Verlauf, Fortschritt, Bewertungen, Merkliste und Profilbild bleiben erhalten.</p>
-      <div class="tablewrap"><table class="usertable"><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${hhs.map(h => hhHead(h) + h.members.map(id => byId[id]).filter(Boolean)
+      <div class="tablewrap"><table class="usertable"><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Mediatheken</th><th>Status</th><th></th></tr>${hhs.map(h => hhHead(h) + h.members.map(id => byId[id]).filter(Boolean)
         .sort((a, b) => b.is_admin - a.is_admin || (b.id === h.owner_id) - (a.id === h.owner_id) || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)).map(u => userRow(u, h)).join("")).join("")}</table></div>
       <h3 class="fhead" style="margin-top:1.6em">Namensfilter</h3>
       <p class="hint">Namen mit NS-Bezug, Beleidigungen und Ähnliches lehnt Laterna beim Anlegen und Umbenennen ab, auch bei Profilen und am Fernseher. Hier kannst du weitere Begriffe sperren; jeder lässt sich einzeln wieder entfernen.</p>
