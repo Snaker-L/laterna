@@ -205,11 +205,11 @@
       var score = main + cross * (dir === "left" || dir === "right" ? 3 : 0.6);
       if (score < bestScore) { bestScore = score; best = el; }
     }
-    // into a row of cards from outside a row (e.g. down from the start page slider): start at its left end - the first
-    // visible card - instead of the card that happens to sit below
-    if (best && (dir === "up" || dir === "down") && !trk && best.parentNode && /\btrack\b/.test(best.parentNode.className)) {
-      var cards = best.parentNode.querySelectorAll(".f"), rowLeft = rect(best.parentNode.parentNode).left;
-      for (var c = 0; c < cards.length; c++) if (rect(cards[c]).left >= rowLeft - 4) { best = cards[c]; break; }
+    // up/down into a row of cards (also from another row, e.g. the genre rows): always start at its FIRST card, the row
+    // scrolled back to its beginning (user wish 2026-11-21) - not at the card that happens to sit above/below
+    if (best && (dir === "up" || dir === "down") && best.parentNode && /\btrack\b/.test(best.parentNode.className) && best.parentNode !== trk) {
+      var first = best.parentNode.querySelector(".f");
+      if (first) best = first;
     }
     if (best) return setFocus(best);
     var sn = stack.length ? stack[stack.length - 1].name : "?", mk = sn + ":" + dir;

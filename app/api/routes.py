@@ -2478,8 +2478,41 @@ def _continue_listening(user: dict, limit: int = 20) -> list[dict]:
     return out
 
 
+_HOME_CACHE: dict[int, tuple[float, str, dict]] = {}
+_HOME_TTL = 300
+
+
+def _home_stamp(user: dict) -> str:
+    """Everything the start page of this user depends on, in a few cheap queries: their progress, watch list and
+    ratings, the library content, the user's own settings (prefs, libraries, age) and the day (daily shuffles)."""
+    uid = user["id"]
+    p = db.q1("SELECT COUNT(*) c, COALESCE(MAX(updated_at), 0) m, COALESCE(SUM(watched), 0) w FROM progress WHERE user_id = ?", (uid,)) or {}
+    w = db.q1("SELECT COUNT(*) c, COALESCE(MAX(added_at), 0) m FROM watchlist WHERE user_id = ?", (uid,)) or {}
+    r = db.q1("SELECT COUNT(*) c, COALESCE(MAX(updated_at), 0) m FROM ratings WHERE user_id = ?", (uid,)) or {}
+    it = db.q1("SELECT COUNT(*) c, COALESCE(SUM(missing), 0) s, COALESCE(MAX(added_at), 0) a, COALESCE(MAX(updated_at), 0) u FROM items") or {}
+    lib = db.q1("SELECT COUNT(*) n, COALESCE(MAX(created_at), 0) t, GROUP_CONCAT(name || COALESCE(icon, '') || COALESCE(options, '') || COALESCE(position, ''), '|') o FROM libraries") or {}
+    own = (user.get("prefs"), user.get("allowed_libraries"), user.get("max_age"), user.get("block_unrated"), user.get("is_admin"))
+    return repr((p, w, r, it, lib, own, int(time.time() // 86400), serverconf.get("combine_recent")))
+
+
 @router.get("/home")
 def api_home(user: dict = Depends(auth.current_user)):
+    """The start page is put together from many rows (~650 queries); it is kept per user until something it depends on
+    changes (_home_stamp) or for _HOME_TTL seconds at most (2026-11-21: start page has to load fast)."""
+    try:
+        stamp = _home_stamp(user)
+    except Exception:  # noqa: BLE001  (e.g. a column missing on an old database: just build it)
+        stamp = None
+    hit = _HOME_CACHE.get(user["id"])
+    if stamp and hit and hit[1] == stamp and time.time() - hit[0] < _HOME_TTL:
+        return hit[2]
+    data = _home_build(user)
+    if stamp:
+        _HOME_CACHE[user["id"]] = (time.time(), stamp, data)
+    return data
+
+
+def _home_build(user: dict) -> dict:
     uid = user["id"]
     continue_watching = db.q(f"""SELECT {ITEM_COLS_I}, p.updated_at AS last_seen FROM items i JOIN progress p ON p.item_id = i.id
         WHERE p.user_id = ? AND p.watched = 0 AND p.position > 30 AND i.missing = 0 AND i.type != 'track' AND p.updated_at > ?{_acl(user, "i")[0]}
