@@ -666,19 +666,41 @@
     $("#sstest", el).onclick = () => window.LaternaScreensaver && LaternaScreensaver.show();
   };
 
+  // Zugriff & Altersfreigaben: the ONE place for "who sees which library" (user wish 2026-11-21: merged with the
+  // former 👥 dialog of "Mediatheken"). Click a cell to show/hide a library for that user, a column head (admins)
+  // to set the whole library at once; "Bearbeiten" for age rating, history sharing, upload, Laterna Home.
   SECTIONS.zugriff = async el => {
-    const [users, libs] = await Promise.all([api("/users/access"), api("/libraries?all=1")]);
-    // Laterna Home first, then one block per outside account with its profiles
+    const [users, libs, own] = await Promise.all([api("/users/access"), api("/libraries?all=1"), api("/owner").catch(() => ({}))]);
+    const ownerIds = own.owner_ids || [], me = LATERNA.user, myHh = (users.find(u => u.id === me.id) || {}).household;
     const groups = [];
     for (const u of users) { let g = groups.find(x => x.key === u.household); if (!g) groups.push(g = {key: u.household, owner: u.household_owner_name, name: u.household_name, users: []}); g.users.push(u); }
     groups.sort((a, b) => (b.key === "main") - (a.key === "main") || String(a.owner).localeCompare(String(b.owner)));
     groups.forEach(g => g.users.sort((a, b) => b.is_admin - a.is_admin || b.owner - a.owner || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)));
-    el.innerHTML = `<p class="hint">Lege fest, welche Mediatheken jeder Benutzer sieht und bis zu welcher Altersfreigabe. Administratoren haben keine Altersgrenze, können Mediatheken aber für sich ausblenden.</p><table><tr><th>Benutzer</th>${libs.map(l => `<th>${libIcon(l.type)} ${esc(l.name)}</th>`).join("")}<th>Altersfreigabe</th><th></th></tr>
-      ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? `🏠 ${esc(g.name || "Laterna Home")} (dein Haushalt)` : `👤 ${esc(g.name || "Haushalt von " + (g.owner || "?"))}`}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}${u.is_admin ? " 👑" : ""}
-        <br><span class="hint">${u.is_admin ? "Admin" : u.is_guest ? "Gast" : u.owner ? "führt diesen Haushalt" : u.is_managed ? (g.key === "main" ? "Verwalteter Benutzer" : "Profil von " + esc(g.owner || "?")) : "Mitglied"}</span></td>${libs.map(l => `<td>${!u.allowed_libraries || u.allowed_libraries.includes(l.id) ? "<span class='ok'>✓</span>" : `<span class='muted'${u.is_admin ? ' title="Für sich ausgeblendet"' : ""}>–</span>`}</td>`).join("")}
+    const canEdit = u => admin() || (u.id !== me.id && !u.is_admin);
+    const roleOf = (u, g) => ownerIds.includes(u.id) ? "👑 Hauptadmin" : u.is_admin ? "⭐ Admin" : u.is_guest ? "Gast" : u.owner ? "🛡️ führt diesen Haushalt" : u.hh_admin ? "🛡️ Haushalts-Admin" : u.is_managed ? "Profil" : "Mitglied";
+    const sees = (u, l) => !u.allowed_libraries || u.allowed_libraries.includes(l.id);
+    const cell = (u, l) => {
+      const on = sees(u, l), tip = `${esc(l.name)} für ${esc(u.display_name)} ${on ? "ausblenden" : "einblenden"}`;
+      const mark = on ? "<span class='ok'>✓</span>" : "<span class='muted'>–</span>";
+      return `<td class="acccell">${canEdit(u) ? `<button class="accbtn" data-u="${u.id}" data-l="${l.id}" title="${tip}">${mark}</button>` : mark}</td>`;
+    };
+    el.innerHTML = `<p class="hint">Hier legst du fest, wer welche Mediathek sieht und bis zu welcher Altersfreigabe. <b>Klick auf ✓ oder –</b> blendet eine Mediathek für diesen Benutzer ein oder aus${admin() ? "; ein Klick auf den Namen einer Mediathek stellt sie für alle auf einmal ein" : ""}. Admins haben keine Altersgrenze, können Mediatheken aber für sich ausblenden.</p>
+      <div class="tablewrap"><table class="acctable"><tr><th>Benutzer</th>${libs.map(l => `<th>${admin() ? `<button class="linkbtn acchead" data-libusers="${l.id}" data-lname="${esc(l.name)}" title="Für wen ist „${esc(l.name)}“ sichtbar?">${libIcon(l.type)} ${esc(l.name)}</button>` : `${libIcon(l.type)} ${esc(l.name)}`}</th>`).join("")}<th>Altersfreigabe</th><th></th></tr>
+      ${groups.map(g => `<tr class="hhhead"><td colspan="${libs.length + 3}">${g.key === "main" ? "🏠" : "👤"} ${esc(g.name || (g.key === "main" ? "Laterna Home" : "Haushalt von " + (g.owner || "?")))}${g.key === myHh ? " (dein Haushalt)" : ""}</td></tr>` + g.users.map(u => `<tr><td style="padding-left:1.4em">${esc(u.display_name)}
+        <br><span class="hint">${roleOf(u, g)}</span></td>${libs.map(l => cell(u, l)).join("")}
       <td>${u.is_admin ? "<span class='muted'>keine Grenze</span>" : esc(ageLabel(u) || "alle")}</td>
-      <td>${u.is_admin && !admin() ? "" : `<button data-acc="${u.id}">Bearbeiten</button>`}</td></tr>`).join("")).join("")}</table>`;
-    el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.zugriff(el)));
+      <td>${canEdit(u) ? `<button data-acc="${u.id}">Bearbeiten</button>` : ""}</td></tr>`).join("")).join("")}</table></div>`;
+    const again = () => SECTIONS.zugriff(el);
+    el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, again));
+    el.querySelectorAll("[data-libusers]").forEach(b => b.onclick = () => libraryUsersDialog(+b.dataset.libusers, b.dataset.lname, again));
+    el.querySelectorAll(".accbtn").forEach(b => b.onclick = async () => {
+      const u = users.find(x => x.id === +b.dataset.u), lid = +b.dataset.l, all = libs.map(l => l.id);
+      let cur = u.allowed_libraries ? [...u.allowed_libraries] : [...all];
+      cur = cur.includes(lid) ? cur.filter(x => x !== lid) : [...cur, lid];
+      const allowed = all.every(x => cur.includes(x)) ? null : all.filter(x => cur.includes(x));
+      b.disabled = true;
+      try { await api(`/users/${u.id}/access`, {method: "PUT", body: {allowed_libraries: allowed}}); again(); } catch (e) { alert(e.message); b.disabled = false; }
+    });
   };
 
   // Own languages: apply to this account/profile on every device (browser, apps, TV)
@@ -1530,11 +1552,11 @@
   SECTIONS.mediatheken = async el => {
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
-      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)</span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
+      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV) · Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
         <div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
           <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
-          <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-users="${l.id}" data-lname="${esc(l.name)}" title="Sichtbar für Benutzer">👥</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
+          <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
       form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
       $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
       const cs = $("#cancelscan", el); if (cs) cs.onclick = async () => { await api("/scan/cancel", {method: "POST"}); setTimeout(render, 800); };
@@ -1575,7 +1597,6 @@
       el.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, 1));
       el.querySelectorAll("[data-scan]").forEach(b => b.onclick = async () => { await api(`/libraries/${b.dataset.scan}/scan`, {method: "POST"}); setTimeout(render, 500); });
       el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
-      el.querySelectorAll("[data-users]").forEach(b => b.onclick = () => libraryUsersDialog(+b.dataset.users, b.dataset.lname, render));
       el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek und alle Einträge löschen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
     };
     await render();

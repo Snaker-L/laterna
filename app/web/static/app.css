@@ -1152,3 +1152,8 @@ body.playeropen { overflow: hidden; }
 .rolelegend{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.6em;margin:1em 0}
 .rolelegend>div{background:var(--card);border:1px solid var(--bg2);border-radius:10px;padding:.7em .9em;display:flex;flex-direction:column;gap:.3em}
 .rolelegend span{font-size:.85em;opacity:.75;line-height:1.4}
+/* Zugriff & Altersfreigaben: cells toggle a library per user (2026-11-21) */
+.acctable td.acccell{text-align:center}
+.accbtn{background:none;border:1px solid transparent;border-radius:6px;min-width:2em;padding:.15em .5em;cursor:pointer;font:inherit}
+.accbtn:hover{border-color:var(--bg2);background:var(--card)}
+.acctable th .acchead{font-size:inherit;color:inherit;padding:0;text-align:left}
