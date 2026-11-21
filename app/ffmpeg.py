@@ -199,6 +199,10 @@ def probe(path: str) -> dict | None:
             "forced": bool(s.get("disposition", {}).get("forced")),
         }
         if s.get("codec_type") == "video":
+            # Dolby Vision: ffprobe reports the DOVI configuration record as side data (dv_profile 5/7/8...)
+            dv = next((sd for sd in s.get("side_data_list") or [] if "dv_profile" in sd), None)
+            if dv:
+                entry["dovi"] = dv.get("dv_profile")
             entry.update({
                 "width": s.get("width"), "height": s.get("height"),
                 "pix_fmt": s.get("pix_fmt"), "bit_depth": s.get("bits_per_raw_sample"),
@@ -321,6 +325,11 @@ def build_transcode_command(
 
     if copy_video:
         cmd += ["-c:v", "copy"]
+        if vcodec == "hevc":
+            # drop Dolby Vision RPU/EL NAL units (types 62/63): the TS loses the DV configuration record, and TVs that
+            # still see the RPUs apply them wrongly (purple/green tint, e.g. Samsung with DV profile 8.1 = "Lupin").
+            # The HDR10 base layer stays untouched; plain HEVC has no units of these types, so nothing changes there.
+            cmd += ["-bsf:v", "filter_units=remove_types=62|63"]
     else:
         scale_h = max_h if needs_scale else None
         if hw == "vaapi":
