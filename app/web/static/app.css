@@ -1148,3 +1148,7 @@ body.playeropen { overflow: hidden; }
 @keyframes lsflick { 0% { opacity: .65; } 40% { opacity: .95; } 70% { opacity: .78; } 100% { opacity: 1; } }
 @-webkit-keyframes lstw { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
 @keyframes lstw { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+/* Benutzer: Legende der Rollen (2026-11-21) */
+.rolelegend{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.6em;margin:1em 0}
+.rolelegend>div{background:var(--card);border:1px solid var(--bg2);border-radius:10px;padding:.7em .9em;display:flex;flex-direction:column;gap:.3em}
+.rolelegend span{font-size:.85em;opacity:.75;line-height:1.4}
