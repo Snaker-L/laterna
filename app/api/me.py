@@ -965,7 +965,7 @@ def api_home_users(user: dict = Depends(auth.current_user)):
     out = []
     for u in auth.household_members(user):
         d = _public(u)
-        d["manages_household"] = bool(u["is_admin"]) or auth.household_owner(u)  # the TV asks this person's PIN before managing profiles
+        d["manages_household"] = auth.is_household_admin(u)  # the TV asks this person's PIN before managing profiles
         if _can_manage(user, u):  # the profile editor needs the current settings
             d["allowed_libraries"] = json.loads(u["allowed_libraries"]) if u["allowed_libraries"] else None
             d["can_manage"] = True
@@ -980,7 +980,7 @@ class HomeOrderBody(BaseModel):
 @router.put("/home/order")
 def api_home_order(body: HomeOrderBody, user: dict = Depends(auth.current_user)):
     """Order of the household members (settings, "Wer schaut?", TV): the admin for Laterna Home, the owner for an own household."""
-    if not (user["is_admin"] if auth.household(user) == "main" else auth.household_owner(user)):
+    if not (user["is_admin"] if auth.household(user) == "main" else auth.is_household_admin(user)):
         raise HTTPException(403, "Nur wer den Haushalt verwaltet, kann die Reihenfolge ändern")
     known = [u["id"] for u in auth.household_members(user)]
     ids = [i for i in body.ids if i in known]
@@ -996,7 +996,7 @@ def _can_manage(user: dict, target: dict) -> bool:
         return False
     if user["is_admin"]:
         return bool(target.get("home"))
-    return target.get("home_owner") == user["id"]
+    return auth.is_household_admin(user) and auth.household(user) != "main" and target.get("home_owner") == auth.household_owner_id(user)
 
 
 def _name_in_household(user: dict, name: str, except_id: int | None = None) -> bool:
@@ -1030,8 +1030,8 @@ def _profile_limits(user: dict, libraries: list[int] | None, max_age: int | None
 
 @router.post("/home/managed")
 def api_home_add_managed(body: HomeUserBody, user: dict = Depends(auth.current_user)):
-    if not user["is_admin"] and not auth.household_owner(user):
-        raise HTTPException(403, "Profile anlegen kann nur, wer den Haushalt führt")
+    if not user["is_admin"] and not auth.is_household_admin(user):
+        raise HTTPException(403, "Profile anlegen kann nur ein Admin des Haushalts")
     name = body.name.strip()
     if not name or len(name) > 40:
         raise HTTPException(400, "Bitte einen Namen eingeben")
@@ -1043,7 +1043,7 @@ def api_home_add_managed(body: HomeUserBody, user: dict = Depends(auth.current_u
     in_main = 1 if user["is_admin"] else 0
     uid = db.ex("""INSERT INTO users(username, password_hash, is_admin, api_key, is_managed, home, home_owner, pin_hash, allowed_libraries, prefs, created_at)
                    VALUES(?, '!managed', 0, ?, 1, ?, ?, ?, ?, ?, ?)""",
-                (_internal_username(name, user), _s.token_hex(20), in_main, None if in_main else user["id"], _check_pin(body.pin),
+                (_internal_username(name, user), _s.token_hex(20), in_main, None if in_main else auth.household_owner_id(user), _check_pin(body.pin),
                  json.dumps(libraries) if libraries is not None else None, json.dumps({"web_setup_done": True}), db.now()))
     db.ex("UPDATE users SET max_age = ?, block_unrated = ?, full_name = ? WHERE id = ?", (max_age, int(block), name, uid))
     events.record("user", f"Profil „{name}“ angelegt" + ("" if in_main else f" (Haushalt von {user['username']})"))
@@ -1210,7 +1210,7 @@ def api_users_access(user: dict = Depends(auth.household_admin)):
     return [{**_public(u), "allowed_libraries": json.loads(u["allowed_libraries"]) if u["allowed_libraries"] else None,
              "household": auth.household(u), "household_owner_name": None if auth.household(u) == "main" else names.get(int(auth.household(u)[1:])),
              "household_name": auth.household_name(auth.household(u), None if auth.household(u) == "main" else names.get(int(auth.household(u)[1:]), "?")),
-             "owner": auth.household_owner(u), "history_visibility": (json.loads(u["prefs"] or "{}").get("history_visibility") or "private")} for u in rows]
+             "owner": auth.household_owner(u), "hh_admin": not u["is_admin"] and auth.is_household_admin(u), "history_visibility": (json.loads(u["prefs"] or "{}").get("history_visibility") or "private")} for u in rows]
 
 
 # ---------------------------------------------------------------- webhooks

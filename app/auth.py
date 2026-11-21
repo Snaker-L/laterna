@@ -329,8 +329,17 @@ def is_owner(user: dict) -> bool:
 
 
 def is_household_admin(user: dict) -> bool:
-    """Admin of the whole server, or of the own household (runs one outside Laterna Home)."""
-    return bool(user.get("is_admin")) or household_owner(user)
+    """Admin of the whole server, or of the own household: whoever runs it, plus every member made household admin
+    (users.hh_admin, user wish 2026-11-21: a household can have several admins)."""
+    if user.get("is_admin") or household_owner(user):
+        return True
+    return bool(user.get("hh_admin")) and not user.get("is_guest") and household(user) != "main"
+
+
+def household_owner_id(user: dict) -> int | None:
+    """The account a household outside Laterna Home belongs to (None for Laterna Home)."""
+    hh = household(user)
+    return None if hh == "main" else int(hh[1:])
 
 
 def household_admin(user: dict = Depends(current_user)) -> dict[str, Any]:
