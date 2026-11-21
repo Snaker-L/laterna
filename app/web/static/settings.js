@@ -1552,7 +1552,7 @@
   SECTIONS.mediatheken = async el => {
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
-      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV) · Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span><span><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
+      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)<br><span class="hint">Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span></span><span class="evbtns"><button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
         <div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
           <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
