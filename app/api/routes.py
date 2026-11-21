@@ -2762,8 +2762,7 @@ def api_owner_grant(body: OwnerBody, user: dict = Depends(auth.owner_user)):
     ids = auth.owner_ids()
     if t["id"] in ids:
         return {"ok": True}
-    db.ex("UPDATE users SET is_admin = 1, home = 1, home_owner = NULL WHERE id = ?", (t["id"],))
-    db.ex("UPDATE users SET home_owner = NULL, home = 1 WHERE home_owner = ?", (t["id"],))  # its profiles move along into Laterna Home
+    db.ex("UPDATE users SET is_admin = 1 WHERE id = ?", (t["id"],))  # stays in its own household (user wish 2026-11-21)
     auth.set_owner_ids(ids + [t["id"]])
     events.record("user", f"{user['username']} hat {_uname(t)} zusätzlich die Rolle Hauptadmin erteilt")
     return {"ok": True}

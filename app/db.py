@@ -298,7 +298,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for col, ddl in cols.items():
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
-    conn.execute("UPDATE users SET home = 1 WHERE is_admin = 1 AND home = 0 AND is_managed = 0")
+    # (no longer pulls every admin into Laterna Home: admins of another household stay there, user wish 2026-11-21;
+    #  new admin accounts get home = 1 when they are created)
     from .ratings import refresh_all
     refresh_all(conn)
     from . import langs

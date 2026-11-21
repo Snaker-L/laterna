@@ -74,8 +74,8 @@ def create_user(username: str, password: str, is_admin: bool = False, email: str
     if not username or len(password) < 4:
         raise ValueError("Benutzername leer oder Passwort zu kurz (min. 4 Zeichen)")
     return db.ex(
-        "INSERT INTO users(username, password_hash, is_admin, api_key, email, must_change_password, created_at) VALUES(?,?,?,?,?,?,?)",
-        (username, hash_password(password), int(is_admin), secrets.token_hex(20), (email or "").strip() or None, int(must_change), db.now()),
+        "INSERT INTO users(username, password_hash, is_admin, api_key, email, must_change_password, created_at, home) VALUES(?,?,?,?,?,?,?,?)",
+        (username, hash_password(password), int(is_admin), secrets.token_hex(20), (email or "").strip() or None, int(must_change), db.now(), int(is_admin)),
     )
 
 
@@ -124,8 +124,8 @@ def authenticate_app(username: str, password: str) -> dict | None:
 def create_external_user(email: str, is_admin: bool) -> int:
     """Account for a Google/Apple login: user name = e-mail, unusable random password."""
     return db.ex(
-        "INSERT INTO users(username, password_hash, is_admin, api_key, email, must_change_password, created_at) VALUES(?,?,?,?,?,?,?)",
-        (email.strip().lower(), "!external", int(is_admin), secrets.token_hex(20), email.strip().lower(), 0, db.now()),
+        "INSERT INTO users(username, password_hash, is_admin, api_key, email, must_change_password, created_at, home) VALUES(?,?,?,?,?,?,?,?)",
+        (email.strip().lower(), "!external", int(is_admin), secrets.token_hex(20), email.strip().lower(), 0, db.now(), int(is_admin)),
     )
 
 
@@ -198,7 +198,7 @@ def delete_session(token: str) -> None:
 # Households: "main" is the server's household (Laterna Home, run by the admins). Every other account with its own
 # login runs its own household "u<id>" and may add profiles to it (users.home_owner = that account).
 def household(user: dict) -> str:
-    if user.get("is_admin") or user.get("home"):
+    if user.get("home"):  # admins of another household stay there (user wish 2026-11-21), Laterna Home = home = 1
         return "main"
     if user.get("home_owner"):
         return f"u{user['home_owner']}"
@@ -207,7 +207,7 @@ def household(user: dict) -> str:
 
 def household_owner(user: dict) -> bool:
     """Runs a household of its own (outside Laterna Home): may create and manage profiles there."""
-    return not (user.get("is_admin") or user.get("home") or user.get("is_managed") or user.get("is_guest") or user.get("home_owner"))
+    return not (user.get("home") or user.get("is_managed") or user.get("is_guest") or user.get("home_owner"))
 
 
 def household_name(key: str, owner_name: str | None = None) -> str:

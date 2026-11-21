@@ -1737,7 +1737,7 @@
     // roles (user wish 2026-11-21): Hauptadmin (the host, hands the role on), Admin, Haushalts-Admin (runs an own household)
     const hhOwner = (u, h) => h.key !== "main" && u.id === h.owner_id;
     const role = (u, h) => isOwner(u) ? "👑 Hauptadmin"
-      : u.is_admin ? "👑 Admin" : u.is_guest ? "Gast" : hhOwner(u, h) ? "🛡️ führt den Haushalt" : u.hh_admin ? "🛡️ Haushalts-Admin" : u.is_managed ? "Profil" : "Konto";
+      : u.is_admin ? (hhOwner(u, h) ? "⭐ Admin · führt den Haushalt" : "⭐ Admin") : u.is_guest ? "Gast" : hhOwner(u, h) ? "🛡️ führt den Haushalt" : u.hh_admin ? "🛡️ Haushalts-Admin" : u.is_managed ? "Profil" : "Konto";
     const cb = (attr, id, on, dis, title, label) => `<label style="margin:0;color:inherit;display:block;white-space:nowrap"${title ? ` title="${title}"` : ""}><input type="checkbox" ${attr}="${id}" ${on ? "checked" : ""} ${dis ? "disabled" : ""} style="min-width:0;width:auto"> ${label}</label>`;
     // role column (user wish 2026-11-21): Hauptadmin + Admin for accounts, Haushalts-Admin for members of other households
     const roleCol = (u, h) => {
@@ -1765,7 +1765,11 @@
     el.innerHTML = `<div class="row"><input id="nu" placeholder="Benutzername" style="min-width:160px"><input id="nm" type="email" placeholder="E-Mail" style="min-width:220px"><input id="np" type="password" placeholder="Passwort (leer = generieren)" autocomplete="new-password">
       <label style="margin:0;color:inherit"><input type="checkbox" id="na" style="min-width:0;width:auto"> Admin</label><label style="margin:0;color:inherit"><input type="checkbox" id="ns" style="min-width:0;width:auto" ${st.mail_configured ? "checked" : "disabled"}> Zugangsdaten per Mail</label>
       <button class="primary" id="adduser">Anlegen</button></div>
-      <p class="hint">👑 <b>Hauptadmin</b> (mehrere möglich): vergibt Admin-Rechte und betreibt den Server; die Rolle wird per Haken zusätzlich erteilt. 🛡️ <b>Haushalts-Admin</b> (mehrere pro Haushalt möglich, wer den Haushalt führt, ist es immer): Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und Statistik, jeweils nur für den eigenen Haushalt.</p>
+      <div class="rolelegend">
+        <div><b>👑 Hauptadmin</b><span>Betreibt den Server. Hat alle Rechte eines Admins und vergibt als Einziger die Rollen Hauptadmin und Admin. Mehrere möglich, mindestens einer bleibt immer.</span></div>
+        <div><b>⭐ Admin</b><span>Verwaltet den ganzen Server: Mediatheken, Scannen, Benutzer, Freigaben, Statistik und Geräte aller Haushalte. Bleibt in seinem eigenen Haushalt.</span></div>
+        <div><b>🛡️ Haushalts-Admin</b><span>Verwaltet nur den eigenen Haushalt: Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und Statistik. Wer den Haushalt führt, ist es immer; weitere Mitglieder per Haken.</span></div>
+      </div>
       <p class="hint">Neue Konten ohne Admin-Rechte bekommen einen eigenen Haushalt. Mit „⇄ Haushalt“ verschiebst du Konten und Profile zwischen den Haushalten oder in einen neuen eigenen – Verlauf, Fortschritt, Bewertungen, Merkliste und Profilbild bleiben erhalten.</p>
       <div class="tablewrap"><table class="usertable"><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${hhs.map(h => hhHead(h) + h.members.map(id => byId[id]).filter(Boolean)
         .sort((a, b) => b.is_admin - a.is_admin || (b.id === h.owner_id) - (a.id === h.owner_id) || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)).map(u => userRow(u, h)).join("")).join("")}</table></div>

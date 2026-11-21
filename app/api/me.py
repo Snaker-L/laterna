@@ -994,8 +994,8 @@ def _can_manage(user: dict, target: dict) -> bool:
     """Admins manage the profiles of Laterna Home, every other account the profiles of its own household."""
     if not target.get("is_managed") or target.get("is_guest"):
         return False
-    if user["is_admin"]:
-        return bool(target.get("home"))
+    if user["is_admin"] and target.get("home"):
+        return True
     return auth.is_household_admin(user) and auth.household(user) != "main" and target.get("home_owner") == auth.household_owner_id(user)
 
 
@@ -1040,7 +1040,7 @@ def api_home_add_managed(body: HomeUserBody, user: dict = Depends(auth.current_u
         raise HTTPException(400, "In deinem Haushalt gibt es schon ein Profil mit diesem Namen")
     libraries, max_age, block = _profile_limits(user, body.allowed_libraries, body.max_age, body.block_unrated)
     import secrets as _s
-    in_main = 1 if user["is_admin"] else 0
+    in_main = 1 if auth.household(user) == "main" else 0
     uid = db.ex("""INSERT INTO users(username, password_hash, is_admin, api_key, is_managed, home, home_owner, pin_hash, allowed_libraries, prefs, created_at)
                    VALUES(?, '!managed', 0, ?, 1, ?, ?, ?, ?, ?, ?)""",
                 (_internal_username(name, user), _s.token_hex(20), in_main, None if in_main else auth.household_owner_id(user), _check_pin(body.pin),
