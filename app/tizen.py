@@ -638,7 +638,7 @@ APPS = {
 
 # Version of the TV app itself, independent of the server: raise it only when tvapp/ changes,
 # so TVs are not updated after every server release.
-TVAPP_VERSION = "1.51.0"
+TVAPP_VERSION = "1.51.1"
 # Version of the installed shell (config.xml, index.html loader, icons, fallback copy). Since 1.46 a Samsung TV loads app.js and
 # style.css from the server at every start (GET /tv/app/...), so UI updates need no reinstall. Raise TVSHELL_VERSION only when
 # something that lives ONLY in the package changes (config.xml, privileges, icon, index.html, loader): then TVs reinstall as before.

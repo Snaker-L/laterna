@@ -2769,6 +2769,27 @@ def api_owner_grant(body: OwnerBody, user: dict = Depends(auth.owner_user)):
     return {"ok": True}
 
 
+class HhAdminBody(BaseModel):
+    on: bool
+
+
+@router.put("/users/{user_id}/hh-admin")
+def api_hh_admin(user_id: int, body: HhAdminBody, user: dict = Depends(auth.household_admin)):
+    """Makes a member admin of its household (several per household possible); whoever runs it always is one."""
+    t = db.q1("SELECT * FROM users WHERE id = ?", (user_id,))
+    if not t or t["is_guest"] or auth.household(t) == "main":
+        raise HTTPException(400, "Haushalts-Admins gibt es nur in Haushalten außerhalb von Laterna Home")
+    if not user["is_admin"] and auth.household(t) != auth.household(user):
+        raise HTTPException(403, "Nur für Mitglieder deines Haushalts")
+    if auth.household_owner(t):
+        raise HTTPException(400, "Wer den Haushalt führt, ist immer Haushalts-Admin")
+    if t["id"] == user["id"]:
+        raise HTTPException(400, "Eigene Rechte nicht änderbar")
+    db.ex("UPDATE users SET hh_admin = ? WHERE id = ?", (int(body.on), user_id))
+    events.record("user", f"{user['username']} hat {_uname(t)} {'zum Haushalts-Admin gemacht' if body.on else 'die Rechte als Haushalts-Admin entzogen'}")
+    return {"ok": True}
+
+
 @router.delete("/owner/{user_id}")
 def api_owner_revoke(user_id: int, user: dict = Depends(auth.owner_user)):
     """Takes the role away again (the account stays admin); at least one Hauptadmin always remains."""
@@ -2830,7 +2851,7 @@ def api_my_household(user: dict = Depends(auth.current_user)):
 
 
 def _may_rename_household(user: dict, key: str) -> bool:
-    return bool(user.get("is_admin")) or (key == f"u{user['id']}" and auth.household_owner(user))
+    return bool(user.get("is_admin")) or (key != "main" and key == auth.household(user) and auth.is_household_admin(user))
 
 
 class HouseholdNameBody(BaseModel):

@@ -249,7 +249,7 @@
   var MT = null, MTuid = null;
   function mapi(method, path, body, cb) { api(method, path, body, cb, MT); }
   function muid() { return MT ? MTuid : (me ? me.id : null); }
-  function isOwner() { return !!(me && (me.is_admin || me.household_owner)); }
+  function isOwner() { return !!(me && (me.is_admin || me.household_owner || me.household_admin)); }
   window.onerror = function (msg, src, line) {
     var k = String(msg).slice(0, 80); if (errLogged[k]) return; errLogged[k] = 1;
     dlog("JS-Fehler auf " + (stack.length ? stack[stack.length - 1].name : "?") + ": " + msg + " (" + String(src || "").split("/").pop() + ":" + line + ")");

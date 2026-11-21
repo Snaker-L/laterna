@@ -279,7 +279,7 @@ def init() -> None:
 
 MIGRATIONS = {  # table -> {column: definition}; added when missing (older databases)
     "users": {"email": "TEXT", "must_change_password": "INTEGER NOT NULL DEFAULT 0", "prefs": "TEXT", "full_name": "TEXT",
-              "has_avatar": "INTEGER NOT NULL DEFAULT 0", "totp_secret": "TEXT", "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
+              "has_avatar": "INTEGER NOT NULL DEFAULT 0", "hh_admin": "INTEGER NOT NULL DEFAULT 0", "totp_secret": "TEXT", "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
               "pin_hash": "TEXT", "is_managed": "INTEGER NOT NULL DEFAULT 0", "is_guest": "INTEGER NOT NULL DEFAULT 0",
               "home": "INTEGER NOT NULL DEFAULT 0", "allowed_libraries": "TEXT", "max_age": "INTEGER",
               "block_unrated": "INTEGER NOT NULL DEFAULT 0", "home_owner": "INTEGER", "can_upload": "INTEGER NOT NULL DEFAULT 0", "upload_library_id": "INTEGER",

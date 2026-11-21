@@ -78,7 +78,6 @@
   // household admins (not server admins) get their household's dashboard and devices inside "Haushalt"
   if (LATERNA.user && !LATERNA.user.is_admin && LATERNA.user.household_admin)
     NAV[1].items.push(["dashboard", "Dashboard & Statistik", "chart", "hhadmin"], ["allegeraete", "Geräte im Haushalt", "devices", "hhadmin"]);
-  if (LATERNA.user && LATERNA.user.is_admin) NAV.find(g => g.id === "access").items.unshift(["hauptadmin", "Hauptadmin", "crown"]);
   if (LATERNA.user && (LATERNA.user.can_upload || LATERNA.user.is_admin))
     NAV.splice(2, 0, {id: "upload", title: "Hochladen", items: [["hochladen", "Dateien & Ordner hochladen", "upload"]]});
   const TITLES = {}, GROUP_OF = {};
@@ -452,7 +451,7 @@
   }
 
   SECTIONS.home = async el => {
-    const own = LATERNA.user.household_owner;  // account outside Laterna Home with a household of its own
+    const own = LATERNA.user.household_owner || (!admin() && LATERNA.user.household_admin && !LATERNA.user.in_home);  // runs / co-runs a household outside Laterna Home
     if (!own && !LATERNA.user.in_home && !admin()) { el.innerHTML = `<p>Du bist kein Mitglied von Laterna Home. Der Administrator kann dich unter Einstellungen › Benutzer aufnehmen.</p>`; return; }
     const [users, mine] = await Promise.all([api("/home/users"), api("/households/mine").catch(() => null)]), canCreate = admin() || own, libs = canCreate ? await api(admin() ? "/libraries?all=1" : "/libraries") : [];
     const guest = users.find(u => u.is_guest), canOrder = admin() || own;  // who runs the household decides the order (also "Wer schaut?" and TV)
@@ -665,28 +664,6 @@
       catch (e) { alert(e.message); }
     };
     $("#sstest", el).onclick = () => window.LaternaScreensaver && LaternaScreensaver.show();
-  };
-
-  // Hauptadmin: runs this server; grants the role to others as well (nobody hands it away), only they grant/revoke admin rights
-  SECTIONS.hauptadmin = async el => {
-    const [o, users] = await Promise.all([api("/owner"), api("/users/access")]);
-    const ids = o.owner_ids || [], cands = users.filter(u => !u.is_managed && !ids.includes(u.id) && !u.is_guest);
-    el.innerHTML = `<p class="hint">Hauptadmins betreiben diesen Laterna-Server. Nur sie vergeben und entziehen Admin-Rechte und können die Rolle weiteren Konten zusätzlich erteilen – wer sie erteilt, behält sie. Wer einen eigenen Haushalt führt, ist automatisch Admin dieses Haushalts: Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und die Statistik seines Haushalts, aber nichts vom Server.</p>
-      <table style="margin:1em 0"><tr><th>👑 Hauptadmins</th><th></th></tr>${(o.owners || []).map(w => `<tr><td>${esc(w.name)}${w.id === LATERNA.user.id ? " (du)" : ""}</td>
-        <td>${o.you && ids.length > 1 ? `<button data-ownrev="${w.id}" data-oname="${esc(w.name)}">Rolle entziehen</button>` : ""}</td></tr>`).join("")}</table>
-      ${o.you ? (cands.length ? `<div class="frow-inline"><label for="ownto">Zusätzlich erteilen an</label><select id="ownto">${cands.map(u => `<option value="${u.id}">${esc(u.display_name)}${u.household_name && u.household !== "main" ? " · " + esc(u.household_name) : ""}</option>`).join("")}</select><button class="primary" id="ownbtn">Erteilen</button></div>
-        <p class="hint">Das Konto wird Admin von Laterna Home (seine Profile ziehen mit um). Es muss immer mindestens einen Hauptadmin geben; wem die Rolle entzogen wird, der bleibt Admin.</p>` : `<p class="hint">Es gibt kein weiteres Konto mit eigener Anmeldung.</p>`)
-        : `<p class="hint">Nur ein Hauptadmin kann diese Rolle erteilen.</p>`}`;
-    const b = $("#ownbtn", el);
-    if (b) b.onclick = async () => {
-      const sel = $("#ownto", el), name = sel.options[sel.selectedIndex].textContent;
-      if (!confirm(`${name} zusätzlich die Rolle Hauptadmin erteilen? ${name} bekommt damit volle Rechte am Server.`)) return;
-      try { await api("/owner", {method: "POST", body: {user_id: +sel.value}}); toast("Hauptadmin erteilt"); SECTIONS.hauptadmin(el); } catch (e) { alert(e.message); }
-    };
-    el.querySelectorAll("[data-ownrev]").forEach(x => x.onclick = async () => {
-      if (!confirm(`${x.dataset.oname} die Rolle Hauptadmin entziehen? Das Konto bleibt Admin.`)) return;
-      try { await api(`/owner/${x.dataset.ownrev}`, {method: "DELETE"}); toast("Rolle entzogen"); if (+x.dataset.ownrev === LATERNA.user.id) location.reload(); else SECTIONS.hauptadmin(el); } catch (e) { alert(e.message); }
-    });
   };
 
   SECTIONS.zugriff = async el => {
@@ -1760,22 +1737,35 @@
     // roles (user wish 2026-11-21): Hauptadmin (the host, hands the role on), Admin, Haushalts-Admin (runs an own household)
     const hhOwner = (u, h) => h.key !== "main" && u.id === h.owner_id;
     const role = (u, h) => isOwner(u) ? "👑 Hauptadmin"
-      : u.is_admin ? "👑 Admin" : u.is_guest ? "Gast" : hhOwner(u, h) ? "🛡️ Haushalts-Admin · führt den Haushalt" : u.is_managed ? "Profil" : "Konto";
+      : u.is_admin ? "👑 Admin" : u.is_guest ? "Gast" : hhOwner(u, h) ? "🛡️ führt den Haushalt" : u.hh_admin ? "🛡️ Haushalts-Admin" : u.is_managed ? "Profil" : "Konto";
+    const cb = (attr, id, on, dis, title, label) => `<label style="margin:0;color:inherit;display:block;white-space:nowrap"${title ? ` title="${title}"` : ""}><input type="checkbox" ${attr}="${id}" ${on ? "checked" : ""} ${dis ? "disabled" : ""} style="min-width:0;width:auto"> ${label}</label>`;
+    // role column (user wish 2026-11-21): Hauptadmin + Admin for accounts, Haushalts-Admin for members of other households
+    const roleCol = (u, h) => {
+      if (u.is_guest) return "<span class='muted'>Gast</span>";
+      let out = "";
+      if (!u.is_managed) {
+        out += cb("data-owner", u.id, isOwner(u), !iAmOwner || u.id === LATERNA.user.id || (isOwner(u) && ownerIds.length < 2),
+          !iAmOwner ? "Nur ein Hauptadmin vergibt diese Rolle" : u.id === LATERNA.user.id ? "Die eigene Rolle kann ein anderer Hauptadmin entziehen" : "Hauptadmin: vergibt Admin-Rechte und betreibt den Server", "Hauptadmin");
+        out += cb("data-admin", u.id, u.is_admin, adminLock(u), isOwner(u) ? "Ein Hauptadmin bleibt immer Admin" : !iAmOwner ? "Nur ein Hauptadmin vergibt Admin-Rechte" : "", "Admin");
+      }
+      if (h.key !== "main") out += cb("data-hhadm", u.id, hhOwner(u, h) || u.hh_admin, hhOwner(u, h),
+        hhOwner(u, h) ? "Wer den Haushalt führt, ist immer Haushalts-Admin" : "Verwaltet Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und sieht die Statistik – nur für diesen Haushalt", "Haushalts-Admin");
+      return out || "<span class='muted'>Profil</span>";
+    };
     // only the Hauptadmin grants or revokes admin rights, and the Hauptadmin cannot be demoted
     const adminLock = u => u.id === LATERNA.user.id || isOwner(u) || !iAmOwner;
     const userRow = (u, h) => `<tr><td style="padding-left:1.2em"><div class="ucell"><button class="uavbtn" data-setav="${u.id}" title="Profilbild geben oder ändern">${avatarHtml({name: u.display_name, avatar_url: u.avatar_url})}</button><span data-name="${u.id}">${esc(u.is_managed ? u.display_name : u.username)}</span><button class="iconbtn" data-rename="${u.id}" title="Umbenennen">${ICON.pencil}</button></div><span class="hint">${role(u, h)}</span></td>
         <td>${u.is_managed ? "<span class='muted'>–</span>" : `<input data-mail="${u.id}" value="${esc(u.email || "")}" style="min-width:200px">`}</td>
-        <td>${u.is_managed ? "<span class='muted'>Profil</span>" : `<label style="margin:0;color:inherit"><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? "checked" : ""} ${adminLock(u) ? `disabled title="${isOwner(u) ? "Ein Hauptadmin bleibt immer Admin" : !iAmOwner ? "Nur der Hauptadmin vergibt Admin-Rechte" : ""}"` : ""} style="min-width:0;width:auto"> Admin</label>${!u.is_admin && hhOwner(u, h) ? `<br><span class="hint" title="Verwaltet Mitglieder & Profile, Zugriff & Altersfreigaben, Geräte & Fernseher, Bildschirmschoner und sieht die Statistik – nur für den eigenen Haushalt">Haushalts-Admin</span>` : ""}`}</td>
+        <td>${roleCol(u, h)}</td>
         <td>${[u.totp_enabled ? "2FA" : "", u.must_change_password ? "muss Passwort ändern" : "", u.allowed_libraries ? "eingeschränkt" : "", u.history_visibility === "users" ? "teilt Verlauf" : ""].filter(Boolean).join(" · ") || "<span class='muted'>–</span>"}</td>
         <td class="uacts">${u.is_admin ? "" : `<button data-acc="${u.id}">Zugriff</button>`} ${u.is_admin || u.is_guest ? "" : `<button data-move="${u.id}" title="In einen anderen oder einen neuen eigenen Haushalt verschieben – alle Daten bleiben">⇄ Haushalt</button>`} ${u.is_managed ? (u.is_guest ? "" : `<button data-apppw="${u.id}" data-pname="${esc(u.display_name)}" title="Passwort, mit dem sich dieses Profil bei Seerr anmeldet">Seerr-Passwort${u.has_app_password ? " ✓" : ""}</button>`) : `<button data-invite="${u.id}" ${u.email && st.mail_configured ? "" : "disabled"}>Zugangsdaten mailen</button> <button data-pw="${u.id}">Passwort</button>`}
-        ${u.is_admin && !u.is_managed && !isOwner(u) && iAmOwner ? `<button data-owngrant="${u.id}" data-oname="${esc(u.display_name)}" title="Zusätzlich die Rolle Hauptadmin erteilen">👑 Hauptadmin</button>` : ""}
         ${u.id !== LATERNA.user.id && !isOwner(u) ? `<button class="danger" data-del="${u.id}" title="Benutzer löschen">✕</button>` : ""}</td></tr>`;
     const hhHead = h => `<tr class="hhhead"><td colspan="5"><span class="hhname">${h.key === "main" ? "🏠" : "👤"} <b data-hhname="${esc(h.key)}">${esc(h.name)}</b></span> <button class="iconbtn" data-hhrename="${esc(h.key)}" title="Haushalt umbenennen">${ICON.pencil}</button>
         <span class="hint hhsub">${h.key === "main" ? "Haushalt des Servers, geführt von den Admins" : "geführt von " + esc(h.owner_name || "?") + " (Haushalts-Admin)"}${h.custom_name && h.key !== "main" ? "" : ""} · ${h.members.length} ${h.members.length === 1 ? "Mitglied" : "Mitglieder"}</span></td></tr>`;
     el.innerHTML = `<div class="row"><input id="nu" placeholder="Benutzername" style="min-width:160px"><input id="nm" type="email" placeholder="E-Mail" style="min-width:220px"><input id="np" type="password" placeholder="Passwort (leer = generieren)" autocomplete="new-password">
       <label style="margin:0;color:inherit"><input type="checkbox" id="na" style="min-width:0;width:auto"> Admin</label><label style="margin:0;color:inherit"><input type="checkbox" id="ns" style="min-width:0;width:auto" ${st.mail_configured ? "checked" : "disabled"}> Zugangsdaten per Mail</label>
       <button class="primary" id="adduser">Anlegen</button></div>
-      <p class="hint">👑 Hauptadmin: <b>${esc(own.owner_name || "–")}</b> – nur Hauptadmins vergeben Admin-Rechte und können die Rolle weiteren Admins zusätzlich erteilen (Einstellungen › Hauptadmin). 🛡️ Wer einen eigenen Haushalt führt, ist automatisch Haushalts-Admin: Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und Statistik, jeweils nur für den eigenen Haushalt.</p>
+      <p class="hint">👑 <b>Hauptadmin</b> (mehrere möglich): vergibt Admin-Rechte und betreibt den Server; die Rolle wird per Haken zusätzlich erteilt. 🛡️ <b>Haushalts-Admin</b> (mehrere pro Haushalt möglich, wer den Haushalt führt, ist es immer): Mitglieder &amp; Profile, Zugriff &amp; Altersfreigaben, Geräte &amp; Fernseher, Bildschirmschoner und Statistik, jeweils nur für den eigenen Haushalt.</p>
       <p class="hint">Neue Konten ohne Admin-Rechte bekommen einen eigenen Haushalt. Mit „⇄ Haushalt“ verschiebst du Konten und Profile zwischen den Haushalten oder in einen neuen eigenen – Verlauf, Fortschritt, Bewertungen, Merkliste und Profilbild bleiben erhalten.</p>
       <div class="tablewrap"><table class="usertable"><tr><th>Benutzer</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th></th></tr>${hhs.map(h => hhHead(h) + h.members.map(id => byId[id]).filter(Boolean)
         .sort((a, b) => b.is_admin - a.is_admin || (b.id === h.owner_id) - (a.id === h.owner_id) || a.is_managed - b.is_managed || a.display_name.localeCompare(b.display_name)).map(u => userRow(u, h)).join("")).join("")}</table></div>
@@ -1819,10 +1809,12 @@
     el.querySelectorAll("[data-mail]").forEach(i => i.onchange = async () => { try { await api(`/users/${i.dataset.mail}`, {method: "PUT", body: {email: i.value}}); i.style.borderColor = "#5ec269"; } catch (e) { alert(e.message); } });
     el.querySelectorAll("[data-admin]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.admin}`, {method: "PUT", body: {is_admin: c.checked}}); } catch (e) { alert(e.message); c.checked = !c.checked; } });
     el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.benutzer(el)));
-    el.querySelectorAll("[data-owngrant]").forEach(b => b.onclick = async () => {
-      if (!confirm(`${b.dataset.oname} zusätzlich die Rolle Hauptadmin erteilen? Du bleibst Hauptadmin.`)) return;
-      try { await api("/owner", {method: "POST", body: {user_id: +b.dataset.owngrant}}); toast("Hauptadmin erteilt"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); }
+    el.querySelectorAll("[data-owner]").forEach(c => c.onchange = async () => {
+      const u = byId[+c.dataset.owner], n = u.display_name;
+      if (!confirm(c.checked ? `${n} zusätzlich zum Hauptadmin machen? ${n} wird Admin von Laterna Home und bekommt volle Rechte am Server.` : `${n} die Rolle Hauptadmin entziehen? ${n} bleibt Admin.`)) { c.checked = !c.checked; return; }
+      try { await api(c.checked ? "/owner" : `/owner/${u.id}`, c.checked ? {method: "POST", body: {user_id: u.id}} : {method: "DELETE"}); toast(c.checked ? "Hauptadmin erteilt" : "Rolle Hauptadmin entzogen"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); c.checked = !c.checked; }
     });
+    el.querySelectorAll("[data-hhadm]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.hhadm}/hh-admin`, {method: "PUT", body: {on: c.checked}}); toast(c.checked ? "Haushalts-Admin ernannt" : "Haushalts-Admin entzogen"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); c.checked = !c.checked; } });
     el.querySelectorAll("[data-invite]").forEach(b => b.onclick = async () => { if (!confirm("Neues Passwort erzeugen und per Mail schicken?")) return; try { await api(`/users/${b.dataset.invite}/invite`, {method: "POST"}); toast("Mail gesendet"); } catch (e) { alert(e.message); } });
     el.querySelectorAll("[data-apppw]").forEach(b => b.onclick = async () => {
       const pw = prompt(`Seerr-Passwort für „${b.dataset.pname}“ (Anmeldung bei Seerr unter „Mit Jellyfin anmelden“ mit Benutzername „${b.dataset.pname}“).\nLeer = Passwort entfernen:`);
