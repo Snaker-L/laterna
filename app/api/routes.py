@@ -1813,8 +1813,11 @@ def api_hls_playlist(item_id: int, request: Request, start: float = 0.0, quality
     _check_access(user, item)
     if not session:
         raise HTTPException(400, "session fehlt")
-    run = hls.start(item, user, max(0.0, start), quality if quality in config.QUALITY_PROFILES else "1080p", audio, subtitle, burn, session, allow_copy=copy, tv=tv)
     token = request.query_params.get("token") or request.headers.get("x-laterna-token")
+    tok = token or request.cookies.get(auth.COOKIE_NAME)
+    row = db.q1("SELECT tv_stereo FROM sessions WHERE token = ?", (tok,)) if tv and tok else None
+    run = hls.start(item, user, max(0.0, start), quality if quality in config.QUALITY_PROFILES else "1080p", audio, subtitle, burn, session,
+                    allow_copy=copy, tv=tv, tv_stereo=bool(row and row["tv_stereo"]))
     return Response(hls.playlist(run, str(request.base_url).rstrip("/"), token), media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-store"})
 

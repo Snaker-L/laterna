@@ -90,21 +90,21 @@ _start_locks: dict[str, threading.Lock] = {}
 
 
 def start(item: dict, user: dict, start_at: float, quality: str, audio_index: int | None, subtitle_index: int | None,
-          burn: bool, session: str, allow_copy: bool = True, tv: bool = False) -> Run:
+          burn: bool, session: str, allow_copy: bool = True, tv: bool = False, tv_stereo: bool = False) -> Run:
     """The TV asks for the playlist two or three times in a row: one start at a time per session, the later requests
     then get the run the first one created (before, parallel starts killed each other's ffmpeg -> HTTP 500)."""
     with _lock:
         sl = _start_locks.setdefault(_safe(session), threading.Lock())
     with sl:
-        return _start(item, user, start_at, quality, audio_index, subtitle_index, burn, session, allow_copy, tv)
+        return _start(item, user, start_at, quality, audio_index, subtitle_index, burn, session, allow_copy, tv, tv_stereo)
 
 
 def _start(item: dict, user: dict, start_at: float, quality: str, audio_index: int | None, subtitle_index: int | None,
-           burn: bool, session: str, allow_copy: bool = True, tv: bool = False) -> Run:
+           burn: bool, session: str, allow_copy: bool = True, tv: bool = False, tv_stereo: bool = False) -> Run:
     """(Re)start the run for this session at `start_at`. The TV player fetches the playlist several times in a row
     (probing, then parsing): the same request within a short time gets the run that is already producing."""
     _purge()
-    key = (item["id"], round(start_at, 1), quality, audio_index, subtitle_index, bool(burn), bool(allow_copy), bool(tv))
+    key = (item["id"], round(start_at, 1), quality, audio_index, subtitle_index, bool(burn), bool(allow_copy), bool(tv), bool(tv_stereo))
     with _lock:
         cur = _runs.get(_safe(session))
     if cur and cur.key == key and time.time() - cur.last < 120 and (cur.proc.poll() is None or any(cur.dir.glob("seg?????.ts"))):
@@ -124,7 +124,7 @@ def _start(item: dict, user: dict, start_at: float, quality: str, audio_index: i
     for attempt in attempts:
         cmd = ffmpeg.build_transcode_command(item["path"], media, start_at, quality, audio_index, subtitle_index, burn, attempt,
                                              item.get("bitrate"), allow_copy=allow_copy,
-                                             copy_codecs=("h264", "hevc") if tv else ("h264",), tv_audio=tv)
+                                             copy_codecs=("h264", "hevc") if tv else ("h264",), tv_audio=tv, tv_stereo=tv_stereo)
         cmd = cmd[:cmd.index("-f")]  # drop the fragmented-MP4 output
         copy = cmd[cmd.index("-c:v") + 1] == "copy"
         cut = None  # copied video: start exactly at a keyframe and list the segments with their real lengths
