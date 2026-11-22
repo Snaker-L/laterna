@@ -1307,7 +1307,7 @@
           : !inst ? `<span class="muted">Noch nicht installiert: Helfer starten.</span>`
           : outdated ? `<span class="warn">Update verfügbar: ${esc(inst.version)} → ${esc(st.version)}. Zum Aktualisieren den Helfer erneut starten.</span>` : `<span class="ok">Laterna ${esc(inst.shell === st.shell ? st.version : inst.version)} ist aktuell</span>`;
       return `<div class="tvcard"><div class="tvcardhead">${IC.tv}<div style="flex:1"><b>${esc(t.label || tvName(t))}</b> <button class="linkbtn" data-label="${esc(t.ip)}" data-cur="${esc(t.label || "")}" title="Namen vergeben, z. B. Wohnzimmer">✎ Name</button><br>
-          <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}über den Helfer auf deinem PC · Tizen ${esc(t.platform_version || "?")}</span></div></div>
+          <span class="hint">${t.label ? esc(tvName(t)) + " · " : ""}${t.ip ? `<span title="Interne IP des Fernsehers in seinem Netzwerk">🏠 ${esc(t.ip)}</span> · ` : ""}über den Helfer auf deinem PC · Tizen ${esc(t.platform_version || "?")}</span></div></div>
           <p>${rstate}</p>${errBox}<div class="row">${!admin() ? `<span class="hint">Installieren und Aktualisieren übernimmt der Administrator.</span>` : ""}<button ${admin() ? "" : "hidden"} class="${!inst || outdated ? "primary" : ""}" data-helper="1">${!inst ? "Mit Helfer installieren" : outdated ? "Mit Helfer aktualisieren" : "Mit Helfer neu installieren"}</button>
           ${t.can_remove ? `<button class="danger" data-rmtv="${esc(t.ip)}" title="Fernseher aus Laterna entfernen (die App am Fernseher bleibt)">Aus Laterna entfernen</button>` : ""}</div></div>`;
       }
