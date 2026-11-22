@@ -1648,12 +1648,14 @@
           oncurrentplaytime: function (ms) { if (!P.firstTick) { P.firstTick = true; dlog("Bild läuft nach " + (Date.now() - P.t0) + " ms (" + P.mode + ")"); if (P.mode === "direct") { P.directOk = true; applyTracks("playing"); } } tick(P.offset + ms / 1000); },
           onstreamcompleted: function () { finished(); },
           onerror: function (e) { failed(String(e)); },
+          onevent: function (t, d) { if ((P.evn = (P.evn || 0) + 1) <= 8) dlog("Player-Ereignis " + t + (d ? ": " + String(d).slice(0, 120) : "")); },
           onsubtitlechange: function (d, text) { var t = String(text || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""); $("sub").textContent = t; setTimeout(function () { if ($("sub") && $("sub").textContent === t) $("sub").textContent = ""; }, d || 4000); }
         });
         av.prepareAsync(function () {
           dlog("Player bereit nach " + (Date.now() - P.t0) + " ms (" + P.mode + ", ab " + Math.round(start) + " s)");
           try { var d = av.getDuration(); if (d > 0 && P.mode === "direct") { P.duration = d / 1000; showPos(P.pos); } } catch (e) {}
           try { P.tracks = av.getTotalTrackInfo() || []; } catch (e) { P.tracks = []; }
+          audioDiag("bereit");
           if (P.mode === "direct") applyTracks();
           var go = function () {
             if (!P || P.started === start) return; P.started = start;
@@ -1690,6 +1692,25 @@
     v.ontimeupdate = function () { tick(P.offset + v.currentTime); };
     v.onended = finished; v.onerror = function () { failed("video " + (v.error && v.error.code)); };
     v.play();
+  }
+  // what the TV knows about sound (once per title and start): basis for choosing Dolby or stereo automatically
+  function audioDiag(stage) {
+    if (!P || (P.adiag = (P.adiag || 0) + 1) > 2) return;
+    var out = [stage, P.mode];
+    try {
+      var at = (P.tracks || []).filter(function (t) { return t.type === "AUDIO"; }).map(function (t) { return String(t.extra_info || "").replace(/\s+/g, "").slice(0, 90); });
+      out.push("Spuren " + at.length + " " + at.join(" | "));
+    } catch (e) { out.push("Spuren ?"); }
+    try { var cs = av.getCurrentStreamInfo() || []; out.push("aktiv " + cs.filter(function (t) { return t.type === "AUDIO"; }).map(function (t) { return String(t.extra_info || "").replace(/\s+/g, "").slice(0, 90); }).join(" | ")); } catch (e) { out.push("aktiv ? " + e); }
+    try {
+      var MS = window.MediaSource;
+      out.push("MSE " + ["ec-3", "ac-3", "mp4a.40.2"].map(function (c) { return c + "=" + (MS && MS.isTypeSupported ? (MS.isTypeSupported('audio/mp4; codecs="' + c + '"') ? 1 : 0) : "?"); }).join(","));
+    } catch (e) { out.push("MSE ?"); }
+    try { out.push("Ausgang " + tizen.tvaudiocontrol.getOutputMode()); } catch (e) { out.push("Ausgang ?"); }
+    try { out.push("Lautst " + tizen.tvaudiocontrol.getVolume() + (tizen.tvaudiocontrol.isMute() ? " stumm" : "")); } catch (e) {}
+    try { if (webapis.avinfo) out.push("avinfo DD-Komp " + webapis.avinfo.getDolbyDigitalCompMode()); } catch (e) {}
+    dlog("Ton-Diagnose: " + out.join(" · "));
+    if (stage === "bereit") setTimeout(function () { if (P && av) { try { P.tracks = av.getTotalTrackInfo() || P.tracks; } catch (e) {} audioDiag("nach 6 s, Status " + (function () { try { return av.getState(); } catch (e) { return "?"; } })()); } }, 6000);
   }
   function failed(why) {
     if (!P) return;
@@ -1832,7 +1853,7 @@
       setTimeout(poll, 100);
     })();
   }
-  function dlog(msg) { try { api("POST", "/tv/log", {msg: String(msg).slice(0, 300)}, null); } catch (e) {} }
+  function dlog(msg) { try { api("POST", "/tv/log", {msg: String(msg).slice(0, 700)}, null); } catch (e) {} }
 
   // left/right: the video stops, a strip of thumbnails shows where the jump goes; quick presses jump further
   var STEPS = [10, 10, 30, 30, 60, 60, 120, 300];
