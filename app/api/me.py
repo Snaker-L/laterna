@@ -1318,6 +1318,12 @@ def api_dashboard(days: int = 14, user: dict = Depends(auth.household_admin)):
                      WHERE p.started_at > ?{uf} ORDER BY p.started_at DESC LIMIT ?""", (start, *ua, 2000 if all_time else 300))
     methods = db.q(f"SELECT p.method, COUNT(*) AS n FROM plays p WHERE p.started_at > ?{uf} GROUP BY p.method", (start, *ua))
     sessions = [s for s in streaming.active_sessions() if ids is None or s.get("user_id") in ids]
+    for s in sessions:  # length and series/episode for the progress bar of "Wird abgespielt"
+        r = db.q1("""SELECT i.type, i.duration, i.season_number AS s, i.episode_number AS e, sh.title AS show FROM items i
+                     LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
+                     WHERE i.id = ?""", (s["item_id"],))
+        if r:
+            s.update(type=r["type"], duration=r["duration"], show=r["show"], season=r["s"], episode=r["e"])
     scan = __import__("app.scanner", fromlist=["x"]).scan_state if ids is None else {"running": False}
     return {"days": days, "all": all_time, "bucket": bucket, "first": first, "sessions": sessions, "scan": scan, "per_day": per_day, "top_items": top_items,
             "top_users": top_users, "methods": methods, "recent": recent, "scoped": ids is not None,
