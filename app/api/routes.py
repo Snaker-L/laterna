@@ -1806,18 +1806,17 @@ def api_stream(item_id: int, request: Request, method: str = "auto", quality: st
 @router.get("/items/{item_id}/hls.m3u8", include_in_schema=False)
 def api_hls_playlist(item_id: int, request: Request, start: float = 0.0, quality: str = "1080p", audio: int | None = None,
                      subtitle: int | None = None, burn: bool = False, session: str | None = None, copy: bool = True,
-                     tv: bool = False, user: dict = Depends(auth.current_user)):
+                     tv: bool = False, stereo: bool = False, user: dict = Depends(auth.current_user)):
+    """stereo=1: the TV player found no sound track in the copied Dolby audio (TV app checks every start) -> AAC stereo."""
     item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
     if not item or not item["path"]:
         raise HTTPException(404, "Kein abspielbares Element")
     _check_access(user, item)
     if not session:
         raise HTTPException(400, "session fehlt")
-    token = request.query_params.get("token") or request.headers.get("x-laterna-token")
-    tok = token or request.cookies.get(auth.COOKIE_NAME)
-    row = db.q1("SELECT tv_stereo FROM sessions WHERE token = ?", (tok,)) if tv and tok else None
     run = hls.start(item, user, max(0.0, start), quality if quality in config.QUALITY_PROFILES else "1080p", audio, subtitle, burn, session,
-                    allow_copy=copy, tv=tv, tv_stereo=bool(row and row["tv_stereo"]))
+                    allow_copy=copy, tv=tv, tv_stereo=tv and stereo)
+    token = request.query_params.get("token") or request.headers.get("x-laterna-token")
     return Response(hls.playlist(run, str(request.base_url).rstrip("/"), token), media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-store"})
 

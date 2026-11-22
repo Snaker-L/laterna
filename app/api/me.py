@@ -424,7 +424,7 @@ def _device_name(ua: str | None) -> str:
 def _sessions(user_ids: list[int]) -> list[dict]:
     if not user_ids:
         return []
-    return db.q(f"""SELECT s.token, s.user_id, s.created_at, s.last_seen, s.user_agent, s.ip, s.label, s.client_ip, s.client_internal_ip, s.tv_stereo, u.username, u.full_name, u.is_managed
+    return db.q(f"""SELECT s.token, s.user_id, s.created_at, s.last_seen, s.user_agent, s.ip, s.label, s.client_ip, s.client_internal_ip, u.username, u.full_name, u.is_managed
                     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.user_id IN ({','.join('?' * len(user_ids))}) AND s.expires_at > ?
                     ORDER BY s.last_seen DESC""", (*user_ids, db.now()))
 
@@ -529,7 +529,7 @@ def _device(r: dict, current: str | None, tv_labels: dict | None = None,
     return {"id": auth.session_id(r["token"]), "name": _device_name(r["user_agent"]), "label": label, "ip": r["ip"], "created_at": r["created_at"],
             "last_seen": r["last_seen"], "current": auth.session_id(r["token"]) == current, "user_id": r["user_id"],
             "user": r["full_name"] or r["username"], "profile": bool(r["is_managed"]),
-            "app_version": version, "latest_version": newest, "update_status": status, "ip_scope": _ip_scope(r["ip"]), "client_ip": r.get("client_ip"), "client_ip_scope": _ip_scope(r.get("client_ip")), "client_internal_ip": r.get("client_internal_ip"), "tv_stereo": bool(r.get("tv_stereo")), "watching": (watching or {}).get(auth.session_id(r["token"]))}
+            "app_version": version, "latest_version": newest, "update_status": status, "ip_scope": _ip_scope(r["ip"]), "client_ip": r.get("client_ip"), "client_ip_scope": _ip_scope(r.get("client_ip")), "client_internal_ip": r.get("client_internal_ip"), "watching": (watching or {}).get(auth.session_id(r["token"]))}
 
 
 def _my_device_users(user: dict) -> list[int]:
@@ -613,30 +613,6 @@ def api_admin_device_rename(device_id: str, body: DeviceLabel, user: dict = Depe
     _rename(device_id, _scoped_user_ids(user), body.label)
     return {"ok": True}
 
-
-class DeviceAudio(BaseModel):
-    stereo: bool
-
-
-def _set_audio(device_id: str, user_ids: list[int], stereo: bool) -> None:
-    for r in _sessions(user_ids):
-        if auth.session_id(r["token"]) == device_id:
-            db.ex("UPDATE sessions SET tv_stereo = ? WHERE token = ?", (1 if stereo else 0, r["token"]))
-            return
-    raise HTTPException(404, "Gerät nicht gefunden")
-
-
-@router.patch("/me/devices/{device_id}/audio")
-def api_device_audio(device_id: str, body: DeviceAudio, user: dict = Depends(auth.current_user)):
-    """Fallback for a TV that stays silent with Dolby sound: AC3/E-AC3 (and DTS/TrueHD) become AAC stereo, AAC stays as it is."""
-    _set_audio(device_id, _my_device_users(user), body.stereo)
-    return {"ok": True}
-
-
-@router.patch("/admin/devices/{device_id}/audio")
-def api_admin_device_audio(device_id: str, body: DeviceAudio, user: dict = Depends(auth.household_admin)):
-    _set_audio(device_id, _scoped_user_ids(user), body.stereo)
-    return {"ok": True}
 
 
 @router.delete("/me/devices/{device_id}")
@@ -1159,7 +1135,7 @@ def api_home_switch(body: SwitchBody, request: Request, response: Response, user
     if target["totp_enabled"] and target["id"] != user["id"] and not user["is_admin"]:
         raise HTTPException(400, "Dieser Benutzer nutzt Zwei-Faktor-Anmeldung, bitte normal anmelden")
     old = request.headers.get("x-laterna-token") or request.cookies.get(auth.COOKIE_NAME)
-    old_row = db.q1("SELECT user_agent, label, tv_stereo FROM sessions WHERE token = ?", (old,)) if old else None
+    old_row = db.q1("SELECT user_agent, label FROM sessions WHERE token = ?", (old,)) if old else None
     if old and not body.keep_current:
         auth.delete_session(old)
     token = auth.create_session(target["id"], request)
@@ -1167,8 +1143,6 @@ def api_home_switch(body: SwitchBody, request: Request, response: Response, user
         db.ex("UPDATE sessions SET user_agent = ? WHERE token = ?", (old_row["user_agent"] + (" · Profile verwalten" if body.keep_current else ""), token))
     if old_row and old_row["label"]:  # and keeps the name it was given
         db.ex("UPDATE sessions SET label = ? WHERE token = ?", (old_row["label"], token))
-    if old_row and old_row["tv_stereo"]:  # and its sound fallback
-        db.ex("UPDATE sessions SET tv_stereo = 1 WHERE token = ?", (token,))
     response.set_cookie(auth.COOKIE_NAME, token, max_age=serverconf.session_seconds(), httponly=True, samesite="lax", secure=serverconf.secure_cookie(request))
     via_header = bool(request.headers.get("x-laterna-token"))
     return {"ok": True, "token": token if via_header else None, "user": _public(target)}

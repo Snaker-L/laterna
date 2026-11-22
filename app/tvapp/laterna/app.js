@@ -1374,7 +1374,7 @@
       null, {focus: '[data-c="pp"]'});
     $("screen").style.background = "transparent"; document.body.style.background = "transparent"; document.documentElement.style.background = "transparent";
     // like Plex on this TV: always HLS (video copied, not re-encoded, when the TV can play it) - jumps stay inside the playlist
-    P = {id: args.id, offset: 0, pos: args.t || 0, duration: 0, mode: av ? "hls" : "direct", hlsCopy: true, paused: false, lastReport: 0, tracks: [], next: null, hideTimer: null, ended: false};
+    P = {id: args.id, offset: 0, pos: args.t || 0, duration: 0, mode: av ? "hls" : "direct", hlsCopy: true, stereo: !!window.LAT_NOAUD, paused: false, lastReport: 0, tracks: [], next: null, hideTimer: null, ended: false};
     api("GET", "/items/" + args.id, null, function (err, it) {
       if (err) { toast(err); return back(); }
       P.item = it; P.duration = it.duration || 0;
@@ -1601,7 +1601,7 @@
     var q = "token=" + encodeURIComponent(token) + "&session=" + sessionId;
     if (P.mode === "direct") return SERVER + "/api/items/" + P.id + "/stream?method=direct&" + q;
     if (P.mode === "remux") return SERVER + "/api/items/" + P.id + "/stream?method=remux&start=" + start.toFixed(1) + (P.audio != null ? "&audio=" + P.audio : "") + (P.sub != null ? "&subtitle=" + P.sub : "") + "&" + q + "&r=" + Date.now();
-    if (P.mode === "hls") return SERVER + "/api/items/" + P.id + "/hls.m3u8?start=" + start.toFixed(1) + (P.hlsCopy ? "&quality=original&tv=1" : "&quality=1080p&copy=false&tv=1") + (P.audio != null ? "&audio=" + P.audio : "") + (burnSub() ? "&subtitle=" + P.sub + "&burn=true" : "") + "&" + q + "&r=" + Date.now();
+    if (P.mode === "hls") return SERVER + "/api/items/" + P.id + "/hls.m3u8?start=" + start.toFixed(1) + (P.hlsCopy ? "&quality=original&tv=1" : "&quality=1080p&copy=false&tv=1") + (P.audio != null ? "&audio=" + P.audio : "") + (P.stereo ? "&stereo=1" : "") + (burnSub() ? "&subtitle=" + P.sub + "&burn=true" : "") + "&" + q + "&r=" + Date.now();
     return SERVER + "/api/items/" + P.id + "/stream?method=transcode&quality=1080p&start=" + start.toFixed(1) + (P.audio != null ? "&audio=" + P.audio : "") + (P.sub != null ? "&subtitle=" + P.sub + "&burn=true" : "") + "&" + q;
   }
   function startStream(start) {
@@ -1656,6 +1656,13 @@
           try { var d = av.getDuration(); if (d > 0 && P.mode === "direct") { P.duration = d / 1000; showPos(P.pos); } } catch (e) {}
           try { P.tracks = av.getTotalTrackInfo() || []; } catch (e) { P.tracks = []; }
           audioDiag("bereit");
+          // some Samsungs (e.g. RU7xxx, Tizen 5) find no sound track in the copied Dolby audio and play silently: open the same
+          // spot again with AAC stereo. Checked at every start, so a TV that finds the Dolby track keeps it (soundbar, receiver)
+          if (P.mode === "hls" && !P.stereo && noSoundTrack()) {
+            dlog("Keine Tonspur erkannt – starte mit Stereo-Ton neu");
+            P.stereo = true; window.LAT_NOAUD = true;
+            return startStream(start);
+          }
           if (P.mode === "direct") applyTracks();
           var go = function () {
             if (!P || P.started === start) return; P.started = start;
@@ -1693,13 +1700,20 @@
     v.onended = finished; v.onerror = function () { failed("video " + (v.error && v.error.code)); };
     v.play();
   }
+  function noSoundTrack() {
+    var types = function (l) { return (l || []).map(function (t) { return t.type; }); };
+    var all = types(P.tracks), cur = [];
+    try { cur = types(av.getCurrentStreamInfo()); } catch (e) {}
+    var seen = all.concat(cur);
+    return seen.indexOf("VIDEO") >= 0 && seen.indexOf("AUDIO") < 0;
+  }
   // what the TV knows about sound (once per title and start): basis for choosing Dolby or stereo automatically
   function audioDiag(stage) {
     if (!P || (P.adiag = (P.adiag || 0) + 1) > 2) return;
     var out = [stage, P.mode];
     try {
       var at = (P.tracks || []).filter(function (t) { return t.type === "AUDIO"; }).map(function (t) { return String(t.extra_info || "").replace(/\s+/g, "").slice(0, 90); });
-      out.push("Spuren " + at.length + " " + at.join(" | "));
+      out.push("Spuren " + (P.tracks || []).map(function (t) { return t.type; }).join("+") + " " + at.join(" | "));
     } catch (e) { out.push("Spuren ?"); }
     try { var cs = av.getCurrentStreamInfo() || []; out.push("aktiv " + cs.filter(function (t) { return t.type === "AUDIO"; }).map(function (t) { return String(t.extra_info || "").replace(/\s+/g, "").slice(0, 90); }).join(" | ")); } catch (e) { out.push("aktiv ? " + e); }
     try {
