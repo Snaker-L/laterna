@@ -261,6 +261,7 @@ def build_transcode_command(
     path: str, media: dict, start: float, quality: str, audio_index: int | None,
     subtitle_index: int | None, burn_subtitles: bool, use_hw: str, source_bitrate: int | None,
     allow_copy: bool = True, normalize_downmix: bool = False, copy_codecs: tuple = ("h264",), tv_audio: bool = False,
+    tv_stereo: bool = False,
 ) -> list[str]:
     """Build an ffmpeg command producing fragmented MP4 on stdout."""
     max_h, vbr, abr = config.QUALITY_PROFILES.get(quality, config.QUALITY_PROFILES["720p"])
@@ -380,6 +381,10 @@ def build_transcode_command(
             cmd[vi] = "[v]"
 
     audio = next((s for s in media.get("streams", []) if s["type"] == "audio" and (audio_index is None or s["index"] == audio_index)), None)
+    if tv_audio and tv_stereo and audio and audio.get("codec") != "aac":
+        # sound fallback of this TV (Einstellungen › Geräte): its player stays silent with Dolby sound -> AAC stereo
+        # below; AAC, which it plays, is still copied
+        tv_audio, normalize_downmix = False, True
     if tv_audio and audio and audio.get("codec") in ("aac", "ac3", "eac3"):
         cmd += ["-c:a", "copy"]  # Samsung plays AAC/AC3/E-AC3 (also 5.1) inside HLS/TS as they are
     elif tv_audio and audio and (audio.get("channels") or 2) > 2:

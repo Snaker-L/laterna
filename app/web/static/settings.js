@@ -292,6 +292,7 @@
       <div class="devtitle"><div class="devname"><b title="${esc(d.label || d.name)}">${esc(d.label || d.name)}</b><button class="linkbtn" data-ren="${d.id}" data-cur="${esc(d.label || "")}" data-auto="${esc(d.name)}" title="Gerät benennen">✎</button></div>
         <div class="hint devsub">${d.label ? esc(d.name) + " · " : ""}${d.current ? "<span class='ok'>dieses Gerät</span>" : online ? "<span class='ok'>● aktiv</span>" : d.last_seen ? "zuletzt " + fmtAgo(d.last_seen) : "noch nie aktiv"}</div></div>
       ${admin() ? (d.current ? `<button class="danger devout" data-here="1" title="Von diesem Gerät abmelden" aria-label="Hier abmelden">⏻</button>` : `<button class="danger devout" data-rm="${d.id}" data-name="${esc(d.label || d.name)}" title="Gerät abmelden" aria-label="Abmelden">⏻</button>`) : ""}</div>
+      ${devKind(d) === "tv" && /Samsung/.test(d.name) ? `<label class="devstereo" title="Nur einschalten, wenn dieser Fernseher bei Filmen mit Dolby-Ton (AC3/E-AC3, DTS, TrueHD) stumm bleibt. Dieser Ton wird dann in Stereo umgewandelt; AAC-Ton bleibt unverändert."><input type="checkbox" data-stereo="${d.id}" ${d.tv_stereo ? "checked" : ""}> Ton-Notlösung: Dolby-Ton in Stereo umwandeln</label>` : ""}
       ${d.watching ? `<div class="devwatch"><span class="watchplay">▶</span><div class="watchinfo">${d.watching.kind === "episode"
         ? `${d.watching.show ? `<span>Serie: <b>${esc(d.watching.show)}</b></span>` : ""}${d.watching.episode ? `<span>Folge: <b>${esc(d.watching.episode)}</b></span>` : ""}<span>Name: <b>${esc(d.watching.name)}</b></span>`
         : `<span>${({movie: "Film", other: "Video", video: "Video", track: "Titel", music: "Titel", photo: "Foto"})[d.watching.kind] || "Titel"}: <b>${esc(d.watching.name)}</b></span>`}</div></div>` : ""}
@@ -307,6 +308,9 @@
   const bindDevices = (el, base, reload) => {
     el.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { if (!confirm(`„${b.dataset.name}“ abmelden?`)) return; await api(`${base}/${b.dataset.rm}`, {method: "DELETE"}); reload(); });
     el.querySelectorAll("[data-here]").forEach(b => b.onclick = signOutHere);
+    el.querySelectorAll("[data-stereo]").forEach(c => c.onchange = async () => {
+      try { await api(`${base}/${c.dataset.stereo}/audio`, {method: "PATCH", body: {stereo: c.checked}}); reload(); } catch (e) { c.checked = !c.checked; alert(e.message); }
+    });
     el.querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
       const v = prompt(`Name für dieses Gerät, damit man weiß, wer es verwendet (z. B. „Handy Natascha“). Leer = „${b.dataset.auto}“.`, b.dataset.cur);
       if (v === null) return;

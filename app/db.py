@@ -284,7 +284,8 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
               "home": "INTEGER NOT NULL DEFAULT 0", "allowed_libraries": "TEXT", "max_age": "INTEGER",
               "block_unrated": "INTEGER NOT NULL DEFAULT 0", "home_owner": "INTEGER", "can_upload": "INTEGER NOT NULL DEFAULT 0", "upload_library_id": "INTEGER",
               "app_password_hash": "TEXT", "home_position": "INTEGER"},
-    "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT"},
+    "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT",
+                 "tv_stereo": "INTEGER NOT NULL DEFAULT 0"},  # TV whose player stays silent with Dolby (AC3/E-AC3): convert to AAC stereo
     "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT", "position": "INTEGER"},
     "offline_inventory": {"owners": "TEXT"},
     "households": {"screensaver": "INTEGER"},  # minutes until the screensaver, NULL = default (5), 0 = off

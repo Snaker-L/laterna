@@ -658,6 +658,7 @@ input.secret{-webkit-text-security:disc;text-security:disc;font-family:inherit}
 .devgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.55em;align-items:start;margin:.3em 0 .9em}
 .devcard{background:#ffffff07;border:1px solid #ffffff0d;border-radius:10px;padding:.6em .75em;display:flex;flex-direction:column;gap:.3em;font-size:.9rem}
 .devcard.cur{border-color:var(--accent)}
+.devstereo{display:flex;align-items:center;gap:.45em;font-size:.82rem;color:var(--muted);cursor:pointer}.devstereo input{margin:0;accent-color:var(--accent)}
 .devhead{display:flex;gap:.6em;align-items:flex-start}.devtitle{flex:1;min-width:0;line-height:1.25}.devtitle b{font-size:.95rem}.devtitle .hint{font-size:.8rem}
 .devname{display:flex;align-items:center;gap:.3em;min-width:0}.devname b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.devname .linkbtn{flex:none;padding:0 .2em}
 .devsub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
