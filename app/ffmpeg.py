@@ -382,8 +382,8 @@ def build_transcode_command(
 
     audio = next((s for s in media.get("streams", []) if s["type"] == "audio" and (audio_index is None or s["index"] == audio_index)), None)
     if tv_audio and tv_stereo and audio and audio.get("codec") != "aac":
-        # sound fallback of this TV (Einstellungen › Geräte): its player stays silent with Dolby sound -> AAC stereo
-        # below; AAC, which it plays, is still copied
+        # the TV player found no sound track in the copied Dolby/other audio (TV app asks with stereo=1) -> AAC stereo
+        # below; AAC, which every Samsung finds, is still copied
         tv_audio, normalize_downmix = False, True
     if tv_audio and audio and audio.get("codec") in ("aac", "ac3", "eac3"):
         cmd += ["-c:a", "copy"]  # Samsung plays AAC/AC3/E-AC3 (also 5.1) inside HLS/TS as they are
