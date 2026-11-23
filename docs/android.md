@@ -20,7 +20,19 @@ installiert sie nach Bestätigung selbst.
 **iPhone/iPad:** keine eigene App (bräuchte Mac und Apple-Entwicklerkonto). Laterna in Safari öffnen, Teilen ›
 Zum Home-Bildschirm.
 
-## Für Admins: neu bauen
+## Wie die App auf die Server kommt
+
+Beim Release (Tag `v…`) baut GitHub Actions die APK, signiert sie mit dem Schlüssel aus der geschützten Umgebung `release`
+(Secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASS_B64`, nur für Tags `v*` freigegeben) und legt sie ins Docker-Image
+und ans GitHub-Release. Jeder Server übernimmt sie beim Start nach `<config>/desktop`, wenn sie neuer ist
+(`app/clients.py`). Die installierten Apps melden das Update dann selbst.
+
+Die Release-APK ist für alle Server gleich und bringt keine Server-Adresse mit: Bei einer Neuinstallation fragt die App
+einmal nach der Adresse. Bestehende Installationen behalten ihre Adresse.
+
+Für ein Update `versionName` und `versionCode` in `android/version.properties` erhöhen, sonst bieten die Geräte nichts an.
+
+## Für Admins: von Hand bauen
 
 Quellcode in `android/` (reines Android ohne Gradle/AndroidX). Gebaut wird in `eclipse-temurin:17-jdk` mit
 `android/build.sh`. Die TV-Oberfläche kommt aus `app/tvapp/laterna/` (beim Bauen nach `/project/tvapp` kopiert).

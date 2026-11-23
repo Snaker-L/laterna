@@ -96,6 +96,8 @@ async def lifespan(app: FastAPI):
     hls.reset()
     threading.Thread(target=ffmpeg.detect_hardware, daemon=True, name="laterna-hwdetect").start()
     threading.Thread(target=_scheduler, daemon=True, name="laterna-scheduler").start()
+    from . import clients
+    threading.Thread(target=clients.loop, daemon=True, name="laterna-clients").start()
     threading.Thread(target=metadata.related_backfill, daemon=True, name="laterna-related").start()
     threading.Thread(target=metadata.logo_backfill, daemon=True, name="laterna-logos").start()
     threading.Thread(target=metadata.title_logo_backfill, daemon=True, name="laterna-titlelogos").start()
