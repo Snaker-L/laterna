@@ -24,6 +24,8 @@ CACHE_SECONDS = 600
 _lock = threading.Lock()
 _state: dict = {"at": 0.0, "busy": False, "series": None, "artists": None, "albums": None}
 _show_map: dict[int, int | None] = {}  # Laterna show id -> Sonarr series id (None = keine Entsprechung)
+_ready = threading.Event()  # set once the first load has finished (successfully or not)
+FIRST_WAIT = 1.5  # seconds a page waits for the very first load; then it is shown without triangles (2026-11-23)
 
 
 def sonarr_settings() -> tuple[str, str]:
@@ -55,6 +57,15 @@ def invalidate() -> None:
 
 
 def _refresh() -> None:
+    try:
+        _load()
+    finally:
+        with _lock:
+            _state["busy"] = False
+        _ready.set()
+
+
+def _load() -> None:
     series = artists = albums = None
     if sonarr_configured():
         try:
@@ -74,14 +85,19 @@ def _refresh() -> None:
 
 def _data() -> dict:
     """Aktuelle Listen; ist der Stand älter als CACHE_SECONDS, wird im Hintergrund nachgeladen. Gibt es noch gar
-    keinen Stand (erster Aufruf nach dem Start), wird einmal direkt geladen, sonst fehlen die Dreiecke auf der ersten Seite."""
+    keinen Stand (erster Aufruf nach dem Start), wird ebenfalls im Hintergrund geladen und höchstens FIRST_WAIT Sekunden
+    gewartet: ein langsames Sonarr/Lidarr (Lidarr schickt alle Alben, das dauerte 2026-11-23 über eine Minute) darf die
+    Startseite nie aufhalten. Die Dreiecke fehlen dann nur beim ersten Aufruf."""
     if not _state["at"] and not _state["busy"] and (sonarr_configured() or lidarr.configured()):
         with _lock:
             first = not _state["at"] and not _state["busy"]
             if first:
                 _state["busy"] = True
         if first:
-            _refresh()
+            threading.Thread(target=_refresh, name="completeness", daemon=True).start()
+    if not _state["at"] and _state["busy"] and not _state.get("waited"):
+        _state["waited"] = True  # only the very first caller waits; a page calls annotate() once per row
+        _ready.wait(FIRST_WAIT)
     with _lock:
         if time.time() - _state["at"] > CACHE_SECONDS and not _state["busy"] and (sonarr_configured() or lidarr.configured()):
             _state["busy"] = True

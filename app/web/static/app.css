@@ -113,6 +113,7 @@ th{color:var(--muted);font-weight:500;font-size:.85rem}
 .settings section{background:var(--bg2);border-radius:var(--radius);padding:1em 1.4em;margin-bottom:1.4em}
 .settings label{display:block;margin:.6em 0 .2em;color:var(--muted);font-size:.9rem}
 .settings input,.settings select{min-width:280px}
+.settings input[type=checkbox],.settings input[type=radio]{min-width:0}
 .settings .hint{font-size:.85rem;color:var(--muted)}
 .settings .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 1.5em}
 .settings .cols input,.settings .cols select{min-width:0;width:100%}
@@ -120,6 +121,7 @@ th{color:var(--muted);font-weight:500;font-size:.85rem}
 .modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:50}
 .modal .box{background:var(--bg2);padding:1.4em;border-radius:12px;max-width:720px;width:92%;max-height:85vh;overflow:auto}
 .picker{max-width:760px}.pick-head code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick-head{flex-wrap:nowrap;gap:.5em}.pick-head code{flex:1}.modal .box .pick-head button{flex:none;min-width:2.6em;padding:.4em .7em}
 .pick-list{max-height:48vh;overflow:auto;margin-top:.6em;border:1px solid #ffffff14;border-radius:6px}
 .pick{display:flex;gap:.7em;align-items:center;padding:.5em .7em;border-bottom:1px solid #ffffff10;cursor:pointer}.pick:hover{background:#ffffff0c}
 .pick-ico{width:1.5em;text-align:center}.pick-name{flex:1}.pick-extra{font-size:.85rem;color:var(--muted);text-align:right}
@@ -830,6 +832,7 @@ body:not(.menuopen) .sidebar:not(:hover):not(:focus-within) .sidehead,body:not(.
   .homeuser>*:nth-child(3),.homeuser>*:nth-child(4){grid-column:2}
   .homeuser .hact{grid-column:1/-1;justify-content:flex-start;flex-wrap:wrap;margin-top:.3em}.homeuser .hact button{flex:1}
   .modal .box{width:94%;padding:1.1em;max-height:90vh}.modal .box .row button{flex:1}
+  .modal .box .pick-head button{flex:none}.modal .box #bform .row{flex-wrap:nowrap}.modal .box #bform .row input{min-width:0!important}.modal .box #bform .row button{flex:none}
 }
 
 @media (max-width:700px){
@@ -1049,6 +1052,7 @@ body.playeropen { overflow: hidden; }
 .torow .toname{flex:1;min-width:0}
 .torow .linkbtn[disabled]{opacity:.25}
 .torow .tovis{display:flex;align-items:center;cursor:pointer}.torow .tovis input{width:1.15em;height:1.15em;margin:0}
+.torow .toseason{display:block;margin-top:.15em}
 .torow.off .tologo,.torow.off .toname{opacity:.4}.torow.off .toname{text-decoration:line-through}
 .tolist.rowoff{opacity:.45}
 .tolist:not(:has([draggable])) .torow{cursor:default}
@@ -1159,3 +1163,12 @@ body.playeropen { overflow: hidden; }
 .accbtn:hover{border-color:var(--bg2);background:var(--card)}
 .acctable th .acchead{font-size:inherit;color:inherit;padding:0;text-align:left}
 .evbar{gap:1em}.evbar .evbtns{display:flex;gap:.4em;flex:none;flex-wrap:wrap;justify-content:flex-end}
+/* Einrichtungs-Assistent: Abschnitte aus den Einstellungen und Abschluss-Übersicht */
+.wsettings{margin-top:1em;text-align:left}.wsettings h3{margin-top:1.2em}
+.wsummary{max-width:680px}.wsumtable{width:100%;border-collapse:collapse;margin:.8em 0}.wsumtable th{text-align:left;font-weight:600;padding:.5em 1em .5em 0;vertical-align:top}.wsumtable td{padding:.5em 0;color:var(--muted)}.wsumtable tr+tr{border-top:1px solid #ffffff14}
+@media (max-width:700px){.wsumtable th,.wsumtable td{display:block;padding:.15em 0}.wsumtable tr{display:block;padding:.4em 0}}
+.wscanbar{margin:.4em 0 1.4em;border:1px solid #3a3a3a;border-radius:10px;padding:1em 1.2em;background:#1b1b1b}.wsbtitle{display:block;color:#eee;font-size:1.1rem}.wsbsub{display:block;color:#999;margin:.15em 0 .8em}.wsbtrack{height:8px;border-radius:4px;background:#2c2c2c;overflow:hidden}
+.wsbtrack i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .6s}
+.wscanbar.busy .wsbtrack i{background:repeating-linear-gradient(45deg,var(--accent) 0 10px,var(--accent2) 10px 20px);background-size:28px 28px;animation:wsbmove 1s linear infinite}
+@keyframes wsbmove{to{background-position:28px 0}}
+.wscanbar.done .wsbtrack i{background:#2ecc71}.wscanbar .hint{margin:.4em 0 0}

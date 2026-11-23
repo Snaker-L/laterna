@@ -1,6 +1,7 @@
 # Laufzeitdaten: gehören dem jeweiligen Server, nie ins Repo
 config/
 transcode/
+media/
 *.db
 *.db-*
 *.db.bak*

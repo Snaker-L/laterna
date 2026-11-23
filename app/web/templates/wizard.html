@@ -8,3 +8,4 @@
   <div id="app" class="wizard" data-remote="{{ '1' if remote_access else '0' }}" data-public-url="{{ public_url or '' }}">Lade…</div>
 </div>
 {% endblock %}
+{% block scripts %}{{ super() }}<script src="/static/settings.js?v={{ version }}"></script>{% endblock %}

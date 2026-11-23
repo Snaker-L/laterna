@@ -142,6 +142,39 @@ def path_available(path: str) -> bool:
     return p.is_dir()
 
 
+_reach: dict[str, tuple[float, bool]] = {}
+_reach_busy: set[str] = set()
+REACH_TTL = 60
+
+
+def path_available_cached(path: str) -> bool:
+    """For page views (start page, library list): the last known path_available(), at most REACH_TTL seconds old and
+    refreshed in the background. stat() over SMB made every start page wait while the NAS was busy or asleep
+    (2026-11-23: 19 s during a scan). The scanner keeps using path_available() itself, it must be exact."""
+    hit = _reach.get(path)
+    if hit and time.time() - hit[0] < REACH_TTL:
+        return hit[1]
+    t = None
+    if path not in _reach_busy:
+        _reach_busy.add(path)
+
+        def run():
+            try:
+                _reach[path] = (time.time(), path_available(path))
+            except Exception:  # noqa: BLE001
+                _reach[path] = (time.time(), False)
+            finally:
+                _reach_busy.discard(path)
+        t = threading.Thread(target=run, daemon=True, name="reachable")
+        t.start()
+    if hit:
+        return hit[1]
+    if t:
+        t.join(0.5)  # first look at this path: a quick answer is fine, a hanging NAS is not waited for
+    hit = _reach.get(path)
+    return hit[1] if hit else True
+
+
 # ------------------------------------------------------------------ mount / unmount
 
 def _cred_file(share: dict) -> Path:
@@ -312,6 +345,19 @@ def known_hosts() -> list[str]:
     return [r["host"] for r in db.q("SELECT DISTINCT host FROM shares ORDER BY host")]
 
 
+def _is_default_gateway(ip: str) -> bool:
+    """True when ip is this container's default gateway, i.e. the Docker bridge that forwarded the browser."""
+    try:
+        with open("/proc/net/route") as f:
+            for line in f.readlines()[1:]:
+                p = line.split()
+                if len(p) > 2 and p[1] == "00000000":  # default route; gateway is little-endian hex
+                    return socket.inet_ntoa(int(p[2], 16).to_bytes(4, "little")) == ip
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def candidate_subnets(client_ip: str | None = None) -> list[str]:
     """/24 networks worth scanning: configured ones, those of known shares, and the browser's own network."""
     nets: list[str] = []
@@ -320,6 +366,8 @@ def candidate_subnets(client_ip: str | None = None) -> list[str]:
             nets.append(str(ipaddress.ip_network(raw, strict=False)))
         except ValueError:
             log.warning("LATERNA_SCAN_SUBNETS: ungültig: %s", raw)
+    if client_ip and _is_default_gateway(client_ip):
+        client_ip = None  # browser seen via the Docker bridge (port forwarding): that net has no NAS
     for ip in known_hosts() + ([client_ip] if client_ip else []):
         try:
             addr = ipaddress.ip_address(ip)
@@ -343,18 +391,38 @@ async def _tcp_open(ip: str, port: int, timeout: float, sem: asyncio.Semaphore) 
             return False
 
 
-def _resolve_name(ip: str) -> str:
-    nmb = shutil.which("nmblookup")
-    if nmb:
-        rc, out = _run([nmb, "-A", ip], timeout=4)
-        for line in out.splitlines():
-            m = re.match(r"\s+(\S+)\s+<00>\s+-\s+(?!<GROUP>)", line)
-            if m:
-                return m.group(1)
-    try:
-        return socket.gethostbyaddr(ip)[0].split(".")[0]
-    except OSError:
+def _netbios_name(ip: str, timeout: float = 1.5) -> str:
+    """NetBIOS node status query (UDP 137, like nmblookup -A): the host's unique <00> name."""
+    tid = secrets.randbits(16)
+    # header (1 question) + encoded wildcard name "*" + type NBSTAT (0x21), class IN
+    pkt = (tid.to_bytes(2, "big") + b"\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+           + b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00" + b"\x00\x21\x00\x01")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        try:
+            s.sendto(pkt, (ip, 137))
+            data = s.recv(2048)
+        except OSError:
+            return ""
+    # answer: header(12) + name(34) + type/class/ttl/rdlength(10) -> count byte at 56, then 18-byte entries
+    if len(data) < 57 or data[:2] != pkt[:2]:
         return ""
+    for k in range(data[56]):
+        e = data[57 + 18 * k:57 + 18 * (k + 1)]
+        if len(e) == 18 and e[15] == 0x00 and not e[16] & 0x80:  # suffix <00>, not a group name
+            return e[:15].decode("latin-1").strip()
+    return ""
+
+
+def _resolve_name(ip: str) -> str:
+    """Device name for the network list: reverse DNS (proper casing), else NetBIOS."""
+    try:
+        name = socket.gethostbyaddr(ip)[0].split(".")[0]
+        if name and name != ip:
+            return name
+    except OSError:
+        pass
+    return _netbios_name(ip)
 
 
 async def scan_hosts(subnets: list[str], timeout: float = 0.6) -> list[dict]:

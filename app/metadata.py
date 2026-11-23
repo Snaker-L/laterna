@@ -1271,19 +1271,20 @@ def _refresh_item(item: dict) -> bool:
     return False
 
 
-def refresh_library(lib_id: int, force: bool = False, only_ids: list[int] | None = None) -> int:
+def refresh_library(lib_id: int, force: bool = False, only_ids: list[int] | None = None, progress=None) -> int:
     """only_ids: just these movies/shows (rescan of a single folder) instead of every title still lacking metadata."""
     if not api_key():
         log.info("Kein TMDB API-Key, Metadaten werden übersprungen")
         return 0
     _local.lang = _library_language(lib_id)
     try:
-        return _refresh_library(lib_id, force, only_ids)
+        return _refresh_library(lib_id, force, only_ids, progress)
     finally:
         _local.lang = None
 
 
-def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None) -> int:
+def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None, progress=None) -> int:
+    """progress(done, total): called per title (scan progress bar in the setup wizard)."""
     cond = "" if force else """ AND (metadata_fetched = 0 OR (type = 'show' AND EXISTS (SELECT 1 FROM items e JOIN items se ON se.id = e.parent_id
                                    WHERE se.parent_id = items.id AND e.metadata_fetched = 0 AND e.missing = 0)))"""  # new episodes of known shows
     if only_ids is not None:
@@ -1291,8 +1292,11 @@ def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None
             return 0
         cond += f" AND id IN ({','.join(str(int(i)) for i in only_ids)})"
     done = 0
+    rows = db.q(f"SELECT * FROM items WHERE library_id = ? AND type IN ('movie','show') AND missing = 0{cond}", (lib_id,))
     with _client() as client:
-        for item in db.q(f"SELECT * FROM items WHERE library_id = ? AND type IN ('movie','show') AND missing = 0{cond}", (lib_id,)):
+        for n, item in enumerate(rows):
+            if progress:
+                progress(n, len(rows))
             try:
                 ok = fetch_movie(client, item) if item["type"] == "movie" else fetch_show(client, item)
                 done += int(ok)
@@ -1300,6 +1304,8 @@ def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None
                     db.ex("UPDATE items SET metadata_fetched = 1 WHERE id = ?", (item["id"],))  # avoid retry loop
             except Exception:  # noqa: BLE001
                 log.exception("Metadaten für %s fehlgeschlagen", item["title"])
+    if progress:
+        progress(len(rows), len(rows))
     return done
 
 

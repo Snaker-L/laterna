@@ -14,6 +14,9 @@ log = logging.getLogger("laterna.scanner")
 
 _scan_lock = threading.Lock()
 scan_state = {"running": False, "library": None, "progress": "", "last_error": None, "cancel": False}
+# Fortschritt für den Ladebalken im Einrichtungs-Assistenten: Mediathek lib_index+1 von lib_total, Phase "files"/"metadata",
+# in der Metadaten-Phase done von total Titeln
+_batch = {"index": 0, "total": 1}
 
 
 class ScanCancelled(Exception):
@@ -717,7 +720,8 @@ def scan_library(lib_id: int, refresh_metadata: bool = True) -> dict:
         return {"error": f"Pfad nicht erreichbar: {', '.join(folders)}"}
     if offline:
         log.warning("Bibliothek %s: Ordner nicht erreichbar, werden ausgelassen: %s", lib["name"], ", ".join(offline))
-    scan_state.update({"running": True, "library": lib["name"], "progress": "", "last_error": None, "cancel": False})
+    scan_state.update({"running": True, "library": lib["name"], "progress": "", "last_error": None, "cancel": False,
+                       "lib_index": _batch["index"], "lib_total": _batch["total"], "phase": "files", "done": 0, "total": 0})
     try:
         started = db.now()
         count = SCANNERS[lib["type"]](lib, roots)
@@ -775,8 +779,8 @@ def _after_scan(lib: dict, started: int, count: int, refresh_metadata: bool = Tr
     if new_items:
         webhooks.dispatch("library.new", {"library": {"id": lib["id"], "name": lib["name"], "type": lib["type"]}, "new": new_items})
     if refresh_metadata and lib["type"] in ("movie", "tv", "mixed") and library_options(lib)["agent"] == "tmdb":
-        scan_state["progress"] = "Metadaten"
-        metadata.refresh_library(lib["id"], only_ids=only_ids)
+        scan_state.update({"progress": "Metadaten", "phase": "metadata", "done": 0, "total": 0})
+        metadata.refresh_library(lib["id"], only_ids=only_ids, progress=lambda done, total: scan_state.update({"done": done, "total": total}))
     if lib["type"] in ("tv", "mixed"):
         from . import segments  # intro/credits of new episodes, in the background
         segments.detect_async(lib["id"])
@@ -790,11 +794,10 @@ def scan_all(refresh_metadata: bool = True, scheduled: bool = False) -> list[dic
     if not _scan_lock.acquire(blocking=False):
         return [{"error": "Scan läuft bereits"}]
     try:
-        libs = db.q("SELECT * FROM libraries ORDER BY id")
+        libs = [lib for lib in db.q("SELECT * FROM libraries ORDER BY id") if not (scheduled and not library_options(lib)["auto_scan"])]
         out = []
-        for lib in libs:
-            if scheduled and not library_options(lib)["auto_scan"]:
-                continue
+        for i, lib in enumerate(libs):
+            _batch.update({"index": i, "total": len(libs)})
             r = scan_library(lib["id"], refresh_metadata)
             out.append(r)
             drain_pending()
@@ -802,14 +805,45 @@ def scan_all(refresh_metadata: bool = True, scheduled: bool = False) -> list[dic
                 break
         return out
     finally:
+        _batch.update({"index": 0, "total": 1})
         _scan_lock.release()
 
 
+_queued: set[int] = set()  # single libraries waiting for a running scan
+
+
+def _low_priority() -> None:
+    """Lower the scheduling priority of the calling scan thread (Linux: per thread), so page requests and playback come
+    first while a scan reads a share (2026-11-23: the start page took minutes during a scan). ffprobe runs niced already."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except (AttributeError, OSError):
+        pass
+
+
+def _scan_one(lib_id: int) -> None:
+    """Scans one library; waits for a running scan instead of being dropped (e.g. "Serien" added in the setup wizard
+    while "Filme" is still being read). A full scan holds _scan_lock; anything else running is waited for."""
+    _low_priority()
+    try:
+        with _scan_lock:
+            while scan_state["running"]:
+                time.sleep(1)
+            _queued.discard(lib_id)
+            scan_library(lib_id)
+    finally:
+        _queued.discard(lib_id)
+
+
 def scan_async(lib_id: int | None = None, scheduled: bool = False) -> bool:
+    if lib_id:
+        if lib_id not in _queued:
+            _queued.add(lib_id)
+            threading.Thread(target=_scan_one, args=(lib_id,), daemon=True, name="laterna-scan").start()
+        return True
     if scan_state["running"]:
         return False
-    target = (lambda: scan_library(lib_id)) if lib_id else (lambda: scan_all(scheduled=scheduled))
-    threading.Thread(target=target, daemon=True, name="laterna-scan").start()
+    threading.Thread(target=lambda: (_low_priority(), scan_all(scheduled=scheduled)), daemon=True, name="laterna-scan").start()
     return True
 
 

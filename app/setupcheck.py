@@ -21,6 +21,8 @@ log = logging.getLogger("laterna.setupcheck")
 # GitHub repository "owner/name" whose releases are the updates; LATERNA_UPDATE_REPO overrides it (own fork),
 # LATERNA_UPDATE_REPO= (empty) switches the check off
 UPDATE_REPO = os.environ.get("LATERNA_UPDATE_REPO", "Snaker-L/laterna").strip()
+# Private repository: a GitHub token with read access (fine-grained: Contents read-only) lets the check see its releases
+UPDATE_TOKEN = os.environ.get("LATERNA_UPDATE_TOKEN", "").strip()
 UPDATE_CACHE_SECONDS = 6 * 3600
 _upd_lock = threading.Lock()
 _upd: dict = {"at": 0.0, "data": None}
@@ -98,15 +100,19 @@ def update_info(force: bool = False) -> dict:
         if not force and _upd["data"] and time.time() - _upd["at"] < UPDATE_CACHE_SECONDS:
             return {**_upd["data"], "current": __version__, "newer": _ver(_upd["data"]["latest"] or "") > _ver(__version__)}
         try:
-            req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
-                                         headers={"Accept": "application/vnd.github+json", "User-Agent": "Laterna"})
+            headers = {"Accept": "application/vnd.github+json", "User-Agent": "Laterna"}
+            if UPDATE_TOKEN:
+                headers["Authorization"] = f"Bearer {UPDATE_TOKEN}"
+            req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest", headers=headers)
             with urllib.request.urlopen(req, timeout=10) as r:
                 rel = json.loads(r.read())
             latest = (rel.get("tag_name") or "").lstrip("v") or None
             data = {**base, "latest": latest, "url": rel.get("html_url"), "notes": (rel.get("body") or "")[:4000],
                     "newer": bool(latest) and _ver(latest) > _ver(__version__)}
         except urllib.error.HTTPError as e:
-            data = {**base, "error": "Noch keine veröffentlichte Version auf GitHub" if e.code == 404 else f"GitHub antwortet mit HTTP {e.code}"}
+            data = {**base, "error": ("Noch keine veröffentlichte Version auf GitHub (bei einem privaten Repository: LATERNA_UPDATE_TOKEN setzen)"
+                                      if e.code == 404 else "GitHub lehnt den Token ab (LATERNA_UPDATE_TOKEN prüfen)" if e.code == 401
+                                      else f"GitHub antwortet mit HTTP {e.code}")}
         except Exception as e:  # noqa: BLE001
             log.info("Update-Prüfung fehlgeschlagen: %s", e)
             data = {**base, "error": "GitHub nicht erreichbar"}

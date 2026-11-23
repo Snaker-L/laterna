@@ -1,4 +1,5 @@
 """Laterna application entry point."""
+import gzip
 import ipaddress
 import json
 import logging
@@ -193,6 +194,53 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"],
                    allow_headers=["Content-Type", "X-Laterna-Token", "Range"], expose_headers=["Content-Range", "Content-Length", "X-Laterna-Session"])
 app.add_middleware(ClientAddressMiddleware)
+
+
+class TextGzipMiddleware:
+    """gzip for JSON and text answers only (2026-11-23: the start page is ~490 KB of JSON, a tenth of that gzipped -
+    matters for TVs, phones on mobile data and remote access). Starlette's GZipMiddleware (0.41) would also compress
+    video, audio and range responses, which breaks seeking; anything else passes through untouched."""
+    TYPES = ("application/json", "text/html", "text/css", "text/plain", "text/xml", "application/xml",
+             "application/javascript", "text/javascript", "image/svg+xml", "application/manifest+json")
+
+    def __init__(self, app, minimum_size: int = 1400, level: int = 5) -> None:
+        self.app, self.minimum_size, self.level = app, minimum_size, level
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or b"gzip" not in dict(scope.get("headers") or []).get(b"accept-encoding", b""):
+            return await self.app(scope, receive, send)
+        start, chunks, passthrough = None, [], False
+
+        async def wrapped(msg):
+            nonlocal start, passthrough
+            if msg["type"] == "http.response.start":
+                h = {k.lower(): v for k, v in msg.get("headers") or []}
+                ct = h.get(b"content-type", b"").decode("latin-1").lower()
+                if (msg["status"] != 200 or b"content-encoding" in h or b"content-range" in h
+                        or not ct.startswith(self.TYPES)):
+                    passthrough = True
+                    await send(msg)
+                else:
+                    start = msg
+                return
+            if passthrough or msg["type"] != "http.response.body":
+                await send(msg)
+                return
+            chunks.append(msg.get("body", b""))
+            if msg.get("more_body"):
+                return  # JSON/text answers are small enough to collect
+            body = b"".join(chunks)
+            headers = [(k, v) for k, v in start.get("headers") or [] if k.lower() != b"content-length"]
+            if len(body) >= self.minimum_size:
+                body = gzip.compress(body, self.level)
+                headers += [(b"content-encoding", b"gzip"), (b"vary", b"Accept-Encoding")]
+            await send({**start, "headers": headers + [(b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+
+        await self.app(scope, receive, wrapped)
+
+
+app.add_middleware(TextGzipMiddleware)
 
 
 def base_url(request: Request) -> str:
