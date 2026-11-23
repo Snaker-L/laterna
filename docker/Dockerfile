@@ -24,6 +24,8 @@ RUN pip install -r requirements.txt
 # Whisper "base" model for the language of untagged audio tracks (app/langdetect.py), baked in: no download at runtime
 RUN python -c "from faster_whisper import download_model; download_model('base', output_dir='/opt/whisper/base'); download_model('small', output_dir='/opt/whisper/small')"
 COPY app ./app
+# Android-APK aus dem Release-Workflow (lokal leer); app/clients.py stellt sie bereit
+COPY clients ./clients
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /config /transcode /mnt/shares
 

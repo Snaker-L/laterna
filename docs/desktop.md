@@ -50,7 +50,14 @@ Danach normal anmelden. Die Anmeldung bleibt gespeichert.
 - **Server nicht erreichbar:** Die App zeigt eine Hinweisseite und versucht es alle 30 Sekunden erneut.
 - **Updates:** Beim Start fragt die App den Server nach der aktuellen Version. Ist sie neuer, öffnet *Herunterladen* den Installer im Browser. Einfach drüberinstallieren, Einstellungen und Anmeldung bleiben erhalten.
 
-## Für Admins: neu bauen
+## Wie die App auf die Server kommt
+
+Beim Release (Tag `v…`) baut GitHub Actions alle Installer und hängt sie samt `latest.json` ans GitHub-Release. Jeder
+Server lädt sie beim Start und alle 6 Stunden vom Release seiner eigenen Version nach `<config>/desktop`, wenn die
+Desktop-Version dort neuer ist (`app/clients.py`). Solange das Repository privat ist, braucht das `LATERNA_UPDATE_TOKEN`.
+Für ein Update die Version in `desktop/package.json` erhöhen.
+
+## Für Admins: von Hand bauen
 
 Quellcode in `desktop/` (Electron). Gebaut wird im Container `electronuserland/builder:wine`, der das Verzeichnis
 `<config>/desktop` des Servers als `/out` einbindet und dort die Installer und `latest.json` ablegt:

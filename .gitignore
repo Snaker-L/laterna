@@ -46,3 +46,7 @@ __pycache__/
 docker/multimedia-stack.*
 docker/*.local.yml
 docker/*.local.yaml
+
+# Vom Release-Workflow gefüllt (siehe clients/README.md)
+clients/*
+!clients/README.md

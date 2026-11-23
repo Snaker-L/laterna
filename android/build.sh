@@ -34,6 +34,9 @@ javac -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$JAR" -d $W/classe
 (cd $W/dex && zip -qj ../base.apk classes.dex)
 "$B/zipalign" -p -f 4 $W/base.apk $W/aligned.apk
 
+if [ ! -f /sign/laterna.jks ] && [ -n "${REQUIRE_KEY:-}" ]; then
+  echo "Signierschlüssel fehlt in /sign (REQUIRE_KEY gesetzt), breche ab" >&2; exit 1
+fi
 if [ ! -f /sign/laterna.jks ]; then
   head -c 32 /dev/urandom | base64 | tr -d '/+=' > /sign/pass; chmod 600 /sign/pass
   keytool -genkeypair -keystore /sign/laterna.jks -storepass "$(cat /sign/pass)" -keypass "$(cat /sign/pass)" -alias laterna \

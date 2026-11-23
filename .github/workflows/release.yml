@@ -1,5 +1,7 @@
-# Release: Tag "v0.71.0" pushen (passend zu app/__init__.py) -> fertiges Image für amd64 + arm64 in der
-# GitHub Container Registry: ghcr.io/<besitzer>/laterna:0.71.0 und :latest
+# Release: Tag "v0.71.0" pushen (passend zu app/__init__.py) ->
+#   - Android-APK (signiert mit dem Schlüssel aus der Umgebung "release") und Desktop-Installer (Windows, macOS, Linux)
+#   - fertiges Image für amd64 + arm64: ghcr.io/<besitzer>/laterna:0.71.0 und :latest, die APK ist darin enthalten
+#   - GitHub-Release mit allen App-Dateien; die Server laden die Desktop-Installer von dort selbst nach (app/clients.py)
 name: Release
 on:
   push:
@@ -11,11 +13,12 @@ permissions:
   packages: write
 
 jobs:
-  image:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
       - name: Version prüfen
         id: v
         run: |
@@ -25,6 +28,73 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} passt nicht zu app/__init__.py ($V)"; exit 1
           fi
 
+  android:
+    # Nur bei Tags: die Umgebung "release" gibt den Signierschlüssel ausschließlich an Tags v* heraus
+    if: github.ref_type == 'tag'
+    needs: version
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdk
+          key: android-sdk-34.0.0
+      - name: Signierschlüssel bereitlegen
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASS_B64 }}
+        run: |
+          [ -n "$KS" ] && [ -n "$PW" ] || { echo "Secrets ANDROID_KEYSTORE_B64/ANDROID_KEYSTORE_PASS_B64 fehlen"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sign" "$RUNNER_TEMP/sdk" out
+          printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/sign/laterna.jks"
+          printf '%s' "$PW" | base64 -d > "$RUNNER_TEMP/sign/pass"
+          chmod 600 "$RUNNER_TEMP/sign/"*
+      - name: APK bauen und signieren
+        run: |
+          cp -r app/tvapp/laterna android/tvapp
+          docker run --rm -e REQUIRE_KEY=1 -v "$PWD/android:/project" -v "$PWD/out:/out" \
+            -v "$RUNNER_TEMP/sign:/sign:ro" -v "$RUNNER_TEMP/sdk:/sdk" eclipse-temurin:17-jdk sh /project/build.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/sdk" out
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/sign"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/
+          if-no-files-found: error
+
+  desktop:
+    if: github.ref_type == 'tag'
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Desktop-Installer bauen
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/desktop:/project" -v "$PWD/out:/out" electronuserland/builder:wine sh /project/build.sh
+          sudo chown -R "$(id -u):$(id -g)" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: out/
+          if-no-files-found: error
+
+  image:
+    needs: [version, android]
+    # ohne Tag (workflow_dispatch) wird android übersprungen; das Image entsteht dann ohne APK
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.android.result != 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: APK ins Image legen
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: clients/
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -44,16 +114,27 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ${{ steps.img.outputs.name }}:${{ steps.v.outputs.version }}
+            ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}
             ${{ steps.img.outputs.name }}:latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, android, desktop, image]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets/
+          merge-multiple: true
       - name: GitHub-Release anlegen
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" --title "Laterna ${{ steps.v.outputs.version }}" --generate-notes
+        run: |
+          ls -la assets/
+          gh release create "${GITHUB_REF_NAME}" --title "Laterna ${{ needs.version.outputs.version }}" --generate-notes assets/*
