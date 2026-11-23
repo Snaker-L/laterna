@@ -200,7 +200,7 @@
 
   // ------------------------------------------------------------ Konto
   const SECTIONS = {};
-  const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder",
+  const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder", "dienste",
     "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff"]);
 
   SECTIONS.konto = async el => {
@@ -341,6 +341,7 @@
   // and their order (per profile, all devices, also the TV)
   SECTIONS.senderstudios = async el => {
     const d = await api("/me/tile-order");
+    const fmtDay = iso => new Date(iso + "T12:00:00").toLocaleDateString("de-AT", {day: "numeric", month: "long", year: "numeric"});
     const ROWS = [["net", "Sender", "networks"], ["stud", "Studios", "studios"], ["genre", "Genre", "genres"]];
     let mode = d.mode;
     const order = {}, info = {}, auto = {};  // a name can be both a network and a studio (Nickelodeon) with different counts
@@ -356,7 +357,7 @@
         const t = info[key][n] || {name: n}, off = hidTiles.has(key + ":" + n);
         return `<div class="torow${off ? " off" : ""}" ${man() ? `draggable="true"` : ""} data-i="${i}">${man() ? `<span class="tohandle" title="Ziehen zum Verschieben">⠿</span>` : ""}
           <label class="tovis" title="${off ? "Ausgeblendet – anklicken zum Einblenden" : "Angezeigt – anklicken zum Ausblenden"}"><input type="checkbox" data-vis="${esc(n)}" ${off ? "" : "checked"} ${rowOff ? "disabled" : ""}></label>
-          <span class="tologo">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(n)}</b>`}</span><span class="toname">${esc(n)} <span class="hint">${t.count || 0} Titel${off ? " · ausgeblendet" : ""}</span></span>
+          <span class="tologo">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(n)}</b>`}</span><span class="toname">${esc(n)} <span class="hint">${t.count || 0} Titel${off ? " · ausgeblendet" : ""}</span>${t.season ? `<span class="toseason hint">Nur zur Saison sichtbar: ${esc(t.when)} · ${t.active ? `gerade sichtbar, bis ${fmtDay(t.end)}` : `nächstes Mal ${fmtDay(t.start)} – ${fmtDay(t.end)}`}${t.count ? "" : " · noch keine passenden Titel"}</span>` : ""}</span>
           ${man() ? `<button class="linkbtn" data-mv="-1" ${i ? "" : "disabled"} title="Nach vorne">▲</button><button class="linkbtn" data-mv="1" ${i < names.length - 1 ? "" : "disabled"} title="Nach hinten">▼</button>` : ""}</div>`;
       }).join("") || `<p class="hint">Keine.</p>`}</div>`;
     };
@@ -1058,8 +1059,13 @@
         hint: 'Kostenlos unter <a href="https://www.themoviedb.org/settings/api" target="_blank" style="color:var(--accent)">themoviedb.org › Einstellungen › API</a>. Ohne Key zeigt Laterna Standbilder statt Postern.'},
       {k: "metadata_language", type: "select", label: "Standardsprache der Metadaten", options: [["", "de-DE (Standard)"], ...LANGUAGES]},
     ], {metadata_language: st.metadata_language || ""}, saveSettings, {reload: true});
+    await SECTIONS.dienste(el, st);
+  };
 
-    // ---- Dienste: beliebig viele, auch mehrere vom selben Typ
+  // ---- Dienste: beliebig viele, auch mehrere vom selben Typ (Teil von „Metadaten & Dienste“, auch im Einrichtungs-Assistenten)
+  SECTIONS.dienste = async (el, st) => {
+    st = st || await api("/settings");
+    const svcs = st.services || [], types = st.service_types || {};
     const box = document.createElement("div");
     box.innerHTML = `<h2 class="fhead" style="margin-top:1.6em">Dienste</h2>
       <p class="hint">Optional: Programme, die deine Medien verwalten. Laterna fragt sie per API ab – Adresse mit Port und den API-Key aus dem Dienst (meist <i>Settings › General › API Key</i>). Mehrere vom selben Typ sind möglich (z. B. ein zweites Sonarr für Anime).</p>
@@ -1461,7 +1467,14 @@
       {k: "max_transcodes", type: "select", label: "Maximale gleichzeitige Videotranskodierungen", options: [1, 2, 3, 4, 6, 8, 12, 16].map(n => [String(n), String(n)])},
       {k: "max_background", type: "select", label: "Maximale gleichzeitige Hintergrund-Videotranskodierungen", options: [["1", "1"], ["2", "2"], ["3", "3"]], hint: "Wird nach einem Neustart wirksam."},
     ], {...s.values, max_transcodes: String(s.values.max_transcodes), max_background: String(s.values.max_background)}, async v => { await saveServer({...v, max_transcodes: +v.max_transcodes, max_background: +v.max_background}); if ("hwaccel" in v) setTimeout(() => SECTIONS.transcoder(el), 600); });
-    $("#redetect", el).onclick = async () => { await api("/system/detect-hardware", {method: "POST"}); SECTIONS.transcoder(el); };
+    $("#redetect", el).onclick = async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = "Erkenne …";
+      try {
+        const r = await api("/system/detect-hardware", {method: "POST"});
+        await SECTIONS.transcoder(el);
+        toast(r.selected === "software" ? "Erkennung abgeschlossen: kein nutzbarer Grafikchip, Laterna transcodiert auf der CPU" : `Erkennung abgeschlossen: ${r.selected}`);
+      } catch (err) { b.disabled = false; b.textContent = "Hardware neu erkennen"; alert(err.message); }
+    };
   };
 
   SECTIONS.sprachen = async el => {
@@ -1934,4 +1947,5 @@
     await render(); con.scrollTop = con.scrollHeight;
     timers.push(setInterval(() => $("#lauto", el) && $("#lauto", el).checked && render().catch(() => {}), 3000));
   };
+  window.LaternaSections = SECTIONS;  // der Einrichtungs-Assistent (app.js) zeigt einige Abschnitte direkt an
 })();

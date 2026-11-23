@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -297,7 +298,7 @@ def _library_view(lib: dict) -> dict:
     tops = TOP_TYPES[lib["type"]]
     ph = ",".join("?" * len(tops))
     lib["item_count"] = db.q1(f"SELECT COUNT(*) AS c FROM items WHERE library_id = ? AND type IN ({ph}) AND missing = 0", (lib["id"], *tops))["c"]
-    lib["reachable"] = all(shares.path_available(f) for f in lib["folders"])
+    lib["reachable"] = all(shares.path_available_cached(f) for f in lib["folders"])
     lib["allow_upload"] = bool(lib.get("allow_upload"))
     return lib
 
@@ -2260,9 +2261,30 @@ def api_genres(user: dict = Depends(auth.current_user)):
     return [{"name": g, "count": n} for g, n in _genre_counts(user)]
 
 
-# seasonal "genres" from TMDB keywords (user request 2026-11-16): name -> (keyword ids, first day, last day as (month, day)).
-# Only shown in their season; horror films stay out (Terrifier 3 carries "christmas" too).
-SEASONS = {"Weihnachten": ((207317,), (11, 1), (1, 6))}
+def _easter(year: int) -> date:
+    """Easter Sunday (Gregorian calendar, anonymous algorithm)."""
+    a, (b, c) = year % 19, divmod(year, 100)
+    d, e = divmod(b, 4)
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l_ = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_) // 451
+    month, day = divmod(h + l_ - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+# seasonal "genres" from TMDB keywords (user request 2026-11-16, Ostern/Halloween 2026-11-22): shown only in their window,
+# which may move (Easter). horror=False keeps horror films out (Terrifier 3 carries "christmas" too).
+# window(year) -> (first day, last day); "when" is the text for Einstellungen › Sender, Studios & Genre.
+SEASONS = {
+    "Weihnachten": {"kw": (207317,), "horror": False, "when": "1. November bis 6. Jänner",
+                    "window": lambda y: (date(y, 11, 1), date(y + 1, 1, 6))},
+    "Ostern": {"kw": (9921, 9923, 351806), "horror": False, "when": "zwei Wochen vor Ostern bis Ostermontag",
+               "window": lambda y: (_easter(y) - timedelta(days=14), _easter(y) + timedelta(days=1))},
+    "Halloween": {"kw": (3335, 232795, 318653, 9694), "horror": True, "when": "15. Oktober bis 5. November",
+                  "window": lambda y: (date(y, 10, 15), date(y, 11, 5))},
+}
 # Klassiker, die zur Saison gehoeren, aber das Schlagwort nicht tragen (z. B. Sissi, Feuerzangenbowle) - feste TMDB-Film-IDs
 # (User-Wunsch 2026-11-18: was jedes Jahr zu Weihnachten im Fernsehen laeuft)
 SEASON_EXTRA = {"Weihnachten": {
@@ -2284,36 +2306,55 @@ SEASON_EXTRA = {"Weihnachten": {
     5255,    # Der Polarexpress (2004)
     10719,   # Buddy – Der Weihnachtself (2003)
     34584,   # Die unendliche Geschichte (1984)
+}, "Ostern": {
+    665,     # Ben Hur (1959)
+    6844,    # Die Zehn Gebote (1956)
+    583,     # Das Leben des Brian (1979)
+    50359,   # Hop – Osterhase oder Superstar (2011)
 }}
 
 
-def _in_season(first: tuple[int, int], last: tuple[int, int]) -> bool:
-    today = time.localtime()
-    md = (today.tm_mon, today.tm_mday)
-    return first <= md <= last if first <= last else (md >= first or md <= last)
+def _season_window(name: str, today: date | None = None) -> tuple[date, date, bool]:
+    """The current window of a season (active=True) or else its next one."""
+    today = today or date.today()
+    for y in (today.year - 1, today.year, today.year + 1):
+        first, last = SEASONS[name]["window"](y)
+        if last >= today:
+            return first, last, first <= today
+    raise ValueError(name)
+
+
+def _season_info(name: str) -> dict:
+    first, last, active = _season_window(name)
+    return {"season": True, "when": SEASONS[name]["when"], "active": active, "start": first.isoformat(), "end": last.isoformat()}
 
 
 def _season_items(user: dict, name: str) -> list[dict]:
-    kws = set(SEASONS[name][0])
+    kws, horror_ok = set(SEASONS[name]["kw"]), SEASONS[name]["horror"]
     extra = SEASON_EXTRA.get(name, set())
     out = []
     for it in _label_rows(user, ("movie", "show")):
         rel = (json.loads(it.pop("extra") or "{}").get("rel") or {})
         fixed = it["type"] == "movie" and it.get("tmdb_id") in extra
-        if (fixed or kws & set(rel.get("kw") or [])) and "Horror" not in _genres(it["genres"]):
+        if (fixed or kws & set(rel.get("kw") or [])) and (horror_ok or "Horror" not in _genres(it["genres"])):
             out.append(it)
     return out
 
 
 def _seasons_now(user: dict) -> list[tuple[str, list[dict]]]:
-    return [(n, items) for n, (_, a, b) in SEASONS.items() if _in_season(a, b) and (items := _season_items(user, n))]
+    return [(n, items) for n in SEASONS if _season_window(n)[2] and (items := _season_items(user, n))]
+
+
+def _seasons_all(user: dict) -> list[tuple[str, list[dict]]]:
+    """Every season, also outside its window and without titles: the settings list lets the profile choose in advance."""
+    return [(n, _season_items(user, n)) for n in SEASONS]
 
 
 def _genre_tiles(user: dict, seasons: list | None = None, auto: bool = False) -> list[dict]:
     """Home row "Genre" below "Sender"/"Studios" (user request 2026-11-16): one name tile per genre, the biggest first;
     a seasonal one ("Weihnachten") in front while it is its time."""
     seasons = _seasons_now(user) if seasons is None else seasons
-    t = ([{"name": n, "logo": None, "count": len(items), "season": True} for n, items in seasons]
+    t = ([{"name": n, "logo": None, "count": len(items), **_season_info(n)} for n, items in seasons]
          + [{"name": g, "logo": None, "count": n} for g, n in _genre_counts(user)])
     return t if auto else _ordered(user, t, "genre_order")
 
@@ -2414,9 +2455,10 @@ def api_tile_order(user: dict = Depends(auth.current_user)):
     """Einstellungen › Sender, Studios & Genre: all tiles in the profile's order (also the hidden ones),
     the automatic order and what the profile switched off."""
     p = _prefs(user)
-    return {"mode": p["tile_order"], "networks": _network_tiles(user), "studios": _studio_tiles(user), "genres": _genre_tiles(user),
+    seasons = _seasons_all(user)
+    return {"mode": p["tile_order"], "networks": _network_tiles(user), "studios": _studio_tiles(user), "genres": _genre_tiles(user, seasons),
             "networks_auto": [t["name"] for t in _network_tiles(user, True)], "studios_auto": [t["name"] for t in _studio_tiles(user, True)],
-            "genres_auto": [t["name"] for t in _genre_tiles(user, auto=True)],
+            "genres_auto": [t["name"] for t in _genre_tiles(user, seasons, auto=True)],
             "hidden_rows": p["hidden_rows"], "hidden_tiles": p["hidden_tiles"]}
 
 
@@ -2480,13 +2522,17 @@ def _continue_listening(user: dict, limit: int = 20) -> list[dict]:
     return out
 
 
-_HOME_CACHE: dict[int, tuple[float, str, dict]] = {}
+_HOME_CACHE: dict[int, tuple[float, str, str, dict]] = {}  # user id -> (built at, own stamp, shared stamp, data)
 _HOME_TTL = 300
+_HOME_MIN_REBUILD = 60  # background rebuilds per user at most this often (a running scan changes the library constantly)
+_HOME_WAIT = 0.8  # a request waits this long for a background rebuild before it gets the previous start page
+_HOME_BUSY: set[int] = set()
 
 
-def _home_stamp(user: dict) -> str:
-    """Everything the start page of this user depends on, in a few cheap queries: their progress, watch list and
-    ratings, the library content, the user's own settings (prefs, libraries, age) and the day (daily shuffles)."""
+def _home_stamp(user: dict) -> tuple[str, str]:
+    """Everything the start page of this user depends on, in a few cheap queries, as two parts:
+    own = their progress, watch list, ratings and settings (prefs, libraries, age) - a change shows at once;
+    shared = the library content, the libraries, the day (daily shuffles) - served from the cache meanwhile."""
     uid = user["id"]
     p = db.q1("SELECT COUNT(*) c, COALESCE(MAX(updated_at), 0) m, COALESCE(SUM(watched), 0) w FROM progress WHERE user_id = ?", (uid,)) or {}
     w = db.q1("SELECT COUNT(*) c, COALESCE(MAX(added_at), 0) m FROM watchlist WHERE user_id = ?", (uid,)) or {}
@@ -2496,23 +2542,42 @@ def _home_stamp(user: dict) -> str:
     it = db.q1("SELECT COUNT(*) c, COALESCE(SUM(missing), 0) s, COALESCE(MAX(added_at), 0) a FROM items") or {}
     lib = db.q1("SELECT COUNT(*) n, COALESCE(MAX(created_at), 0) t, GROUP_CONCAT(name || COALESCE(icon, '') || COALESCE(options, '') || COALESCE(position, ''), '|') o FROM libraries") or {}
     own = (user.get("prefs"), user.get("allowed_libraries"), user.get("max_age"), user.get("block_unrated"), user.get("is_admin"))
-    return repr((p, w, r, it, lib, own, int(time.time() // 86400), serverconf.get("combine_recent")))
+    return repr((p, w, r, own)), repr((it, lib, int(time.time() // 86400), serverconf.get("combine_recent")))
+
+
+def _home_rebuild(user: dict, own: str, shared: str) -> None:
+    try:
+        _HOME_CACHE[user["id"]] = (time.time(), own, shared, _home_build(user))
+    except Exception:  # noqa: BLE001
+        log.exception("Startseite im Hintergrund nicht aufgebaut")
+    finally:
+        _HOME_BUSY.discard(user["id"])
 
 
 @router.get("/home")
 def api_home(user: dict = Depends(auth.current_user)):
-    """The start page is put together from many rows (~650 queries); it is kept per user until something it depends on
-    changes (_home_stamp) or for _HOME_TTL seconds at most (2026-11-21: start page has to load fast)."""
+    """The start page is put together from many rows (~650 queries); it is kept per user (2026-11-21: start page has
+    to load fast). Nobody waits for a rebuild any more (2026-11-23: during a scan every request rebuilt it): only a
+    change of the user's own (progress, watch list, settings) builds it right away; a changed library or an expired
+    _HOME_TTL serves the cached page and rebuilds it in the background, waiting at most _HOME_WAIT for the result."""
+    uid = user["id"]
     try:
-        stamp = _home_stamp(user)
+        own, shared = _home_stamp(user)
     except Exception:  # noqa: BLE001  (e.g. a column missing on an old database: just build it)
-        stamp = None
-    hit = _HOME_CACHE.get(user["id"])
-    if stamp and hit and hit[1] == stamp and time.time() - hit[0] < _HOME_TTL:
-        return hit[2]
+        own = shared = None
+    hit = _HOME_CACHE.get(uid)
+    if own and hit and hit[1] == own:
+        age = time.time() - hit[0]
+        if (hit[2] == shared and age < _HOME_TTL) or age < _HOME_MIN_REBUILD or uid in _HOME_BUSY:
+            return hit[3]
+        _HOME_BUSY.add(uid)
+        t = threading.Thread(target=_home_rebuild, args=(user, own, shared), daemon=True, name="home")
+        t.start()
+        t.join(_HOME_WAIT)
+        return _HOME_CACHE.get(uid, hit)[3]
     data = _home_build(user)
-    if stamp:
-        _HOME_CACHE[user["id"]] = (time.time(), stamp, data)
+    if own:
+        _HOME_CACHE[uid] = (time.time(), own, shared, data)
     return data
 
 

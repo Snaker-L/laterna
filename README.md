@@ -214,6 +214,7 @@ Der Service-Block in `docker/compose.service.yaml` passt zu einem Stack mit den 
 | `LATERNA_SESSION_DAYS` | 30 | Login-Gültigkeit, Startwert (danach Einstellungen › Fernzugriff) |
 | `LATERNA_SECURE_COOKIES` | false | Anmelde-Cookies nur über HTTPS, Startwert (danach Einstellungen › Fernzugriff) |
 | `LATERNA_UPDATE_REPO` | Snaker-L/laterna | GitHub-Repository, dessen Releases als Updates angezeigt werden (eigener Fork); leer = keine Update-Prüfung |
+| `LATERNA_UPDATE_TOKEN` | – | Nur bei einem privaten Repository: GitHub-Token mit Leserecht (fine-grained, „Contents: Read-only“), damit die Update-Prüfung die Releases sieht. Für `docker compose pull` zusätzlich einmal `docker login ghcr.io` mit einem Token mit „read:packages“ |
 | `LATERNA_FFMPEG_PATH` / `LATERNA_FFPROBE_PATH` | ffmpeg / ffprobe | Eigenes ffmpeg (z. B. jellyfin-ffmpeg) einbinden |
 | `LATERNA_LOG_LEVEL` | info | debug / info / warning |
 | `LATERNA_MOUNT_ROOT` | /mnt/shares | Verzeichnis, unter dem Netzwerkfreigaben eingebunden werden |

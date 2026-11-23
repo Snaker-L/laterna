@@ -874,14 +874,14 @@ async function browseDialog(input, opts = {}) {
     async net(v) {
       closeProbe(); chosen = null; sel.disabled = true; sel.textContent = "Auswählen";
       pathEl.textContent = "Netzwerk";
-      form.innerHTML = `<div class="row"><input id="nh" placeholder="Host, IP oder Subnetz (192.168.1.0/24)" style="flex:1;min-width:220px"><button id="nopen">Öffnen</button></div>`;
+      form.innerHTML = `<div class="row"><input id="nh" placeholder="Host, IP oder Subnetz (192.168.1.0/24)" style="flex:1;min-width:220px"><button id="nopen">Suchen</button></div>`;
       const open = () => { const x = $("#nh", form).value.trim(); if (!x) return; x.includes("/") ? go({kind: "net", subnet: x}) : go({kind: "host", host: x}); };
       $("#nopen", form).onclick = open; $("#nh", form).onkeydown = e => { if (e.key === "Enter") open(); };
       list.innerHTML = "<p class='muted'>Suche nach SMB-/NFS-Servern…</p>";
       const r = await api(`/network/hosts${v.subnet ? "?subnet=" + encodeURIComponent(v.subnet) : ""}`);
       const hosts = r.hosts.slice();
       for (const k of r.known) if (!hosts.some(h => h.ip === k || h.name === k)) hosts.push({ip: k, name: "", smb: true, nfs: false, known: true});
-      list.innerHTML = hosts.map((h, i) => item("🖥️", esc(h.name || h.ip), `${h.name ? `<code>${esc(h.ip)}</code> ` : ""}${h.smb ? "<b>SMB</b> " : ""}${h.nfs ? "<b>NFS</b> " : ""}${h.known ? "<span class='ok'>bekannt</span>" : ""}`, i)).join("")
+      list.innerHTML = hosts.map((h, i) => item("🖥️", `${esc(h.ip)}${h.name ? ` <span class="muted">${esc(h.name)}</span>` : ""}`, `${h.smb ? "<b>SMB</b> " : ""}${h.nfs ? "<b>NFS</b> " : ""}${h.known ? "<span class='ok'>bekannt</span>" : ""}`, i)).join("")
         || `<p class='muted'>Keine Server gefunden${r.subnets.length ? " in " + r.subnets.map(esc).join(", ") : ""}. Host, IP oder Subnetz oben eingeben.</p>`;
       if (r.subnets.length && hosts.length) list.insertAdjacentHTML("beforeend", `<p class="hint">Durchsucht: ${r.subnets.map(esc).join(", ")}</p>`);
       bind(i => go({kind: "host", host: hosts[i].ip, name: hosts[i].name}));
@@ -1267,8 +1267,59 @@ function wizardFrame(app, title, stepIdx, labels) {
   return [$(".wcontent", app), $(".wfoot", app)];
 }
 
+// Ladebalken für den Mediathek-Scan im Assistenten (nur als Hinweis): Mediathek x von y, dann Dateien lesen und Infos von TMDB.
+// onDone wird einmal aufgerufen, wenn ein beobachteter Scan fertig ist (zweimal hintereinander „läuft nicht“: zwischen zwei
+// Mediatheken ist der Scan kurz aus).
+function scanProgress(el, onDone) {
+  el.innerHTML = `<div class="wscanbar" hidden><b class="wsbtitle">Scan der Mediatheken</b><span class="wsbsub">Neue Sender, Studios und Genres kommen automatisch dazu.</span>
+    <div class="wsbtrack"><i></i></div><p class="hint"></p></div>`;
+  const bar = $(".wscanbar", el), fill = $("i", bar), text = $("p", bar);
+  let seen = false, idle = 0;
+  const poll = async () => {
+    if (!document.body.contains(el)) return;
+    const s = await api("/scan/status").catch(() => null);
+    if (s && s.running) {
+      seen = true; idle = 0; bar.hidden = false; bar.classList.remove("done");
+      const n = s.lib_total || 1, i = Math.min(s.lib_index || 0, n - 1);
+      const meta = s.phase === "metadata", frac = meta ? .3 + .7 * (s.total ? s.done / s.total : 0) : .1;
+      fill.style.width = Math.round((i + frac) / n * 100) + "%";
+      bar.classList.toggle("busy", !meta);
+      text.textContent = `${n > 1 ? `Mediathek ${i + 1} von ${n}` : "Mediathek"}: ${s.library || ""} · ${meta ? `Infos von TMDB: ${s.done || 0} von ${s.total || 0} Titeln` : `Dateien werden gelesen${s.progress ? " (" + s.progress + ")" : ""}`}`;
+    } else if (seen && ++idle >= 2) {
+      seen = false; bar.classList.remove("busy"); bar.classList.add("done"); fill.style.width = "100%";
+      text.textContent = "Alle Mediatheken sind eingelesen.";
+      if (onDone) onDone();
+    }
+    setTimeout(poll, 2500);
+  };
+  poll();
+}
+
+// Abschluss der Servereinrichtung: wo sich alles später wieder ändern lässt
+function wizardSummary(onDone) {
+  const rows = [
+    ["Servername", "Einstellungen › Server › System › Allgemein"],
+    ["Fernzugriff &amp; öffentliche Adresse", "Einstellungen › Server › Zugriff &amp; Geräte › Fernzugriff"],
+    ["TMDB-Key, Sonarr, Radarr &amp; Co.", "Einstellungen › Server › Medien › Metadaten &amp; Dienste"],
+    ["Mediatheken &amp; Ordner", "Einstellungen › Server › Medien › Mediatheken"],
+    ["Netzwerkfreigaben (NAS)", "Einstellungen › Server › Zugriff &amp; Geräte › Netzwerk &amp; Freigaben"],
+    ["Transcoder &amp; Grafikchip", "Einstellungen › Server › System › Transcoder"],
+    ["E-Mail", "Einstellungen › Server › System › E-Mail"],
+    ["Sender, Studios &amp; Genre", "Einstellungen › Mein Konto › Sender, Studios &amp; Genre"],
+    ["Seitenleiste", "Einstellungen › Mein Konto › Profil &amp; Sicherheit › Seitenleiste anpassen"],
+  ];
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="box wsummary"><h2>Alles eingerichtet</h2>
+    <p>Du kannst jede dieser Einstellungen später wieder ändern. Die Einstellungen öffnest du über dein Profilbild oben rechts.</p>
+    <table class="wsumtable">${rows.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table>
+    <p class="hint">Offene Punkte der Einrichtung zeigt dir außerdem das Dashboard (Einstellungen › Server › Übersicht › Dashboard).</p>
+    <div class="row" style="justify-content:flex-end"><button class="primary" id="wsumok">Verstanden</button></div></div>`;
+  document.body.appendChild(m);
+  $("#wsumok", m).onclick = () => { m.remove(); onDone(); };
+}
+
 async function serverWizard(app) {
-  const labels = ["Name", "Metadaten", "Mediathek", "Fertig"];
+  const labels = ["Name", "Metadaten", "Mediathek", "Dienste", "Transcoder", "E-Mail", "Startseite", "Fertig"];
   const el = $("#app");
   const st = {step: 0, name: LATERNA.server === "Laterna" ? "" : LATERNA.server, remote: el.dataset.remote === "1", url: el.dataset.publicUrl || ""};
   const finish = async (target) => {
@@ -1339,10 +1390,42 @@ async function serverWizard(app) {
       c.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek entfernen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
       $("#wback", f).onclick = () => { st.step = 1; render(); };
       $("#wnext", f).onclick = () => { st.step = 3; render(); };
+    } else if (st.step >= 3 && st.step <= 5) {
+      // Abschnitte aus den Einstellungen direkt im Assistenten (settings.js); ungespeicherte Änderungen speichert „Weiter“ mit
+      const [key, head, text] = [
+        ["dienste", "Sonarr, Radarr & Co.", "Verwaltest du deine Medien mit Sonarr, Radarr, Lidarr oder ähnlichen Programmen? Dann trag sie hier ein: Laterna zeigt damit z. B. bald erscheinende Folgen und Filme. Du kannst diesen Schritt auch überspringen."],
+        ["transcoder", "Transcoder", "Kann ein Gerät eine Datei nicht direkt abspielen, wandelt Laterna sie beim Abspielen um. Ein Grafikchip entlastet dabei den Prozessor. „Automatisch“ passt meistens."],
+        ["email", "E-Mail", "Laterna verschickt Einladungen und Mails zum Zurücksetzen des Passworts. Ohne E-Mail-Einstellungen bekommst du die Zugangsdaten neuer Benutzer stattdessen angezeigt."],
+      ][st.step - 3];
+      c.innerHTML = `<h3 class="wh">${head}</h3><p class="wtext">${text}</p><div class="settings wsettings"></div>`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Weiter</button>`;
+      const box = $(".wsettings", c);
+      try { await window.LaternaSections[key](box); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+      const step = st.step;
+      $("#wback", f).onclick = () => { st.step = step - 1; render(); };
+      $("#wnext", f).onclick = async () => {
+        const open = [...box.querySelectorAll(".fsavebtn:not([disabled])")];
+        open.forEach(b => b.click());
+        if (open.length) await new Promise(r => setTimeout(r, 800));
+        const err = box.querySelector(".fmsg.bad");
+        if (err && err.textContent) { err.scrollIntoView({block: "center"}); return; }
+        st.step = step + 1; render();
+      };
+    } else if (st.step === 6) {
+      c.innerHTML = `<h3 class="wh">Sender, Studios &amp; Genre</h3>
+        <p class="wtext">Auf der Startseite zeigt Laterna Reihen mit Sendern, Studios und Genres. Wähle aus, welche Reihen und Kacheln du sehen möchtest. Die Liste füllt sich, sobald der Scan die Infos von TMDB geholt hat.</p>
+        <div id="wscan"></div><div class="settings wsettings"></div>`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Weiter</button>`;
+      const box = $(".wsettings", c);
+      const show = async () => { try { await window.LaternaSections.senderstudios(box); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; } };
+      await show();
+      scanProgress($("#wscan", c), show);  // nach dem Scan die Liste mit allen neuen Sendern, Studios und Genres neu zeigen
+      $("#wback", f).onclick = () => { st.step = 5; render(); };
+      $("#wnext", f).onclick = () => { st.step = 7; render(); };
     } else {
       c.innerHTML = `<div class="wdone">${DEVICES_SVG}<button class="wsecondary" id="winstall">Laterna als App installieren</button></div>
         <p class="wtext">Fast fertig! Dein Laterna-Server ist gerade eifrig dabei, deine Mediendateien zu durchschauen, um sie bestmöglich präsentieren zu können. Öffne Laterna auf deinen Lieblingsgeräten im Browser oder installiere es als App und streame überall!</p>
-        <p class="hint" id="wscan"></p><div id="winstallhelp" class="wtext muted" hidden></div>`;
+        <div id="wscan"></div><div id="winstallhelp" class="wtext muted" hidden></div>`;
       f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Fertig</button>`;
       $("#winstall", c).onclick = async () => {
         if (installEvt) { installEvt.prompt(); return; }
@@ -1351,10 +1434,9 @@ async function serverWizard(app) {
           ? "Browser bieten die Installation nur über HTTPS an. Öffne Laterna über deine öffentliche HTTPS-Adresse, oder lege auf Handy und Tablet über das Teilen-Menü ein Lesezeichen auf dem Startbildschirm an."
           : "Chrome/Edge: Symbol „App installieren“ rechts in der Adressleiste. iPhone/iPad (Safari): Teilen › „Zum Home-Bildschirm“. Android: Menü › „App installieren“.";
       };
-      const poll = async () => { try { const s = await api("/scan/status"); const w = $("#wscan"); if (!w) return; w.textContent = s.running ? `Scan läuft: ${s.library || ""} ${s.progress ? "· " + s.progress : ""}` : ""; setTimeout(poll, 3000); } catch {} };
-      poll();
-      $("#wback", f).onclick = () => { st.step = 2; render(); };
-      $("#wnext", f).onclick = () => finish();
+      scanProgress($("#wscan", c));
+      $("#wback", f).onclick = () => { st.step = 6; render(); };
+      $("#wnext", f).onclick = () => wizardSummary(() => finish());
     }
   };
   render();
@@ -2556,6 +2638,8 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
 // Live-Sync: Mediathek-Revision abfragen; ändert sie sich (nach einem Scan), aktualisiert sich der Client selbst.
 (function liveSync() {
   try { if (!window.LATERNA || !LATERNA.user) return; } catch (e) { return; }
+  // Einrichtungs-Assistenten halten ihren Schritt nur im Speicher: ein Neuladen würde sie auf den Anfang zurücksetzen
+  if (["wizard", "websetup"].includes(LATERNA.page)) return;
   let rev = null;
   setInterval(async () => {
     try {

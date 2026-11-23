@@ -17,6 +17,8 @@ services:
       - LATERNA_HWACCEL=auto
       # zeigt unter Einstellungen › Allgemein an, wenn eine neue Version erschienen ist
       - LATERNA_UPDATE_REPO=Snaker-L/laterna
+      # nur bei einem privaten Repository: GitHub-Token mit Leserecht (fine-grained, "Contents: Read-only")
+      # - LATERNA_UPDATE_TOKEN=
     volumes:
       - ./config:/config
       - ./transcode:/transcode

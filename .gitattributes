@@ -1,0 +1,2 @@
+# Shell-Skripte laufen im Linux-Container: immer LF, auch bei Windows-Checkouts (core.autocrlf)
+*.sh text eol=lf
