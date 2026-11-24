@@ -170,9 +170,11 @@ def collection_sort(name: str | None) -> str | None:
 def series_keys() -> int:
     """Sort key and position of every film (rel.col_sort / rel.col_order), from the stored series name without asking
     TMDB: story order from CHRONO, and films without a TMDB/Radarr series whose title starts with a series name
-    ("Star Trek: Sektion 31") join that series. A series sorts under the title of its first film in the library
+    ("Star Trek: Sektion 31") join that series - but only films Radarr does not manage: for those Radarr's assignment
+    is final (Paw Patrol: only the three cinema films are a series there, the TV specials are not). A series sorts under the title of its first film in the library
     ("Batman Begins" under B, not under "The Dark Knight Filmreihe"), its films follow in order. Returns how many changed."""
-    rows = db.q("SELECT id, tmdb_id, year, sort_title, extra FROM items WHERE type = 'movie' AND missing = 0 "
+    from . import arr  # noqa: PLC0415
+    rows = db.q("SELECT id, type, tmdb_id, year, sort_title, path, extra FROM items WHERE type = 'movie' AND missing = 0 "
                 "AND json_extract(extra, '$.rel.v') IS NOT NULL")
     parsed, keys = [], set()
     for r in rows:
@@ -193,7 +195,12 @@ def series_keys() -> int:
     for r, ex, rel, cs, order in parsed:
         st = r["sort_title"] or ""
         if not cs:
-            cs = next((k for k in longest_first if any(st.startswith(k + s) for s in (":", " -", " –"))), None)
+            try:
+                managed = arr.radarr_managed(r)
+            except Exception:  # noqa: BLE001
+                managed = False
+            if not managed:
+                cs = next((k for k in longest_first if any(st.startswith(k + s) for s in (":", " -", " –"))), None)
         if cs:
             pos = (order if order is not None else r["year"] or 9999, st)
             if cs not in first or pos < first[cs]:

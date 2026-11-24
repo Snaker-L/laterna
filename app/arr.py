@@ -107,6 +107,17 @@ def radarr_collection(item: dict) -> tuple[int, str] | None:
     return (int(c["tmdbId"]), c.get("title") or "") if c else None
 
 
+def radarr_managed(item: dict) -> bool:
+    """True if Radarr has this film (by folder or TMDB-ID) - then its series assignment (or none) is final."""
+    if item.get("type") != "movie" or not services.of_type("radarr"):
+        return False
+    maps = _maps()
+    folder = folder_of(item)
+    if folder and _norm(folder) in (maps.get("movie") or {}):
+        return True
+    return bool(item.get("tmdb_id")) and int(item["tmdb_id"]) in set((maps.get("movie") or {}).values())
+
+
 def sonarr_episodes(show: dict) -> dict[tuple[int, int], dict]:
     """TheTVDB's episodes of a show as Sonarr has them (Sonarr numbers and names the files after TheTVDB):
     {(season, episode): {"id", "title", "overview", "air_date", "still_url"}}. Empty without Sonarr / unknown folder.
