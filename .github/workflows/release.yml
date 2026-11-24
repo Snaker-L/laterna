@@ -34,6 +34,7 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     environment: release
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -65,16 +66,45 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  desktop:
+  desktop-windows:
+    # Windows-Installer nativ: unter wine hängt electron-builder in GitHub Actions beim Bearbeiten der Laterna.exe
     if: github.ref_type == 'tag'
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Windows-Installer bauen
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund --loglevel=error
+          npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: desktop/dist/Laterna-Setup-*.exe
+          if-no-files-found: error
+
+  desktop:
+    # Linux und macOS, dazu latest.json mit allen vier Dateien; das Artefakt "desktop" geht ans Release
+    if: github.ref_type == 'tag'
+    needs: [version, desktop-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows
+          path: win/
       - name: Desktop-Installer bauen
         run: |
           mkdir -p out
-          docker run --rm -v "$PWD/desktop:/project" -v "$PWD/out:/out" electronuserland/builder:wine sh /project/build.sh
+          docker run --rm -e TARGETS="--linux --mac" -e WIN_DIR=/win -v "$PWD/win:/win:ro" \
+            -v "$PWD/desktop:/project" -v "$PWD/out:/out" electronuserland/builder:wine sh /project/build.sh
           sudo chown -R "$(id -u):$(id -g)" out
       - uses: actions/upload-artifact@v4
         with:
@@ -126,6 +156,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [version, android, desktop, image]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
