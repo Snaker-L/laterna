@@ -89,6 +89,7 @@ def _scheduler() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    scanner.resort_titles()  # one-off after 0.93.2: leading articles count when sorting
     scanner.ensure_initial_libraries()
     shares.probe_sweep(all_=True)  # leftovers of the share browser from a previous run
     shares.mount_all()  # before the first scan, so share-based libraries are reachable

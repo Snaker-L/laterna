@@ -111,12 +111,28 @@ def parse_episode_end(name: str) -> int | None:
 
 
 def sort_key(title: str) -> str:
-    t = title.lower()
-    for article in ("the ", "der ", "die ", "das ", "ein ", "eine ", "a ", "an "):
-        if t.startswith(article):
-            t = t[len(article):]
-            break
-    return t
+    # articles count, like the title on screen: "Der Zauberer von Oz" under D (until 0.93.2 they were skipped)
+    return title.lower().strip()
+
+
+_OLD_ARTICLES = ("the ", "der ", "die ", "das ", "ein ", "eine ", "a ", "an ")
+
+
+def resort_titles() -> int:
+    """One-off after 0.93.2: sort titles that had their leading article cut off get it back. Only where the stored
+    value is exactly the old rule applied to the title, so nothing set differently (TMDB title) is touched."""
+    fixed = []
+    for r in db.q("SELECT id, title, sort_title FROM items WHERE title IS NOT NULL"):
+        t = r["title"].lower()
+        art = next((a for a in _OLD_ARTICLES if t.startswith(a)), None)
+        if art and r["sort_title"] == t[len(art):]:
+            fixed.append((sort_key(r["title"]), r["id"]))
+    for chunk in range(0, len(fixed), 500):
+        with db.cursor() as c:
+            c.executemany("UPDATE items SET sort_title = ? WHERE id = ?", fixed[chunk:chunk + 500])
+    if fixed:
+        log.info("Sortiertitel mit Artikel: %d Einträge angepasst", len(fixed))
+    return len(fixed)
 
 
 TRAILER_RE = re.compile(r"(?:^|[-._\s])trailer(?:\d*)$", re.IGNORECASE)

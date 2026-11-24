@@ -147,12 +147,69 @@ RELATED_VERSION = 3  # bump to refetch everything after changing what is stored 
 _COL_SUFFIX = re.compile(r"\s*[-–:]?\s*(Filmreihe|Film-Reihe|Reihe|Collection|Sammlung|Kollektion)\s*$", re.IGNORECASE)
 
 
+# Story order where it differs from the release order: TMDB-ID of the film -> (series sort key, position).
+# Star Wars: Episode I-II, The Clone Wars, III, Solo, Rogue One, IV-VI, The Mandalorian and Grogu, VII-IX
+CHRONO = {tid: ("star wars", pos) for pos, tid in enumerate(
+    (1893, 1894, 12180, 1895, 348350, 330459, 11, 1891, 1892, 1228710, 140607, 181808, 181812), start=1)}
+
+
 def collection_sort(name: str | None) -> str | None:
     """Sort key of a film series: all its films sort under the series name, then by year
-    ("2 Fast 2 Furious" next to "Fast & Furious 6" under "The Fast and the Furious Filmreihe" -> "fast and the furious")."""
+    ("2 Fast 2 Furious" next to "Fast & Furious 6" under "The Fast and the Furious Filmreihe" -> "fast and the furious").
+    Partial series of one franchise share the key: "Star Trek-Filmreihe: Raumschiff Enterprise", "…: Das nächste
+    Jahrhundert" and "…: Die Kelvin-Zeitachse" all sort as "star trek" ("Mission: Impossible Filmreihe" stays whole)."""
     from .scanner import sort_key  # noqa: PLC0415  (scanner imports metadata)
-    base = _COL_SUFFIX.sub("", name or "").strip()
+    name = name or ""
+    head, sep, _ = name.partition(":")
+    if sep and _COL_SUFFIX.search(head):
+        name = head
+    base = _COL_SUFFIX.sub("", name).strip()
     return sort_key(base) if base else None
+
+
+def series_keys() -> int:
+    """Sort key and position of every film (rel.col_sort / rel.col_order), from the stored series name without asking
+    TMDB: story order from CHRONO, and films without a TMDB/Radarr series whose title starts with a series name
+    ("Star Trek: Sektion 31") join that series. A series sorts under the title of its first film in the library
+    ("Batman Begins" under B, not under "The Dark Knight Filmreihe"), its films follow in order. Returns how many changed."""
+    rows = db.q("SELECT id, tmdb_id, year, sort_title, extra FROM items WHERE type = 'movie' AND missing = 0 "
+                "AND json_extract(extra, '$.rel.v') IS NOT NULL")
+    parsed, keys = [], set()
+    for r in rows:
+        try:
+            ex = json.loads(r["extra"])
+        except ValueError:
+            continue
+        rel = ex.get("rel") or {}
+        cs = collection_sort(rel.get("col_name")) if rel.get("col_id") else None
+        order = None
+        if r["tmdb_id"] in CHRONO:
+            cs, order = CHRONO[r["tmdb_id"]]
+        if cs:
+            keys.add(cs)
+        parsed.append((r, ex, rel, cs, order))
+    longest_first = sorted(keys, key=len, reverse=True)
+    grouped, first = [], {}
+    for r, ex, rel, cs, order in parsed:
+        st = r["sort_title"] or ""
+        if not cs:
+            cs = next((k for k in longest_first if any(st.startswith(k + s) for s in (":", " -", " –"))), None)
+        if cs:
+            pos = (order if order is not None else r["year"] or 9999, st)
+            if cs not in first or pos < first[cs]:
+                first[cs] = pos
+        grouped.append((r, ex, rel, cs, order))
+    changed = 0
+    for r, ex, rel, cs, order in grouped:
+        cs = first[cs][1] if cs else None
+        if rel.get("col_sort") != cs or rel.get("col_order") != order:
+            rel["col_sort"], rel["col_order"] = cs, order
+            ex["rel"] = rel
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), r["id"]))
+            changed += 1
+    if changed:
+        log.info("Filmreihen-Sortierung: %d Filme neu eingeordnet", changed)
+    return changed
 
 
 def related(item: dict, force: bool = False) -> dict:
@@ -197,6 +254,7 @@ def related(item: dict, force: bool = False) -> dict:
     vids.sort(key=lambda v: (order.index(v["type"]), v.get("iso_639_1") != tmdb_language().split("-")[0], not v.get("official")))  # German first
     rel = {"v": RELATED_VERSION, "at": int(time.time()), "kind": kind, "collection": col,
            "col_id": col_id, "col_name": col_name, "col_src": col_src, "col_sort": collection_sort(col_name) if col_id else None,
+           "col_order": None,
            "recs": [r["id"] for r in (d.get("recommendations") or {}).get("results", [])][:40],
            "similar": [r["id"] for r in (d.get("similar") or {}).get("results", [])][:40],
            "kw": [k["id"] for k in (d.get("keywords") or {}).get("keywords" if kind == "movie" else "results", [])][:60],
@@ -222,6 +280,7 @@ def related_backfill() -> None:
         time.sleep(0.3)
     if rows:
         log.info("Empfehlungsdaten für %d Titel geladen", len(rows))
+    series_keys()
 
 
 def logo_backfill() -> None:
@@ -1437,7 +1496,9 @@ def arr_loop() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Sonarr/Radarr-Abgleich fehlgeschlagen")
         try:
+            related_backfill()  # films added since the last run
             collection_check()
+            series_keys()
         except Exception:  # noqa: BLE001
             log.exception("Filmreihen-Abgleich mit Radarr fehlgeschlagen")
         try:
