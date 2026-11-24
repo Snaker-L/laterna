@@ -927,7 +927,8 @@ def _child_counts(items: list[dict], user_id: int) -> None:
 
 
 # A-Z: films of a series together under the series name (TMDB/Radarr collection), then by year
-TITLE_ORDER = "COALESCE(json_extract(extra, '$.rel.col_sort'), sort_title) ASC, IFNULL(year, 9999) ASC, sort_title ASC"
+TITLE_ORDER = ("COALESCE(json_extract(extra, '$.rel.col_sort'), sort_title) ASC, "
+               "COALESCE(json_extract(extra, '$.rel.col_order'), year, 9999) ASC, sort_title ASC")
 
 
 @router.get("/items")
@@ -2219,10 +2220,15 @@ def _pooled(sql: str, params: tuple) -> list[dict]:
 
 def _title_key():
     """Python counterpart of TITLE_ORDER for lists sorted in memory."""
-    cs = {r["id"]: r["cs"] for r in _pooled("SELECT id, json_extract(extra, '$.rel.col_sort') AS cs FROM items "
-                                            "WHERE type = 'movie' AND missing = 0 AND json_extract(extra, '$.rel.col_sort') IS NOT NULL", ())}
-    return lambda it: (cs.get(it["id"]) or (it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999,
-                       (it["sort_title"] or it["title"] or "").lower())
+    cs = {r["id"]: (r["cs"], r["co"]) for r in _pooled(
+        "SELECT id, json_extract(extra, '$.rel.col_sort') AS cs, json_extract(extra, '$.rel.col_order') AS co FROM items "
+        "WHERE type = 'movie' AND missing = 0 AND json_extract(extra, '$.rel.col_sort') IS NOT NULL", ())}
+
+    def key(it):
+        st = (it["sort_title"] or it["title"] or "").lower()
+        c, o = cs.get(it["id"], (None, None))
+        return (c or st, o if o is not None else it.get("year") or 9999, st)
+    return key
 
 
 def _genre_pool(user: dict) -> list[dict]:
