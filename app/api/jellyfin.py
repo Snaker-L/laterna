@@ -316,7 +316,7 @@ def items(request: Request, uid: str | None = None):
         sql += f" AND library_id IN ({','.join('?' * len(allowed)) or 'NULL'})"
         args += list(allowed)
     start = int(p.get("startindex") or 0)
-    sql += " ORDER BY sort_title, IFNULL(year, 9999)"
+    sql += " ORDER BY COALESCE(json_extract(extra, '$.rel.col_sort'), sort_title), IFNULL(year, 9999), sort_title"
     if p.get("limit"):
         sql += f" LIMIT {int(p['limit'])} OFFSET {start}"
     elif start:

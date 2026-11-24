@@ -159,10 +159,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # einzeln: "desktop" enthält die Windows-.exe schon, "desktop-windows" bleibt außen vor
       - uses: actions/download-artifact@v4
         with:
+          name: android
           path: assets/
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: assets/
       - name: GitHub-Release anlegen
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
