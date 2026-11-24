@@ -3,7 +3,8 @@
 set -eu
 cd /project
 npm install --no-audit --no-fund --loglevel=error
-npx electron-builder --win --linux --mac --publish never
+# TARGETS: in GitHub Actions nur --linux --mac; der Windows-Installer kommt vom Windows-Runner (WIN_DIR)
+npx electron-builder ${TARGETS:---win --linux --mac} --publish never
 VERSION=$(node -p "require('./package.json').version")
 
 # macOS: Apple Silicon refuses to start unsigned code, so sign ad hoc (no Apple account involved)
@@ -18,6 +19,7 @@ for d in dist/mac dist/mac-arm64; do
 done
 
 WIN="Laterna-Setup-$VERSION.exe"
+[ -n "${WIN_DIR:-}" ] && cp "$WIN_DIR/$WIN" "dist/$WIN"
 LIN=$(cd dist && ls Laterna-*.AppImage | head -1)
 rm -f /out/Laterna-Setup-* /out/Laterna-*-mac-*.zip /out/Laterna-*.AppImage
 cp "dist/$WIN" "dist/$LIN" "dist/Laterna-$VERSION-mac-arm64.zip" "dist/Laterna-$VERSION-mac-x64.zip" /out/

@@ -944,11 +944,11 @@ def api_items(request: Request, library_id: int | None = None, type: str | None 
         where.append("parent_id = ?"); params.append(parent_id)
     if search:
         where.append("title LIKE ?"); params.append(f"%{search}%")
-    order = {"title": "sort_title ASC", "added": "added_at DESC", "year": "year DESC, sort_title ASC",
+    order = {"title": "sort_title ASC, IFNULL(year, 9999) ASC", "added": "added_at DESC", "year": "year DESC, sort_title ASC",
              "rating": "rating DESC", "episode": "season_number ASC, episode_number ASC",
              "track": "IFNULL(season_number,1) ASC, IFNULL(episode_number,9999) ASC, sort_title ASC",
              "folder": "CASE type WHEN 'folder' THEN 0 ELSE 1 END, sort_title ASC",
-             "date": "mtime DESC"}.get(sort, "sort_title ASC")
+             "date": "mtime DESC"}.get(sort, "sort_title ASC, IFNULL(year, 9999) ASC")
     rows = db.q(f"SELECT {ITEM_COLS} FROM items WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?", (*params, limit, offset))
     return _with_progress(rows, user["id"])
 
@@ -2362,7 +2362,7 @@ def _genre_tiles(user: dict, seasons: list | None = None, auto: bool = False) ->
 @router.get("/genre")
 def api_genre(name: str, user: dict = Depends(auth.current_user)):
     items = _season_items(user, name) if name in SEASONS else [it for it in _genre_pool(user) if name in _genre_set(it["genres"])]
-    items.sort(key=lambda it: (it["sort_title"] or it["title"] or "").lower())
+    items.sort(key=lambda it: ((it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999))
     return _with_progress(items, user["id"])
 
 
@@ -2468,7 +2468,7 @@ def _label_items(user: dict, name: str, movie_key: str, show_key: str) -> list[d
         ex = json.loads(it.pop("extra") or "{}")
         if _group((ex.get(show_key if it["type"] == "show" else movie_key) or "").strip()) == name:
             items.append(it)
-    items.sort(key=lambda it: (it["type"] != "show", (it["sort_title"] or it["title"] or "").lower()))  # shows first
+    items.sort(key=lambda it: (it["type"] != "show", (it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999))  # shows first
     return _with_progress(items, user["id"])
 
 
