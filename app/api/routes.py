@@ -926,6 +926,10 @@ def _child_counts(items: list[dict], user_id: int) -> None:
         i["unwatched_count"] = (r["episodes"] or 0) - (r["watched"] or 0)
 
 
+# A-Z: films of a series together under the series name (TMDB/Radarr collection), then by year
+TITLE_ORDER = "COALESCE(json_extract(extra, '$.rel.col_sort'), sort_title) ASC, IFNULL(year, 9999) ASC, sort_title ASC"
+
+
 @router.get("/items")
 def api_items(request: Request, library_id: int | None = None, type: str | None = None, parent_id: int | None = None,
               search: str | None = None, sort: str = "title", limit: int = 500, offset: int = 0,
@@ -944,11 +948,11 @@ def api_items(request: Request, library_id: int | None = None, type: str | None 
         where.append("parent_id = ?"); params.append(parent_id)
     if search:
         where.append("title LIKE ?"); params.append(f"%{search}%")
-    order = {"title": "sort_title ASC, IFNULL(year, 9999) ASC", "added": "added_at DESC", "year": "year DESC, sort_title ASC",
+    order = {"title": TITLE_ORDER, "added": "added_at DESC", "year": "year DESC, sort_title ASC",
              "rating": "rating DESC", "episode": "season_number ASC, episode_number ASC",
              "track": "IFNULL(season_number,1) ASC, IFNULL(episode_number,9999) ASC, sort_title ASC",
              "folder": "CASE type WHEN 'folder' THEN 0 ELSE 1 END, sort_title ASC",
-             "date": "mtime DESC"}.get(sort, "sort_title ASC, IFNULL(year, 9999) ASC")
+             "date": "mtime DESC"}.get(sort, TITLE_ORDER)
     rows = db.q(f"SELECT {ITEM_COLS} FROM items WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?", (*params, limit, offset))
     return _with_progress(rows, user["id"])
 
@@ -2213,6 +2217,14 @@ def _pooled(sql: str, params: tuple) -> list[dict]:
     return [dict(r) for r in hit[1]]
 
 
+def _title_key():
+    """Python counterpart of TITLE_ORDER for lists sorted in memory."""
+    cs = {r["id"]: r["cs"] for r in _pooled("SELECT id, json_extract(extra, '$.rel.col_sort') AS cs FROM items "
+                                            "WHERE type = 'movie' AND missing = 0 AND json_extract(extra, '$.rel.col_sort') IS NOT NULL", ())}
+    return lambda it: (cs.get(it["id"]) or (it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999,
+                       (it["sort_title"] or it["title"] or "").lower())
+
+
 def _genre_pool(user: dict) -> list[dict]:
     acl, acl_p = _acl(user)
     hidden = [lib["id"] for lib in db.q("SELECT * FROM libraries") if scanner.library_options(lib)["visibility"] == "hidden"]
@@ -2362,7 +2374,7 @@ def _genre_tiles(user: dict, seasons: list | None = None, auto: bool = False) ->
 @router.get("/genre")
 def api_genre(name: str, user: dict = Depends(auth.current_user)):
     items = _season_items(user, name) if name in SEASONS else [it for it in _genre_pool(user) if name in _genre_set(it["genres"])]
-    items.sort(key=lambda it: ((it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999))
+    items.sort(key=_title_key())
     return _with_progress(items, user["id"])
 
 
@@ -2468,7 +2480,8 @@ def _label_items(user: dict, name: str, movie_key: str, show_key: str) -> list[d
         ex = json.loads(it.pop("extra") or "{}")
         if _group((ex.get(show_key if it["type"] == "show" else movie_key) or "").strip()) == name:
             items.append(it)
-    items.sort(key=lambda it: (it["type"] != "show", (it["sort_title"] or it["title"] or "").lower(), it.get("year") or 9999))  # shows first
+    key = _title_key()
+    items.sort(key=lambda it: (it["type"] != "show", *key(it)))  # shows first
     return _with_progress(items, user["id"])
 
 

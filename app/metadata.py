@@ -143,10 +143,19 @@ def _labels(d: dict) -> dict:
 VIDEO_TYPES_DE = {"Trailer": "Trailer", "Teaser": "Teaser", "Featurette": "Featurette", "Behind the Scenes": "Hinter den Kulissen",
                   "Clip": "Ausschnitt", "Bloopers": "Pannen"}
 RELATED_MAX_AGE = 14 * 86400
-RELATED_VERSION = 2  # bump to refetch everything after changing what is stored
+RELATED_VERSION = 3  # bump to refetch everything after changing what is stored (3: film series name/sort key)
+_COL_SUFFIX = re.compile(r"\s*[-–:]?\s*(Filmreihe|Film-Reihe|Reihe|Collection|Sammlung|Kollektion)\s*$", re.IGNORECASE)
 
 
-def related(item: dict) -> dict:
+def collection_sort(name: str | None) -> str | None:
+    """Sort key of a film series: all its films sort under the series name, then by year
+    ("2 Fast 2 Furious" next to "Fast & Furious 6" under "The Fast and the Furious Filmreihe" -> "fast and the furious")."""
+    from .scanner import sort_key  # noqa: PLC0415  (scanner imports metadata)
+    base = _COL_SUFFIX.sub("", name or "").strip()
+    return sort_key(base) if base else None
+
+
+def related(item: dict, force: bool = False) -> dict:
     """Detail page tabs "Empfehlungen" and "Extras": TMDB collection, recommendations, similar titles and all YouTube
     videos (German and English). Fetched on first view and cached in items.extra["rel"] for two weeks."""
     try:
@@ -154,7 +163,7 @@ def related(item: dict) -> dict:
     except ValueError:
         extra = {}
     rel = extra.get("rel")
-    if rel and rel.get("v") == RELATED_VERSION and time.time() - rel.get("at", 0) < RELATED_MAX_AGE:
+    if not force and rel and rel.get("v") == RELATED_VERSION and time.time() - rel.get("at", 0) < RELATED_MAX_AGE:
         return rel
     kind = "movie" if item["type"] == "movie" else "tv" if item["type"] == "show" else None
     if not kind or not item.get("tmdb_id") or not api_key():
@@ -164,15 +173,30 @@ def related(item: dict) -> dict:
                  include_video_language=f"{tmdb_language().split('-')[0]},en,null")
         if not d:
             return rel or {}
-        col = []
-        if kind == "movie" and d.get("belongs_to_collection"):
-            c = _get(client, f"/collection/{d['belongs_to_collection']['id']}")
-            col = [p["id"] for p in sorted((c or {}).get("parts", []), key=lambda p: p.get("release_date") or "9999")]
+        col, col_id, col_name, col_src = [], None, None, None
+        if kind == "movie":
+            # film series: Radarr's assignment wins over TMDB's (both name a TMDB collection; Radarr is what the admin
+            # curates), the name comes from TMDB in the metadata language ("Die Tribute von Panem Filmreihe")
+            from . import arr  # noqa: PLC0415
+            try:
+                rc = arr.radarr_collection(item)
+            except Exception:  # noqa: BLE001
+                rc = None
+            tc = d.get("belongs_to_collection") or {}
+            if rc:
+                col_id, col_name, col_src = rc[0], rc[1], "radarr"
+            elif tc.get("id"):
+                col_id, col_name, col_src = tc["id"], tc.get("name"), "tmdb"
+            if col_id:
+                c = _get(client, f"/collection/{col_id}") or {}
+                col = [p["id"] for p in sorted(c.get("parts", []), key=lambda p: p.get("release_date") or "9999")]
+                col_name = c.get("name") or (tc.get("name") if tc.get("id") == col_id else None) or col_name
     # "Extras": only the official trailers - no fan uploads, featurettes or clips
     vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("type") == "Trailer" and v.get("official")]
     order = list(VIDEO_TYPES_DE)
     vids.sort(key=lambda v: (order.index(v["type"]), v.get("iso_639_1") != tmdb_language().split("-")[0], not v.get("official")))  # German first
     rel = {"v": RELATED_VERSION, "at": int(time.time()), "kind": kind, "collection": col,
+           "col_id": col_id, "col_name": col_name, "col_src": col_src, "col_sort": collection_sort(col_name) if col_id else None,
            "recs": [r["id"] for r in (d.get("recommendations") or {}).get("results", [])][:40],
            "similar": [r["id"] for r in (d.get("similar") or {}).get("results", [])][:40],
            "kw": [k["id"] for k in (d.get("keywords") or {}).get("keywords" if kind == "movie" else "results", [])][:60],
@@ -1379,6 +1403,31 @@ def hint_check() -> int:
     return fixed
 
 
+def collection_check() -> int:
+    """Film series against Radarr: films whose Radarr collection differs from the stored one get it (and its TMDB
+    name) right away, so the library sorts them with the rest of the series."""
+    from . import arr  # noqa: PLC0415
+    if not api_key():
+        return 0
+    fixed = 0
+    for item in db.q("SELECT * FROM items WHERE type = 'movie' AND missing = 0 AND tmdb_id IS NOT NULL"):
+        try:
+            rc = arr.radarr_collection(item)
+            if not rc:
+                continue
+            rel = (json.loads(item.get("extra") or "{}") or {}).get("rel") or {}
+            if rel.get("v") != RELATED_VERSION or rel.get("col_id") == rc[0]:  # old data: related_backfill does it
+                continue
+            related(item, force=True)
+            fixed += 1
+            time.sleep(0.3)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Filmreihe %s: %s", item["title"], e)
+    if fixed:
+        log.info("Filmreihen mit Radarr abgeglichen: %d Filme aktualisiert", fixed)
+    return fixed
+
+
 def arr_loop() -> None:
     """ID comparison (folder names, Sonarr/Radarr) shortly after the start and then every 6 hours."""
     time.sleep(120)
@@ -1387,6 +1436,10 @@ def arr_loop() -> None:
             hint_check()
         except Exception:  # noqa: BLE001
             log.exception("Sonarr/Radarr-Abgleich fehlgeschlagen")
+        try:
+            collection_check()
+        except Exception:  # noqa: BLE001
+            log.exception("Filmreihen-Abgleich mit Radarr fehlgeschlagen")
         try:
             from . import audiobooks  # noqa: PLC0415
             audiobooks.backfill()

@@ -64,6 +64,10 @@ def _maps() -> dict:
             _cache["series"] = series
             _cache["tv"] = {f: int(r["tmdbId"]) for f, r in series.items() if r.get("tmdbId")}
             _cache["movie"] = {f: int(r["tmdbId"]) for f, r in movies.items() if r.get("tmdbId")}
+            # film series (TMDB collection) per folder and per TMDB-ID of the film
+            _cache["movie_col"] = {f: r["collection"] for f, r in movies.items() if (r.get("collection") or {}).get("tmdbId")}
+            _cache["movie_col_tmdb"] = {int(r["tmdbId"]): r["collection"] for r in movies.values()
+                                        if r.get("tmdbId") and (r.get("collection") or {}).get("tmdbId")}
             _cache["whisparr"] = _by_folder("whisparr", "/api/v3/movie")
             _cache["at"] = time.time()
         return _cache
@@ -89,6 +93,18 @@ def tmdb_for(item: dict) -> int | None:
         return None
     m = _maps()["tv" if item["type"] == "show" else "movie"]
     return m.get(_norm(folder))
+
+
+def radarr_collection(item: dict) -> tuple[int, str] | None:
+    """Film series laut Radarr: (TMDB-ID der Collection, Name), None = keine Reihe / nicht in Radarr / kein Radarr."""
+    if item.get("type") != "movie" or not services.of_type("radarr"):
+        return None
+    maps = _maps()
+    folder = folder_of(item)
+    c = (maps.get("movie_col") or {}).get(_norm(folder)) if folder else None
+    if not c and item.get("tmdb_id"):
+        c = (maps.get("movie_col_tmdb") or {}).get(int(item["tmdb_id"]))
+    return (int(c["tmdbId"]), c.get("title") or "") if c else None
 
 
 def sonarr_episodes(show: dict) -> dict[tuple[int, int], dict]:
