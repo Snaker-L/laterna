@@ -276,10 +276,23 @@
     if (init) init();
     var want = null;
     try { want = opts && opts.focus ? screen.querySelector(opts.focus) : null; } catch (e) { dlog("Fokus-Selektor ungültig: " + opts.focus); }
-    if (!want && cur && cur.focusId) want = screen.querySelector('[data-id="' + cur.focusId + '"]');
+    if (!want) want = findFocus(cur);
     setFocus(want || focusables()[0], true);
   }
-  function go(name, args) { if (stack.length && focused) stack[stack.length - 1].focusId = focused.getAttribute("data-id"); stack.push({name: name, args: args || {}}); screens[name](args || {}); }
+  // the same title can sit in several rows (e.g. "Empfehlungen für dich" and "Action"): back on the page the focus returns
+  // to the row it was opened from, not to the first copy of the title (user wish 2026-11-25)
+  function rowOf(el) {
+    var r = el.parentNode && /\btrack\b/.test(el.parentNode.className) ? el.parentNode.parentNode : null, h = r && r.previousSibling;
+    while (h && h.nodeType !== 1) h = h.previousSibling;
+    return h && h.tagName === "H2" ? h.textContent : null;
+  }
+  function findFocus(cur) {
+    if (!cur || !cur.focusId || !screen) return null;
+    var all = screen.querySelectorAll('[data-id="' + cur.focusId + '"]');
+    if (cur.focusRow) for (var i = 0; i < all.length; i++) if (rowOf(all[i]) === cur.focusRow) return all[i];
+    return all[0] || null;
+  }
+  function go(name, args) { if (stack.length && focused) { stack[stack.length - 1].focusId = focused.getAttribute("data-id"); stack[stack.length - 1].focusRow = rowOf(focused); } stack.push({name: name, args: args || {}}); screens[name](args || {}); }
   function replace(name, args) { stack.pop(); go(name, args); }
   function back() {
     if (stack.length <= 1) { go("exitask"); return; }  // never leave the app on Return alone - ask first
@@ -719,7 +732,7 @@
   function fill(h, focusSel) {
     var p = screen && screen.querySelector(".page"); if (!p) return;  // the user already left this screen
     p.innerHTML = h; p.style.top = "0px";
-    var cur = stack[stack.length - 1], want = cur && cur.focusId ? screen.querySelector('[data-id="' + cur.focusId + '"]') : null;
+    var cur = stack[stack.length - 1], want = findFocus(cur);
     setFocus(want || (focusSel && screen.querySelector(focusSel)) || p.querySelector(".f") || focusables()[0]);
   }
 
@@ -1174,7 +1187,7 @@
       handlers.detailItem = it;
       var ml = it.library_id ? screen.querySelector('[data-id="m-lib' + it.library_id + '"]') : null;
       if (ml) ml.className += " cur";
-      var cur = stack[stack.length - 1], want = cur.focusId ? screen.querySelector('[data-id="' + cur.focusId + '"]') : null;
+      var cur = stack[stack.length - 1], want = findFocus(cur);
       setFocus(want || screen.querySelector(".btn"));
       if (it.type === "show" || it.type === "movie") {
         // tabs like the big streaming apps: (Folgen) · Empfehlungen · Details  (Trailer: eigener Knopf oben, wie im Web)
