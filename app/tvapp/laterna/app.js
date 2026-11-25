@@ -327,6 +327,8 @@
   }
   function sideAction(el) {
     var g = el.getAttribute("data-go");
+    // a menu entry starts afresh from Start: Return then leads home, not back through every page opened before
+    if (g !== "home" && g !== "profiles") stack = [{name: "home", args: {}}];
     if (g === "library") return go("library", {id: +el.getAttribute("data-lib")});
     if (g === "profiles") return go("profiles", {force: true});
     if (g === "home") { stack = []; return go("home"); }
@@ -1144,7 +1146,8 @@
   }
 
   screens.detail = function (args) {
-    render("detail", '<div class="page" style="position:absolute;left:0;right:0;top:0"><div class="msgbox">Lade…</div></div>');
+    // the side menu stays on the detail page too: from a chain of recommendations ← reaches it at once (user wish 2026-11-25)
+    render("detail", side("") + '<div class="page" style="position:absolute;left:0;right:0;top:0"><div class="msgbox">Lade…</div></div>');
     api("GET", "/items/" + args.id, null, function (err, it) {
       if (err) return msg(err);
       var ex = it.extra || {}, isShow = it.type === "show" || it.type === "season", p = it.progress;
@@ -1169,6 +1172,8 @@
         '<div class="ov">' + esc(it.overview || "") + "</div>" + btns + "</div></div><div id='more'></div></div>";
       var page = screen.querySelector(".page"); page.innerHTML = h; page.style.top = "0px";
       handlers.detailItem = it;
+      var ml = it.library_id ? screen.querySelector('[data-id="m-lib' + it.library_id + '"]') : null;
+      if (ml) ml.className += " cur";
       var cur = stack[stack.length - 1], want = cur.focusId ? screen.querySelector('[data-id="' + cur.focusId + '"]') : null;
       setFocus(want || screen.querySelector(".btn"));
       if (it.type === "show" || it.type === "movie") {
