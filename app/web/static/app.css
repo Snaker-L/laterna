@@ -1055,6 +1055,14 @@ body.playeropen { overflow: hidden; }
 .torow .toseason{display:block;margin-top:.15em}
 .torow.off .tologo,.torow.off .toname{opacity:.4}.torow.off .toname{text-decoration:line-through}
 .tolist.rowoff{opacity:.45}
+/* Einstellungen › Saison-Genres */
+.segtabs{display:flex;flex-wrap:wrap;gap:.4em;margin:.6em 0 .8em}
+.sglist{display:flex;flex-direction:column;gap:.3em;margin:.4em 0 1.2em;max-width:680px}
+.sgrow{display:flex;align-items:center;gap:.7em;background:var(--bg2);border-radius:10px;padding:.4em .7em}
+.sgrow .sgname{flex:1;min-width:0}.sgrow .sgname a{color:inherit}
+.sgrow .sgst{width:1.4em;text-align:center;font-weight:700;color:var(--muted)}.sgrow .sgst.ok{color:#3fb950}
+.sgrow.off .sgname{opacity:.5}
+.sgadd{max-width:680px;margin:-.6em 0 1.4em}.sgadd input{width:100%}
 .tolist:not(:has([draggable])) .torow{cursor:default}
 /* 2026-11-15: users grouped by household */
 .usertable .hhhead td{padding-top:1.4em;color:var(--fg,#fff);font-weight:400}
