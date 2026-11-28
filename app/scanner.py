@@ -115,18 +115,11 @@ def sort_key(title: str) -> str:
     return title.lower().strip()
 
 
-_OLD_ARTICLES = ("the ", "der ", "die ", "das ", "ein ", "eine ", "a ", "an ")
-
-
 def resort_titles() -> int:
-    """One-off after 0.93.2: sort titles that had their leading article cut off get it back. Only where the stored
-    value is exactly the old rule applied to the title, so nothing set differently (TMDB title) is touched."""
-    fixed = []
-    for r in db.q("SELECT id, title, sort_title FROM items WHERE title IS NOT NULL"):
-        t = r["title"].lower()
-        art = next((a for a in _OLD_ARTICLES if t.startswith(a)), None)
-        if art and r["sort_title"] == t[len(art):]:
-            fixed.append((sort_key(r["title"]), r["id"]))
+    """At start: every sort title follows the title on screen. Until 0.94.2 shows kept the one of their folder name
+    ("The A-Team" under T while "Das A-Team" is shown) and films the one of the TMDB title even after a manual rename."""
+    fixed = [(sort_key(r["title"]), r["id"]) for r in db.q("SELECT id, title, sort_title FROM items WHERE title IS NOT NULL")
+             if r["sort_title"] != sort_key(r["title"])]
     for chunk in range(0, len(fixed), 500):
         with db.cursor() as c:
             c.executemany("UPDATE items SET sort_title = ? WHERE id = ?", fixed[chunk:chunk + 500])

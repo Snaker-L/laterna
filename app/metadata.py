@@ -475,6 +475,10 @@ def _apply(item_id: int, **fields) -> None:
             fields.pop("overview", None)
     if not fields:
         return
+    if "title" in fields:
+        # sorted by the title on screen ("Das A-Team" under D, not by the folder name "The A-Team" under T)
+        from .scanner import sort_key  # noqa: PLC0415  (scanner imports metadata)
+        fields["sort_title"] = sort_key(fields["title"])
     sets = ", ".join(f"{k} = ?" for k in fields)
     db.ex(f"UPDATE items SET {sets}, metadata_fetched = 1, updated_at = ? WHERE id = ?", (*fields.values(), db.now(), item_id))
     if "content_rating" in fields:
@@ -739,8 +743,6 @@ def _fetch_whisparr(item: dict, w: dict) -> bool:
     _apply(item["id"], title=w.get("title") or item["title"], overview=w.get("overview") or None, year=w.get("year") or item.get("year"),
            content_rating="18 (DE)", genres=", ".join(genres) or None,
            extra=json.dumps({"cast": [], "crew": [], "studio": w.get("studio") or None, "runtime": w.get("runtime") or None, "source": "whisparr"}))
-    from .scanner import sort_key  # noqa: PLC0415
-    db.ex("UPDATE items SET sort_title = ? WHERE id = ?", (sort_key(w.get("title") or item["title"]), item["id"]))
     for kind, cover in (("poster", "poster"), ("backdrop", "fanart")):
         url = imgs.get(cover)
         if url and url.startswith("http") and not item.get("has_" + kind):
@@ -768,8 +770,6 @@ def fetch_movie(client: httpx.Client, item: dict) -> bool:
            year=int(d["release_date"][:4]) if d.get("release_date") else item.get("year"),
            tmdb_id=d["id"], imdb_id=d.get("imdb_id"), rating=d.get("vote_average"),
            genres=", ".join(g["name"] for g in d.get("genres", [])) or None)
-    from .scanner import sort_key  # local import to avoid cycle
-    db.ex("UPDATE items SET sort_title = ? WHERE id = ?", (sort_key(d.get("title") or item["title"]), item["id"]))
     if not item.get("has_poster"):
         _download(client, item["id"], "poster", d.get("poster_path"), "w500")
     if not item.get("has_backdrop"):
