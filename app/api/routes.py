@@ -2329,11 +2329,80 @@ SEASON_EXTRA = {"Weihnachten": {
     5255: "Der Polarexpress (2004)",
     10719: "Buddy – Der Weihnachtself (2003)",
     34584: "Die unendliche Geschichte (1984)",
-}, "Ostern": {
-    665: "Ben Hur (1959)",
+}, "Ostern": {  # 2026-11-29: was zu Ostern im Fernsehen laeuft (Bibel-/Monumentalfilme, Karl May, Familie, Filmreihen)
     6844: "Die Zehn Gebote (1956)",
+    665: "Ben Hur (1959)",
+    11620: "Quo Vadis (1951)",
+    29912: "Das Gewand (1953)",
+    36362: "König der Könige (1961)",
+    2428: "Die größte Geschichte aller Zeiten (1965)",
+    24248: "Barabbas (1961)",
+    615: "Die Passion Christi (2004)",
+    9837: "Der Prinz von Ägypten (1998)",
+    967: "Spartacus (1960)",
+    8095: "Cleopatra (1963)",
     583: "Das Leben des Brian (1979)",
+    3685: "Winnetou 1. Teil (1963)",
+    3686: "Winnetou 2. Teil (1964)",
+    7085: "Winnetou 3. Teil (1965)",
+    5636: "Der Schatz im Silbersee (1962)",
+    9547: "Old Shatterhand (1964)",
+    381719: "Peter Hase (2018)",
+    522478: "Peter Hase 2 – Ein Hase macht sich vom Acker (2021)",
     50359: "Hop – Osterhase oder Superstar (2011)",
+    81188: "Die Hüter des Lichts (2012)",
+    118: "Charlie und die Schokoladenfabrik (2005)",
+    252: "Charlie und die Schokoladenfabrik (1971)",
+    630: "Der Zauberer von Oz (1939)",
+    11945: "Michel in der Suppenschüssel (1971)",
+    12097: "Pippi Langstrumpf (1969)",
+    271: "Ronja Räubertochter (1984)",
+    120: "Der Herr der Ringe – Die Gefährten (2001)",
+    121: "Der Herr der Ringe – Die zwei Türme (2002)",
+    122: "Der Herr der Ringe – Die Rückkehr des Königs (2003)",
+    671: "Harry Potter und der Stein der Weisen (2001)",
+    672: "Harry Potter und die Kammer des Schreckens (2002)",
+    673: "Harry Potter und der Gefangene von Askaban (2004)",
+    674: "Harry Potter und der Feuerkelch (2005)",
+    675: "Harry Potter und der Orden des Phönix (2007)",
+    767: "Harry Potter und der Halbblutprinz (2009)",
+    12444: "Harry Potter und die Heiligtümer des Todes – Teil 1 (2010)",
+    12445: "Harry Potter und die Heiligtümer des Todes – Teil 2 (2011)",
+}, "Halloween": {  # 2026-11-29: Grusel fuer die Familie, Animation, Horror-Klassiker
+    10439: "Hocus Pocus (1993)",
+    642885: "Hocus Pocus 2 (2022)",
+    9479: "Nightmare Before Christmas (1993)",
+    4011: "Beetlejuice (1988)",
+    917496: "Beetlejuice Beetlejuice (2024)",
+    2907: "Die Addams Family (1991)",
+    2758: "Die Addams Family in verrückter Tradition (1993)",
+    8839: "Casper (1995)",
+    620: "Ghostbusters – Die Geisterjäger (1984)",
+    2978: "Ghostbusters II (1989)",
+    927: "Gremlins – Kleine Monster (1984)",
+    10756: "Die Geistervilla (2003)",
+    48358: "Das Gespenst von Canterville (1996)",
+    24100: "Der kleine Vampir (2000)",
+    76492: "Hotel Transsilvanien (2012)",
+    14836: "Coraline (2009)",
+    3933: "Corpse Bride – Hochzeit mit einer Leiche (2005)",
+    62214: "Frankenweenie (2012)",
+    77174: "ParaNorman (2012)",
+    9297: "Monster House (2006)",
+    585: "Die Monster AG (2001)",
+    948: "Halloween – Die Nacht des Grauens (1978)",
+    4232: "Scream – Schrei! (1996)",
+    346364: "Es (2017)",
+    694: "Shining (1980)",
+    9552: "Der Exorzist (1973)",
+    609: "Poltergeist (1982)",
+    2668: "Sleepy Hollow (1999)",
+}}
+# the same for series (TMDB-TV-IDs)
+SEASON_EXTRA_TV = {"Halloween": {
+    119051: "Wednesday (2022)",
+    5835: "Gänsehaut – Die Stunde der Geister (1995)",
+    66732: "Stranger Things (2016)",
 }}
 
 
@@ -2352,7 +2421,7 @@ def _season_auto(it: dict, name: str, rel: dict) -> str | None:
     """Why a title belongs to a season without the admin: "fix" (classics list) or "kw" (TMDB keyword), else None."""
     if not SEASONS[name]["horror"] and "Horror" in _genres(it.get("genres")):
         return None
-    if it["type"] == "movie" and it.get("tmdb_id") in SEASON_EXTRA.get(name, {}):
+    if it.get("tmdb_id") in (SEASON_EXTRA if it["type"] == "movie" else SEASON_EXTRA_TV).get(name, {}):
         return "fix"
     return "kw" if set(SEASONS[name]["kw"]) & set(rel.get("kw") or []) else None
 
@@ -2433,15 +2502,15 @@ def api_admin_seasons(user: dict = Depends(auth.admin_user)):
             r["rel"] = {}
     by_id, by_tmdb = {r["id"]: r for r in rows}, {}
     for r in rows:
-        if r["type"] == "movie" and r["tmdb_id"]:
-            by_tmdb.setdefault(r["tmdb_id"], []).append(r)
+        if r["tmdb_id"]:
+            by_tmdb.setdefault((r["type"], r["tmdb_id"]), []).append(r)
     custom, out = _season_custom(), []
     for name in SEASONS:
         cust = custom.get(name) or {}
         add, remove = [int(i) for i in cust.get("add") or []], {int(i) for i in cust.get("remove") or []}
-        fixed = [{"tmdb_id": tid, "label": label, "items": [{**_season_row(it, remove), "horror": _season_auto(it, name, it["rel"]) is None}
-                                                             for it in by_tmdb.get(tid, [])]}
-                 for tid, label in SEASON_EXTRA.get(name, {}).items()]
+        fixed = [{"tmdb_id": tid, "type": typ, "label": label,
+                  "items": [{**_season_row(it, remove), "horror": _season_auto(it, name, it["rel"]) is None} for it in by_tmdb.get((typ, tid), [])]}
+                 for typ, src in (("movie", SEASON_EXTRA), ("show", SEASON_EXTRA_TV)) for tid, label in src.get(name, {}).items()]
         fixed.sort(key=lambda f: (not f["items"], f["label"].lower()))
         kw = sorted((r for r in rows if _season_auto(r, name, r["rel"]) == "kw"), key=lambda r: (r["sort_title"] or r["title"] or "").lower())
         out.append({"name": name, **_season_info(name), "horror": SEASONS[name]["horror"], "fixed": fixed,
