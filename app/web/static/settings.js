@@ -421,7 +421,7 @@
           <h3>Fest enthalten <span class="hint">${have} von ${s.fixed.length} in der Mediathek</span></h3>
           <div class="sglist">${s.fixed.map(f => f.items.length ? f.items.map(t => `<div class="sgrow${t.removed || t.horror ? " off" : ""}">
               <span class="sgst ok" title="In der Mediathek">✓</span><span class="sgname">${name(t)} <span class="hint">· vorhanden${t.removed ? " · herausgenommen" : t.horror ? " · Horror, wird nicht gezeigt" : ""}</span></span>${t.horror ? "" : toggleBtn(t)}</div>`).join("")
-            : `<div class="sgrow off"><span class="sgst" title="Nicht in der Mediathek">✗</span><span class="sgname">🎬 ${esc(f.label)} <span class="hint">· nicht vorhanden</span></span></div>`).join("") || `<p class="hint">Keine festen Titel.</p>`}</div>
+            : `<div class="sgrow off"><span class="sgst" title="Nicht in der Mediathek">✗</span><span class="sgname">${typ(f)} ${esc(f.label)} <span class="hint">· nicht vorhanden</span></span></div>`).join("") || `<p class="hint">Keine festen Titel.</p>`}</div>
           <h3>Selbst hinzugefügt <span class="hint">${s.added.length}</span></h3>
           <div class="sglist">${s.added.map(t => `<div class="sgrow"><span class="sgst ok">✓</span><span class="sgname">${name(t)}</span><button class="linkbtn" data-del="${t.id}">Entfernen</button></div>`).join("") || `<p class="hint">Noch nichts hinzugefügt.</p>`}</div>
           <div class="sgadd"><input id="sgq" type="search" placeholder="Film oder Serie suchen und hinzufügen …" autocomplete="off"><div id="sgres" class="sglist"></div></div>
