@@ -2304,32 +2304,57 @@ SEASONS = {
                   "window": lambda y: (date(y, 10, 15), date(y, 11, 5))},
 }
 # Klassiker, die zur Saison gehoeren, aber das Schlagwort nicht tragen (z. B. Sissi, Feuerzangenbowle) - feste TMDB-Film-IDs
-# (User-Wunsch 2026-11-18: was jedes Jahr zu Weihnachten im Fernsehen laeuft)
+# (User-Wunsch 2026-11-18: was jedes Jahr zu Weihnachten im Fernsehen laeuft). Der Name steht in Einstellungen ›
+# Saison-Genres, auch wenn der Film nicht in der Mediathek ist.
 SEASON_EXTRA = {"Weihnachten": {
-    8703,    # Drei Haselnüsse für Aschenbrödel (1973)
-    38602,   # Der kleine Lord (1980)
-    771, 772,  # Kevin – Allein zu Haus (1990) / Allein in New York (1992)
-    457, 458, 459,  # Sissi-Trilogie (1955–57)
-    928472,  # Weihnachten bei Hoppenstedts (Loriot)
-    878,     # Die Feuerzangenbowle (1944)
-    508,     # Tatsächlich… Liebe (2003)
-    5825,    # Schöne Bescherung (1989)
-    8871, 360920,  # Der Grinch (2000 / 2018)
-    10150,   # Das letzte Einhorn (1982)
-    54769,   # Drei Männer im Schnee (1955)
-    9647,    # Die Geister, die ich rief (1988)
-    562,     # Stirb langsam (1988)
-    109445,  # Die Eiskönigin (2013)
-    508965,  # Klaus (2019)
-    5255,    # Der Polarexpress (2004)
-    10719,   # Buddy – Der Weihnachtself (2003)
-    34584,   # Die unendliche Geschichte (1984)
+    8703: "Drei Haselnüsse für Aschenbrödel (1973)",
+    38602: "Der kleine Lord (1980)",
+    771: "Kevin – Allein zu Haus (1990)",
+    772: "Kevin – Allein in New York (1992)",
+    457: "Sissi (1955)",
+    458: "Sissi – Die junge Kaiserin (1956)",
+    459: "Sissi – Schicksalsjahre einer Kaiserin (1957)",
+    928472: "Weihnachten bei Hoppenstedts (Loriot)",
+    878: "Die Feuerzangenbowle (1944)",
+    508: "Tatsächlich… Liebe (2003)",
+    5825: "Schöne Bescherung (1989)",
+    8871: "Der Grinch (2000)",
+    360920: "Der Grinch (2018)",
+    10150: "Das letzte Einhorn (1982)",
+    54769: "Drei Männer im Schnee (1955)",
+    9647: "Die Geister, die ich rief (1988)",
+    562: "Stirb langsam (1988)",
+    109445: "Die Eiskönigin (2013)",
+    508965: "Klaus (2019)",
+    5255: "Der Polarexpress (2004)",
+    10719: "Buddy – Der Weihnachtself (2003)",
+    34584: "Die unendliche Geschichte (1984)",
 }, "Ostern": {
-    665,     # Ben Hur (1959)
-    6844,    # Die Zehn Gebote (1956)
-    583,     # Das Leben des Brian (1979)
-    50359,   # Hop – Osterhase oder Superstar (2011)
+    665: "Ben Hur (1959)",
+    6844: "Die Zehn Gebote (1956)",
+    583: "Das Leben des Brian (1979)",
+    50359: "Hop – Osterhase oder Superstar (2011)",
 }}
+
+
+def _season_custom() -> dict:
+    """What the admin changed per season (Einstellungen › Saison-Genres, user request 2026-11-28):
+    {"Weihnachten": {"add": [item ids], "remove": [item ids]}} - "add" puts any film or series in, "remove" takes out
+    a fixed classic or a keyword hit."""
+    try:
+        c = json.loads(db.get_setting("season_custom") or "{}")
+    except ValueError:
+        return {}
+    return c if isinstance(c, dict) else {}
+
+
+def _season_auto(it: dict, name: str, rel: dict) -> str | None:
+    """Why a title belongs to a season without the admin: "fix" (classics list) or "kw" (TMDB keyword), else None."""
+    if not SEASONS[name]["horror"] and "Horror" in _genres(it.get("genres")):
+        return None
+    if it["type"] == "movie" and it.get("tmdb_id") in SEASON_EXTRA.get(name, {}):
+        return "fix"
+    return "kw" if set(SEASONS[name]["kw"]) & set(rel.get("kw") or []) else None
 
 
 def _season_window(name: str, today: date | None = None) -> tuple[date, date, bool]:
@@ -2348,14 +2373,20 @@ def _season_info(name: str) -> dict:
 
 
 def _season_items(user: dict, name: str) -> list[dict]:
-    kws, horror_ok = set(SEASONS[name]["kw"]), SEASONS[name]["horror"]
-    extra = SEASON_EXTRA.get(name, set())
-    out = []
+    cust = _season_custom().get(name) or {}
+    add, remove = {int(i) for i in cust.get("add") or []}, {int(i) for i in cust.get("remove") or []}
+    out, have = [], set()
     for it in _label_rows(user, ("movie", "show")):
         rel = (json.loads(it.pop("extra") or "{}").get("rel") or {})
-        fixed = it["type"] == "movie" and it.get("tmdb_id") in extra
-        if (fixed or kws & set(rel.get("kw") or [])) and (horror_ok or "Horror" not in _genres(it["genres"])):
+        if it["id"] in add or (it["id"] not in remove and _season_auto(it, name, rel)):
             out.append(it)
+            have.add(it["id"])
+    if add - have:  # added by the admin but without TMDB data yet: _label_rows only reads titles with extra
+        acl, acl_p = _acl(user)
+        excl, hidden = _hidden_excl()
+        ids = sorted(add - have)
+        out += db.q(f"SELECT {ITEM_COLS} FROM items WHERE id IN ({','.join('?' * len(ids))}) AND type IN ('movie','show') "
+                    f"AND missing = 0 AND extra IS NULL{excl}{acl}", (*ids, *hidden, *acl_p))
     return out
 
 
@@ -2382,6 +2413,56 @@ def api_genre(name: str, user: dict = Depends(auth.current_user)):
     items = _season_items(user, name) if name in SEASONS else [it for it in _genre_pool(user) if name in _genre_set(it["genres"])]
     items.sort(key=_title_key())
     return _with_progress(items, user["id"])
+
+
+def _season_row(it: dict, remove: set[int] | None = None) -> dict:
+    return {"id": it["id"], "type": it["type"], "title": it["title"], "year": it.get("year"),
+            "has_poster": it.get("has_poster"), "removed": it["id"] in (remove or ())}
+
+
+@router.get("/admin/seasons")
+def api_admin_seasons(user: dict = Depends(auth.admin_user)):
+    """Einstellungen › Saison-Genres: per season the fixed classics (in the library or not), the keyword hits and what
+    the admin added or took out. Reads every library, also hidden ones."""
+    rows = db.q("SELECT id, type, title, sort_title, year, tmdb_id, genres, has_poster, extra FROM items "
+                "WHERE type IN ('movie','show') AND missing = 0")
+    for r in rows:
+        try:
+            r["rel"] = json.loads(r.pop("extra") or "{}").get("rel") or {}
+        except ValueError:
+            r["rel"] = {}
+    by_id, by_tmdb = {r["id"]: r for r in rows}, {}
+    for r in rows:
+        if r["type"] == "movie" and r["tmdb_id"]:
+            by_tmdb.setdefault(r["tmdb_id"], []).append(r)
+    custom, out = _season_custom(), []
+    for name in SEASONS:
+        cust = custom.get(name) or {}
+        add, remove = [int(i) for i in cust.get("add") or []], {int(i) for i in cust.get("remove") or []}
+        fixed = [{"tmdb_id": tid, "label": label, "items": [{**_season_row(it, remove), "horror": _season_auto(it, name, it["rel"]) is None}
+                                                             for it in by_tmdb.get(tid, [])]}
+                 for tid, label in SEASON_EXTRA.get(name, {}).items()]
+        fixed.sort(key=lambda f: (not f["items"], f["label"].lower()))
+        kw = sorted((r for r in rows if _season_auto(r, name, r["rel"]) == "kw"), key=lambda r: (r["sort_title"] or r["title"] or "").lower())
+        out.append({"name": name, **_season_info(name), "horror": SEASONS[name]["horror"], "fixed": fixed,
+                    "keyword": [_season_row(r, remove) for r in kw], "added": [_season_row(by_id[i]) for i in add if i in by_id]})
+    return out
+
+
+class SeasonCustomBody(BaseModel):
+    add: list[int] = []
+    remove: list[int] = []
+
+
+@router.put("/admin/seasons/{name}")
+def api_admin_season_set(name: str, body: SeasonCustomBody, user: dict = Depends(auth.admin_user)):
+    if name not in SEASONS:
+        raise HTTPException(404, "Unbekanntes Saison-Genre")
+    c = _season_custom()
+    c[name] = {"add": list(dict.fromkeys(body.add)), "remove": sorted(set(body.remove) - set(body.add))}
+    db.set_setting("season_custom", json.dumps(c))
+    _POOL_CACHE.clear()
+    return {"ok": True}
 
 
 def _hidden_excl() -> tuple[str, list[int]]:
