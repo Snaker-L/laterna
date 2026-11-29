@@ -219,9 +219,10 @@ def series_keys() -> int:
     return changed
 
 
-def related(item: dict, force: bool = False) -> dict:
+def related(item: dict, force: bool = False, regroup: bool = True) -> dict:
     """Detail page tabs "Empfehlungen" and "Extras": TMDB collection, recommendations, similar titles and all YouTube
-    videos (German and English). Fetched on first view and cached in items.extra["rel"] for two weeks."""
+    videos (German and English). Fetched on first view and cached in items.extra["rel"] for two weeks.
+    regroup: a film in a series sorts right away with the others of it (series_keys); batch callers do that once at the end."""
     try:
         extra = json.loads(item.get("extra") or "{}")
     except ValueError:
@@ -269,7 +270,33 @@ def related(item: dict, force: bool = False) -> dict:
                        "lang": v.get("iso_639_1")} for v in vids[:24]]}
     extra["rel"] = rel
     db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(extra), item["id"]))
+    if regroup and kind == "movie":
+        # the key above is the series name; the other films of the series sort under the title of its first film
+        # (and in year order) - without this the new film stood apart until the next 6-hour run (2026-11-29)
+        series_keys()
+        row = db.q1("SELECT extra FROM items WHERE id = ?", (item["id"],))
+        rel = (json.loads((row or {}).get("extra") or "{}") or {}).get("rel") or rel
     return rel
+
+
+_after_scan_lock = threading.Lock()
+
+
+def after_scan() -> None:
+    """After a scan with new or changed films: their TMDB series data, Radarr's series (fresh, not the 10-minute
+    cache - the new films are new there too) and the A-Z keys of all series, at once instead of within 6 hours."""
+    if not _after_scan_lock.acquire(blocking=False):
+        return  # one run at a time; it covers every film without data
+    try:
+        from . import arr  # noqa: PLC0415
+        arr.invalidate()
+        related_backfill()
+        collection_check()
+        series_keys()
+    except Exception:  # noqa: BLE001
+        log.exception("Filmreihen nach dem Scan fehlgeschlagen")
+    finally:
+        _after_scan_lock.release()
 
 
 def related_backfill() -> None:
@@ -281,7 +308,7 @@ def related_backfill() -> None:
                 "AND (extra IS NULL OR json_extract(extra, '$.rel.v') IS NOT ?)", (RELATED_VERSION,))
     for it in rows:
         try:
-            related(it)
+            related(it, regroup=False)
         except Exception as e:  # one broken title must not stop the rest
             log.warning("Empfehlungsdaten %s: %s", it["title"], e)
         time.sleep(0.3)
@@ -1484,7 +1511,7 @@ def collection_check() -> int:
             rel = (json.loads(item.get("extra") or "{}") or {}).get("rel") or {}
             if rel.get("v") != RELATED_VERSION or rel.get("col_id") == rc[0]:  # old data: related_backfill does it
                 continue
-            related(item, force=True)
+            related(item, force=True, regroup=False)
             fixed += 1
             time.sleep(0.3)
         except Exception as e:  # noqa: BLE001
