@@ -164,6 +164,9 @@ def collection_sort(name: str | None) -> str | None:
     if sep and _COL_SUFFIX.search(head):
         name = head
     base = _COL_SUFFIX.sub("", name).strip()
+    # "Superman (DCU) Filmreihe" and "Superman Filmreihe", "Spider-Man (Avengers)" and "Spider-Man": one franchise,
+    # its films in year order (2026-11-30: Superman 2025 stood before Superman II)
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", base).strip() or base
     return sort_key(base) if base else None
 
 
@@ -191,6 +194,12 @@ def series_keys() -> int:
             keys.add(cs)
         parsed.append((r, ex, rel, cs, order))
     longest_first = sorted(keys, key=len, reverse=True)
+    seps = (":", " -", " –")
+    # films in no series at all: "Street Fighter" (2026) and "Street Fighter - Die entscheidende Schlacht" (1994) belong
+    # together, in year order (2026-11-30). Key = the shorter title another film's title starts with (+ ":" / " -").
+    alone = {r["sort_title"] or "" for r, ex, rel, cs, order in parsed if not cs}
+    alone_keys = sorted((a for a in alone if len(a) >= 4 and any(b != a and b.startswith(a + s) for b in alone for s in seps)),
+                        key=len)
     grouped, first = [], {}
     for r, ex, rel, cs, order in parsed:
         st = r["sort_title"] or ""
@@ -200,7 +209,11 @@ def series_keys() -> int:
             except Exception:  # noqa: BLE001
                 managed = False
             if not managed:
-                cs = next((k for k in longest_first if any(st.startswith(k + s) for s in (":", " -", " –"))), None)
+                cs = next((k for k in longest_first if any(st.startswith(k + s) for s in seps)), None)
+            if not cs:  # "Superman Returns" next to the Superman films: series name + one more word (not "Up in the Air")
+                cs = next((k for k in longest_first if len(k) >= 6 and st.startswith(k + " ") and " " not in st[len(k) + 1:].strip()), None)
+            if not cs:
+                cs = next((k for k in alone_keys if st == k or any(st.startswith(k + s) for s in seps)), None)
         if cs:
             pos = (order if order is not None else r["year"] or 9999, st)
             if cs not in first or pos < first[cs]:
