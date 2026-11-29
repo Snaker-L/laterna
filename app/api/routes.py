@@ -2292,20 +2292,18 @@ def _easter(year: int) -> date:
     return date(year, month, day + 1)
 
 
-# seasonal "genres" from TMDB keywords (user request 2026-11-16, Ostern/Halloween 2026-11-22): shown only in their window,
-# which may move (Easter). horror=False keeps horror films out (Terrifier 3 carries "christmas" too).
-# window(year) -> (first day, last day); "when" is the text for Einstellungen › Sender, Studios & Genre.
+# seasonal "genres" (user request 2026-11-16, Ostern/Halloween 2026-11-22): shown only in their window, which may move
+# (Easter). window(year) -> (first day, last day); "when" is the text for the settings.
+# Since 2026-11-29 only the fixed lists below plus what the admin adds - no TMDB keywords any more (they brought in
+# films like "Batmans Rückkehr", which merely plays at Christmas).
 SEASONS = {
-    "Weihnachten": {"kw": (207317,), "horror": False, "when": "1. November bis 6. Jänner",
-                    "window": lambda y: (date(y, 11, 1), date(y + 1, 1, 6))},
-    "Ostern": {"kw": (9921, 9923, 351806), "horror": False, "when": "zwei Wochen vor Ostern bis Ostermontag",
+    "Weihnachten": {"when": "1. November bis 6. Jänner", "window": lambda y: (date(y, 11, 1), date(y + 1, 1, 6))},
+    "Ostern": {"when": "zwei Wochen vor Ostern bis Ostermontag",
                "window": lambda y: (_easter(y) - timedelta(days=14), _easter(y) + timedelta(days=1))},
-    "Halloween": {"kw": (3335, 232795, 318653, 9694), "horror": True, "when": "15. Oktober bis 5. November",
-                  "window": lambda y: (date(y, 10, 15), date(y, 11, 5))},
+    "Halloween": {"when": "15. Oktober bis 5. November", "window": lambda y: (date(y, 10, 15), date(y, 11, 5))},
 }
-# Klassiker, die zur Saison gehoeren, aber das Schlagwort nicht tragen (z. B. Sissi, Feuerzangenbowle) - feste TMDB-Film-IDs
-# (User-Wunsch 2026-11-18: was jedes Jahr zu Weihnachten im Fernsehen laeuft). Der Name steht in Einstellungen ›
-# Saison-Genres, auch wenn der Film nicht in der Mediathek ist.
+# what is on TV every year at that time - fixed TMDB film IDs (user request 2026-11-18). The name is shown in
+# Einstellungen › Saison-Genres also when the film is not in the library.
 SEASON_EXTRA = {"Weihnachten": {
     8703: "Drei Haselnüsse für Aschenbrödel (1973)",
     38602: "Der kleine Lord (1980)",
@@ -2329,7 +2327,27 @@ SEASON_EXTRA = {"Weihnachten": {
     5255: "Der Polarexpress (2004)",
     10719: "Buddy – Der Weihnachtself (2003)",
     34584: "Die unendliche Geschichte (1984)",
-}, "Ostern": {  # 2026-11-29: was zu Ostern im Fernsehen laeuft (Bibel-/Monumentalfilme, Karl May, Familie, Filmreihen)
+    # 2026-11-29, Sat.1/RTL/VOX/Kabel eins/ORF zur Weihnachtszeit (Recherche TV-Programme 2023-2026)
+    11395: "Santa Clause – Eine schöne Bescherung (1994)",
+    9021: "Santa Clause 2 – Eine noch schönere Bescherung (2002)",
+    13767: "Santa Clause 3 – Eine frostige Bescherung (2006)",
+    10510: "Das Wunder von Manhattan (1994)",
+    11881: "Das Wunder von Manhattan (1947)",
+    1585: "Ist das Leben nicht schön? (1946)",
+    10437: "Die Muppets Weihnachtsgeschichte (1992)",
+    9279: "Versprochen ist versprochen (1996)",
+    13673: "Verrückte Weihnachten (2004)",
+    17979: "Disneys Eine Weihnachtsgeschichte (2009)",
+    9714: "Wieder allein zu Haus (1997)",
+    15121: "Meine Lieder, meine Träume – The Sound of Music (1965)",
+    3685: "Winnetou 1. Teil (1963)",
+    3686: "Winnetou 2. Teil (1964)",
+    7085: "Winnetou 3. Teil (1965)",
+    6166: "Dinner for One (1963)",
+}, "Ostern": {
+    457: "Sissi (1955)",  # VOX/RTL zu Ostern
+    458: "Sissi – Die junge Kaiserin (1956)",
+    459: "Sissi – Schicksalsjahre einer Kaiserin (1957)",  # 2026-11-29: was zu Ostern im Fernsehen laeuft (Bibel-/Monumentalfilme, Karl May, Familie, Filmreihen)
     6844: "Die Zehn Gebote (1956)",
     665: "Ben Hur (1959)",
     11620: "Quo Vadis (1951)",
@@ -2384,6 +2402,14 @@ SEASON_EXTRA = {"Weihnachten": {
     48358: "Das Gespenst von Canterville (1996)",
     24100: "Der kleine Vampir (2000)",
     76492: "Hotel Transsilvanien (2012)",
+    159824: "Hotel Transsilvanien 2 (2015)",
+    400155: "Hotel Transsilvanien 3 – Ein Monster Urlaub (2018)",
+    585083: "Hotel Transsilvanien 4 – Eine Monster Verwandlung (2022)",
+    481084: "Die Addams Family (2019)",
+    354912: "Coco – Lebendiger als das Leben! (2017)",
+    424139: "Halloween (2018)",
+    610253: "Halloween Kills (2021)",
+    616820: "Halloween Ends (2022)",
     14836: "Coraline (2009)",
     3933: "Corpse Bride – Hochzeit mit einer Leiche (2005)",
     62214: "Frankenweenie (2012)",
@@ -2409,7 +2435,7 @@ SEASON_EXTRA_TV = {"Halloween": {
 def _season_custom() -> dict:
     """What the admin changed per season (Einstellungen › Saison-Genres, user request 2026-11-28):
     {"Weihnachten": {"add": [item ids], "remove": [item ids]}} - "add" puts any film or series in, "remove" takes out
-    a fixed classic or a keyword hit."""
+    a title of the fixed list."""
     try:
         c = json.loads(db.get_setting("season_custom") or "{}")
     except ValueError:
@@ -2417,13 +2443,9 @@ def _season_custom() -> dict:
     return c if isinstance(c, dict) else {}
 
 
-def _season_auto(it: dict, name: str, rel: dict) -> str | None:
-    """Why a title belongs to a season without the admin: "fix" (classics list) or "kw" (TMDB keyword), else None."""
-    if not SEASONS[name]["horror"] and "Horror" in _genres(it.get("genres")):
-        return None
-    if it.get("tmdb_id") in (SEASON_EXTRA if it["type"] == "movie" else SEASON_EXTRA_TV).get(name, {}):
-        return "fix"
-    return "kw" if set(SEASONS[name]["kw"]) & set(rel.get("kw") or []) else None
+def _season_fixed(it: dict, name: str) -> bool:
+    """On the fixed list of the season (films and series by their TMDB ID)."""
+    return it.get("tmdb_id") in (SEASON_EXTRA if it["type"] == "movie" else SEASON_EXTRA_TV).get(name, {})
 
 
 def _season_window(name: str, today: date | None = None) -> tuple[date, date, bool]:
@@ -2443,20 +2465,16 @@ def _season_info(name: str) -> dict:
 
 def _season_items(user: dict, name: str) -> list[dict]:
     cust = _season_custom().get(name) or {}
-    add, remove = {int(i) for i in cust.get("add") or []}, {int(i) for i in cust.get("remove") or []}
-    out, have = [], set()
-    for it in _label_rows(user, ("movie", "show")):
-        rel = (json.loads(it.pop("extra") or "{}").get("rel") or {})
-        if it["id"] in add or (it["id"] not in remove and _season_auto(it, name, rel)):
-            out.append(it)
-            have.add(it["id"])
-    if add - have:  # added by the admin but without TMDB data yet: _label_rows only reads titles with extra
-        acl, acl_p = _acl(user)
-        excl, hidden = _hidden_excl()
-        ids = sorted(add - have)
-        out += db.q(f"SELECT {ITEM_COLS} FROM items WHERE id IN ({','.join('?' * len(ids))}) AND type IN ('movie','show') "
-                    f"AND missing = 0 AND extra IS NULL{excl}{acl}", (*ids, *hidden, *acl_p))
-    return out
+    add, remove = [int(i) for i in cust.get("add") or []], {int(i) for i in cust.get("remove") or []}
+    movies, shows = list(SEASON_EXTRA.get(name, {})), list(SEASON_EXTRA_TV.get(name, {}))
+    ph = lambda xs: ",".join("?" * len(xs)) or "NULL"  # noqa: E731
+    acl, acl_p = _acl(user)
+    excl, hidden = _hidden_excl()
+    rows = db.q(f"""SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0
+                    AND ((type = 'movie' AND tmdb_id IN ({ph(movies)})) OR (type = 'show' AND tmdb_id IN ({ph(shows)}))
+                         OR id IN ({ph(add)})){excl}{acl}""", (*movies, *shows, *add, *hidden, *acl_p))
+    added = set(add)
+    return [it for it in rows if it["id"] in added or it["id"] not in remove]
 
 
 def _seasons_now(user: dict) -> list[tuple[str, list[dict]]]:
@@ -2491,15 +2509,9 @@ def _season_row(it: dict, remove: set[int] | None = None) -> dict:
 
 @router.get("/admin/seasons")
 def api_admin_seasons(user: dict = Depends(auth.admin_user)):
-    """Einstellungen › Saison-Genres: per season the fixed classics (in the library or not), the keyword hits and what
-    the admin added or took out. Reads every library, also hidden ones."""
-    rows = db.q("SELECT id, type, title, sort_title, year, tmdb_id, genres, has_poster, extra FROM items "
-                "WHERE type IN ('movie','show') AND missing = 0")
-    for r in rows:
-        try:
-            r["rel"] = json.loads(r.pop("extra") or "{}").get("rel") or {}
-        except ValueError:
-            r["rel"] = {}
+    """Einstellungen › Saison-Genres: per season the fixed list (in the library or not) and what the admin added or
+    took out. Reads every library, also hidden ones."""
+    rows = db.q("SELECT id, type, title, year, tmdb_id, has_poster FROM items WHERE type IN ('movie','show') AND missing = 0")
     by_id, by_tmdb = {r["id"]: r for r in rows}, {}
     for r in rows:
         if r["tmdb_id"]:
@@ -2509,12 +2521,10 @@ def api_admin_seasons(user: dict = Depends(auth.admin_user)):
         cust = custom.get(name) or {}
         add, remove = [int(i) for i in cust.get("add") or []], {int(i) for i in cust.get("remove") or []}
         fixed = [{"tmdb_id": tid, "type": typ, "label": label,
-                  "items": [{**_season_row(it, remove), "horror": _season_auto(it, name, it["rel"]) is None} for it in by_tmdb.get((typ, tid), [])]}
+                  "items": [_season_row(it, remove) for it in by_tmdb.get((typ, tid), [])]}
                  for typ, src in (("movie", SEASON_EXTRA), ("show", SEASON_EXTRA_TV)) for tid, label in src.get(name, {}).items()]
         fixed.sort(key=lambda f: (not f["items"], f["label"].lower()))
-        kw = sorted((r for r in rows if _season_auto(r, name, r["rel"]) == "kw"), key=lambda r: (r["sort_title"] or r["title"] or "").lower())
-        out.append({"name": name, **_season_info(name), "horror": SEASONS[name]["horror"], "fixed": fixed,
-                    "keyword": [_season_row(r, remove) for r in kw], "added": [_season_row(by_id[i]) for i in add if i in by_id]})
+        out.append({"name": name, **_season_info(name), "fixed": fixed, "added": [_season_row(by_id[i]) for i in add if i in by_id]})
     return out
 
 

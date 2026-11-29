@@ -400,7 +400,7 @@
   };
 
   // Admin › Medien › Saison-Genres: Weihnachten, Ostern, Halloween - the fixed classics (in the library or not),
-  // the TMDB keyword hits, and titles the admin adds or takes out (user request 2026-11-28)
+  // and titles the admin adds or takes out (user request 2026-11-28; no TMDB keywords since 2026-11-29)
   SECTIONS.saisongenres = async el => {
     const fmtDay = iso => new Date(iso + "T12:00:00").toLocaleDateString("de-AT", {day: "numeric", month: "long", year: "numeric"});
     const typ = t => t.type === "show" ? "📺" : "🎬";
@@ -408,34 +408,31 @@
     let data = await api("/admin/seasons"), open = data.find(s => s.active)?.name || data[0]?.name;
     const save = async s => {
       await api(`/admin/seasons/${encodeURIComponent(s.name)}`, {method: "PUT", body: {add: s.added.map(t => t.id),
-        remove: [...s.fixed.flatMap(f => f.items), ...s.keyword].filter(t => t.removed).map(t => t.id)}});
+        remove: s.fixed.flatMap(f => f.items).filter(t => t.removed).map(t => t.id)}});
       toast("Gespeichert");
     };
     const toggleBtn = t => `<button class="linkbtn" data-tog="${t.id}">${t.removed ? "Wieder aufnehmen" : "Herausnehmen"}</button>`;
     const render = () => {
-      el.innerHTML = `<p class="hint">Saison-Genres erscheinen auf der Startseite nur in ihrem Zeitraum. Welche Titel dazugehören, kommt aus drei Quellen: einer festen Liste von Klassikern, dem TMDB-Schlagwort (z. B. „christmas“) und dem, was du hier selbst hinzufügst. Einzelne Titel kannst du herausnehmen – das gilt für alle Profile.</p>
+      el.innerHTML = `<p class="hint">Saison-Genres erscheinen auf der Startseite nur in ihrem Zeitraum. Dazu gehören die feste Liste (was jedes Jahr zu der Zeit im Fernsehen läuft) und was du hier selbst hinzufügst. Einzelne Titel kannst du herausnehmen – das gilt für alle Profile.</p>
         <div class="segtabs">${data.map(s => `<button class="${s.name === open ? "primary" : ""}" data-open="${esc(s.name)}">${esc(s.name)} <span class="hint">${s.active ? "· gerade sichtbar" : ""}</span></button>`).join(" ")}</div>
         ${data.filter(s => s.name === open).map(s => {
           const have = s.fixed.filter(f => f.items.length).length;
-          return `<p class="hint">Sichtbar: ${esc(s.when)} · ${s.active ? `gerade sichtbar, bis ${fmtDay(s.end)}` : `nächstes Mal ${fmtDay(s.start)} – ${fmtDay(s.end)}`}${s.horror ? "" : " · Horrorfilme werden automatisch nicht aufgenommen"}</p>
+          return `<p class="hint">Sichtbar: ${esc(s.when)} · ${s.active ? `gerade sichtbar, bis ${fmtDay(s.end)}` : `nächstes Mal ${fmtDay(s.start)} – ${fmtDay(s.end)}`}</p>
           <h3>Fest enthalten <span class="hint">${have} von ${s.fixed.length} in der Mediathek</span></h3>
-          <div class="sglist">${s.fixed.map(f => f.items.length ? f.items.map(t => `<div class="sgrow${t.removed || t.horror ? " off" : ""}">
-              <span class="sgst ok" title="In der Mediathek">✓</span><span class="sgname">${name(t)} <span class="hint">· vorhanden${t.removed ? " · herausgenommen" : t.horror ? " · Horror, wird nicht gezeigt" : ""}</span></span>${t.horror ? "" : toggleBtn(t)}</div>`).join("")
+          <div class="sglist">${s.fixed.map(f => f.items.length ? f.items.map(t => `<div class="sgrow${t.removed ? " off" : ""}">
+              <span class="sgst ok" title="In der Mediathek">✓</span><span class="sgname">${name(t)} <span class="hint">· vorhanden${t.removed ? " · herausgenommen" : ""}</span></span>${toggleBtn(t)}</div>`).join("")
             : `<div class="sgrow off"><span class="sgst" title="Nicht in der Mediathek">✗</span><span class="sgname">${typ(f)} ${esc(f.label)} <span class="hint">· nicht vorhanden</span></span></div>`).join("") || `<p class="hint">Keine festen Titel.</p>`}</div>
           <h3>Selbst hinzugefügt <span class="hint">${s.added.length}</span></h3>
           <div class="sglist">${s.added.map(t => `<div class="sgrow"><span class="sgst ok">✓</span><span class="sgname">${name(t)}</span><button class="linkbtn" data-del="${t.id}">Entfernen</button></div>`).join("") || `<p class="hint">Noch nichts hinzugefügt.</p>`}</div>
-          <div class="sgadd"><input id="sgq" type="search" placeholder="Film oder Serie suchen und hinzufügen …" autocomplete="off"><div id="sgres" class="sglist"></div></div>
-          <h3>Über das TMDB-Schlagwort <span class="hint">${s.keyword.length}</span></h3>
-          <details><summary class="hint">Liste anzeigen</summary><div class="sglist">${s.keyword.map(t => `<div class="sgrow${t.removed ? " off" : ""}"><span class="sgst ok">✓</span><span class="sgname">${name(t)}${t.removed ? ` <span class="hint">· herausgenommen</span>` : ""}</span>${toggleBtn(t)}</div>`).join("") || `<p class="hint">Keine Treffer.</p>`}</div></details>`;
+          <div class="sgadd"><input id="sgq" type="search" placeholder="Film oder Serie suchen und hinzufügen …" autocomplete="off"><div id="sgres" class="sglist"></div></div>`;
         }).join("")}`;
       el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => { open = b.dataset.open; render(); });
       const s = data.find(x => x.name === open);
       if (!s) return;
-      const keepOpen = el.querySelector("details")?.open;
       el.querySelectorAll("[data-tog]").forEach(b => b.onclick = async () => {
-        const id = +b.dataset.tog, det = el.querySelector("details")?.open;
-        [...s.fixed.flatMap(f => f.items), ...s.keyword].filter(t => t.id === id).forEach(t => t.removed = !t.removed);
-        await save(s).catch(e => alert(e.message)); render(); if (det) el.querySelector("details").open = true;
+        const id = +b.dataset.tog;
+        s.fixed.flatMap(f => f.items).filter(t => t.id === id).forEach(t => t.removed = !t.removed);
+        await save(s).catch(e => alert(e.message)); render();
       });
       el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
         s.added = s.added.filter(t => t.id !== +b.dataset.del); await save(s).catch(e => alert(e.message)); render();
@@ -451,11 +448,10 @@
         res.querySelectorAll("[data-add]").forEach(b => b.onclick = async () => {
           const t = titles.find(x => x.id === +b.dataset.add);
           s.added.push({id: t.id, type: t.type, title: t.title, year: t.year});
-          [...s.fixed.flatMap(f => f.items), ...s.keyword].filter(x => x.id === t.id).forEach(x => x.removed = false);
+          s.fixed.flatMap(f => f.items).filter(x => x.id === t.id).forEach(x => x.removed = false);
           await save(s).catch(e => alert(e.message)); render();
         });
       }, 250); };
-      if (keepOpen) el.querySelector("details").open = true;
     };
     render();
   };
