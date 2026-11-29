@@ -278,6 +278,10 @@ h2 { font-size: 34px; font-weight: 500; margin: 40px 0 16px; color: #ddd; }
 .hb { display: inline-block; font-size: 28px; padding: 14px 34px; border-radius: 8px; background: rgba(255,255,255,.2); color: #fff; }
 .hero.focus { -webkit-transform: none; transform: none; box-shadow: 0 0 0 5px #fff !important; }
 .hero.focus .hb { background: #fff; color: #111; }
+.hinfo { margin-left: 14px; }
+.sgh .mico { width: 34px; height: 34px; vertical-align: -6px; margin-right: 12px; }
+/* the banner button not chosen right now ("Info" until → is pressed), in every layout */
+.hero.focus .hs .hb.hbo { background: rgba(255,255,255,.2) !important; color: #fff !important; }
 .hdots { position: absolute; right: 36px; bottom: 30px; z-index: 1; }
 .hdots i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: rgba(255,255,255,.35); margin-left: 12px; }
 .hdots i.on { background: #fff; }

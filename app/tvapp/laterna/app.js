@@ -479,8 +479,24 @@
   // ------------------------------------------------------------ hero banner (home): one focusable, ← → page through the titles
   var heroTimer;
   function trim(s) { return String(s || "").replace(/^\s+|\s+$/g, ""); }
+  // banner buttons (user wish 2026-11-30): films have "Abspielen" and "Info" (to the film's page); → on "Abspielen" goes
+  // to "Info", → on "Info" to the next title, ← back to "Abspielen" (and from there into the menu, as before)
+  var heroSel = 0;
+  function heroCur() { var s = heroSlides(); for (var i = 0; i < s.length; i++) if (/\bon\b/.test(s[i].className)) return s[i]; return null; }
+  function heroMark(sel) {
+    var c = heroCur(); heroSel = c && c.querySelector(".hinfo") ? sel : 0;
+    var b = c ? c.querySelectorAll(".hb") : [];
+    for (var i = 0; i < b.length; i++) b[i].className = "hb" + (i ? " hinfo" : "") + (i === heroSel ? "" : " hbo");
+  }
+  function heroKey(dir) {  // true when the banner used the key
+    if (!focused || !focused.getAttribute("data-hero")) return false;
+    if (dir > 0 && !heroSel && heroCur() && heroCur().querySelector(".hinfo")) { heroMark(1); return true; }
+    if (dir < 0 && heroSel) { heroMark(0); return true; }
+    return dir > 0 && heroShow(1);
+  }
   function hero(items) {
     if (!items || !items.length) return "";
+    heroSel = 0;
     var h = '<div class="hero f" data-id="hero" data-hero="1">';
     for (var i = 0; i < items.length; i++) {
       var it = items[i], facts = [], gs = (it.genres || "").split(","), gl = [];
@@ -492,7 +508,8 @@
       // the title lettering (TMDB logo): shown by the streaming layouts instead of the title as text
       var lg = it.title_logo_url ? '<img class="hlogo" src="' + esc(it.title_logo_url) + '" alt="">' : "";
       h += '<div class="hs' + (i ? "" : " on") + '" data-item="' + it.id + '" data-type="' + it.type + '" style="' + bg(it.backdrop_url || it.thumb_url) + '"><div class="htext"><div class="hk">' + (it.type === "show" ? "Serie" : "Film") +
-        "</div>" + lg + "<h1" + (lg ? ' class="haslogo"' : "") + ">" + esc(it.title) + '</h1><div class="hf">' + facts.join('<i class="sep">·</i>') + "</div><p>" + esc(it.overview || "") + '</p><div class="hb">▶ ' + (it.type === "movie" ? "Abspielen" : "Ansehen") + "</div></div></div>";
+        "</div>" + lg + "<h1" + (lg ? ' class="haslogo"' : "") + ">" + esc(it.title) + '</h1><div class="hf">' + facts.join('<i class="sep">·</i>') + "</div><p>" + esc(it.overview || "") + '</p><div class="hb">▶ ' + (it.type === "movie" ? "Abspielen" : "Ansehen") + "</div>" +
+        (it.type === "movie" ? ' <div class="hb hinfo hbo">&#9432; Info</div>' : "") + "</div></div>";
     }
     h += '<div class="hdots">'; for (var d = 0; d < items.length; d++) h += "<i" + (d ? "" : ' class="on"') + "></i>";
     return h + "</div></div>";
@@ -505,18 +522,20 @@
     if (next < 0) next = s.length - 1;  // wraps around (→ pages; ← leads into the menu)
     if (next >= s.length) next = 0;
     for (var j = 0; j < s.length; j++) { s[j].className = "hs" + (j === next ? " on" : ""); if (dots[j]) dots[j].className = j === next ? "on" : ""; }
+    heroMark(0);
     return true;
   }
   function heroOpen() {
-    var s = heroSlides();
-    for (var i = 0; i < s.length; i++) if (/\bon\b/.test(s[i].className)) {
-      var id = +s[i].getAttribute("data-item");
-      return s[i].getAttribute("data-type") === "movie" ? go("play", {id: id}) : go("detail", {id: id});
-    }
+    var c = heroCur(); if (!c) return;
+    var id = +c.getAttribute("data-item");
+    return c.getAttribute("data-type") === "movie" && !heroSel ? go("play", {id: id}) : go("detail", {id: id});
   }
   function heroStart() {
     clearInterval(heroTimer);
-    heroTimer = setInterval(function () { if (!screen || !screen.querySelector(".hero")) return clearInterval(heroTimer); heroShow(1); }, 8000);
+    heroTimer = setInterval(function () {
+      if (!screen || !screen.querySelector(".hero")) return clearInterval(heroTimer);
+      if (!heroSel || !(focused && focused.getAttribute("data-hero"))) heroShow(1);  // stays on the title while "Info" is chosen
+    }, 8000);
   }
 
   // ------------------------------------------------------------ screens
@@ -1046,13 +1065,14 @@
       for (i = 0; i < ta.people.length; i++) h += '<span class="tch f" data-id="tp' + i + '" data-person="' + esc(ta.people[i].name) + '">' + MICON.profile + esc(ta.people[i].name) + "</span>";
       el.innerHTML = h;
     });
-    api("GET", "/search?q=" + encodeURIComponent(q), null, function (err, items) {
+    // shows=1: a matching episode brings its series instead of a row "Folgen"; films & series, music and other videos
+    // each under their own heading, so a song is not mistaken for a film (user wish 2026-11-30)
+    api("GET", "/search?shows=1&q=" + encodeURIComponent(q), null, function (err, items) {
       if (err || !$("res")) return;
-      var posters = [], eps = [], i;
-      for (i = 0; i < items.length; i++) (items[i].type === "episode" ? eps : posters).push(items[i]);
+      var groups = [["Filme & Serien", MICON.movie, /^(movie|show)$/, []], ["Musik", MICON.music, /^(artist|album|track)$/, []], ["Videos", MICON.photo, /./, []]], i, g;
+      for (i = 0; i < items.length; i++) for (g = 0; g < groups.length; g++) if (groups[g][2].test(items[i].type)) { groups[g][3].push(items[i]); break; }
       var h = "";
-      if (posters.length) h += "<h2>Ergebnisse für „" + esc(q) + "“</h2>" + grid(posters);
-      if (eps.length) h += row(posters.length ? "Folgen" : "Folgen zu „" + q + "“", eps, true);
+      for (g = 0; g < groups.length; g++) if (groups[g][3].length) h += '<h2 class="sgh">' + groups[g][1] + groups[g][0] + " <span class=\"muted\">" + groups[g][3].length + "</span></h2>" + grid(groups[g][3]);
       $("res").innerHTML = h || '<p class="big muted">Keine Treffer für „' + esc(q) + "“.</p>";
     });
   }
@@ -2051,7 +2071,9 @@
   // "origin" goes back to where it was started. stop = false when the playback already ended (finished() reported it).
   function leavePlayer(stop) {
     var it = P && P.item, show = it && it.type === "episode" && it.show ? it.show.id : null, sn = it ? it.season_number : null;
-    if (stop) stopPlayer();
+    // also when it ended by itself: AVPlay stays open otherwise and its subtitles (e.g. the credits of "Der Schacht 2")
+    // stayed on the home screen (2026-11-30); finished() already reported "watched", so no second report then
+    stopPlayer(!stop);
     var prev = stack[stack.length - 2];
     if (show && PREFS.player_back !== "origin" && !(prev && prev.name === "detail" && prev.args && prev.args.id === show)) {
       stack.pop();
@@ -2059,10 +2081,12 @@
     }
     back();
   }
-  function stopPlayer() {
+  function stopPlayer(noReport) {
     if (!P) return;
-    clearInterval(P.pauseClock);
-    report(false);
+    clearInterval(P.pauseClock); clearTimeout(P.hideTimer);
+    if (!noReport && !P.ended) report(false);
+    if ($("sub")) $("sub").textContent = "";
+    try { if (av) { av.setSilentSubtitle(true); } } catch (e) {}
     try { if (av) { av.stop(); av.close(); } } catch (e) {}
     var v = $("vid"); if (v) { v.pause(); v.removeAttribute("src"); v.parentNode.removeChild(v); }
     $("av-player").style.display = "none"; $("screen").style.background = ""; document.body.style.background = ""; document.documentElement.style.background = "";
@@ -2191,8 +2215,8 @@
     if (name === "tileorder" && toKey(k)) { if (ev.preventDefault) ev.preventDefault(); return; }
     if (focused && focused.tagName === "INPUT" && (k === K.LEFT || k === K.RIGHT || k === K.BACKSPACE)) return;  // let the text field handle it
     switch (k) {
-      case K.LEFT: ev.preventDefault(); return move("left");  // on the banner too: ← opens the menu (user wish 2026-11-19), → pages through the titles
-      case K.RIGHT: ev.preventDefault(); if (focused && focused.getAttribute("data-hero") && heroShow(1)) return; return move("right");
+      case K.LEFT: ev.preventDefault(); if (heroKey(-1)) return; return move("left");  // on the banner too: ← opens the menu (user wish 2026-11-19), → pages through the titles
+      case K.RIGHT: ev.preventDefault(); if (heroKey(1)) return; return move("right");
       case K.UP: ev.preventDefault(); return move("up");
       case K.DOWN: ev.preventDefault(); return move("down");
       case K.OK: ev.preventDefault(); return onOk();
