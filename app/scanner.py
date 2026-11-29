@@ -790,6 +790,9 @@ def _after_scan(lib: dict, started: int, count: int, refresh_metadata: bool = Tr
     if refresh_metadata and lib["type"] in ("movie", "tv", "mixed") and library_options(lib)["agent"] == "tmdb":
         scan_state.update({"progress": "Metadaten", "phase": "metadata", "done": 0, "total": 0})
         metadata.refresh_library(lib["id"], only_ids=only_ids, progress=lambda done, total: scan_state.update({"done": done, "total": total}))
+    if lib["type"] in ("movie", "mixed") and (new_items or refresh_metadata):
+        # film series of the new films and the A-Z order, in the background (2026-11-29: waited up to 6 hours)
+        threading.Thread(target=metadata.after_scan, daemon=True, name="laterna-series").start()
     if lib["type"] in ("tv", "mixed"):
         from . import segments  # intro/credits of new episodes, in the background
         segments.detect_async(lib["id"])
