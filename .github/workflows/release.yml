@@ -65,6 +65,7 @@ jobs:
           name: android
           path: out/
           if-no-files-found: error
+          retention-days: 1
 
   desktop-windows:
     # Windows-Installer nativ: unter wine hängt electron-builder in GitHub Actions beim Bearbeiten der Laterna.exe
@@ -87,6 +88,7 @@ jobs:
           name: desktop-windows
           path: desktop/dist/Laterna-Setup-*.exe
           if-no-files-found: error
+          retention-days: 1
 
   desktop:
     # Linux und macOS, dazu latest.json mit allen vier Dateien; das Artefakt "desktop" geht ans Release
@@ -111,6 +113,7 @@ jobs:
           name: desktop
           path: out/
           if-no-files-found: error
+          retention-days: 1
 
   image:
     needs: [version, android]
