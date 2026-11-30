@@ -88,6 +88,8 @@ jobs:
           node-version: 22
       - name: Windows-Installer bauen
         working-directory: desktop
+        env:
+          GH_TOKEN: ""  # mit Token will electron-builder auf GitHub veröffentlichen und bricht ab ("reading 'channel'")
         run: |
           npm install --no-audit --no-fund --loglevel=error
           npx electron-builder --win --publish never
