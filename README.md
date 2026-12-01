@@ -12,7 +12,11 @@ Keine externe Datenbank, keine Cloud-Anbindung, kein Konto nötig.
 - Bibliotheken für **Filme** und **Serien** (beliebig viele Pfade), automatischer Scan beim Start und alle N Stunden
 - Dateinamen-Parser (`Titel (2019)`, `Titel.2019.1080p…`, `S01E02`, `2x01`, Staffel-Ordner)
 - Metadaten/Poster/Backdrops von **TMDB** (optionaler API-Key), lokale `poster.jpg`/`fanart.jpg`/`.nfo` werden bevorzugt
-- Manuelles Identifizieren falscher Treffer
+- **Automatische Zuordnung** zum richtigen TMDB-Titel: Eine ID im Ordnernamen (`{tmdb-…}`, `{tvdb-…}`, `{imdb-…}`
+  wie bei Plex/Jellyfin) oder die Zuordnung aus Sonarr/Radarr hat Vorrang. Sonst entscheidet die Suche nach Titel und Jahr.
+  Ähnliche Kandidaten prüft Laterna am Ordnerinhalt nach: bei Filmen die Laufzeit, bei Serien die Staffeln, Folgenzahlen und Folgentitel.
+  Falsche Treffer korrigiert ein regelmäßiger Abgleich mit Ordnernamen und Sonarr/Radarr von selbst.
+  Manuelles Identifizieren bleibt für die seltenen Fälle, in denen das alles nicht reicht.
 - **Direct Play** wenn der Browser das Format kann, sonst **Transcoding** als fragmentiertes MP4
 - Hardware-Encoding automatisch erkannt: **VAAPI** (Intel/AMD), **NVENC** (NVIDIA), **QSV**, **V4L2** (Raspberry Pi), Fallback auf Software
 - Qualitätsstufen Original/1080p/720p/480p/360p, Tonspur- und Untertitelwahl (Text-Untertitel als WebVTT, Bitmap-Untertitel werden eingebrannt), externe `.srt`
@@ -21,6 +25,10 @@ Keine externe Datenbank, keine Cloud-Anbindung, kein Konto nötig.
 - Serien-Bibliotheken kommen auch ohne `S01E02`-Namen zurecht: Unterordner = Serie, Staffel aus Ordnernamen
   (`Season 2`, `Staffel 2`, `4 - Tom Baker`), Dateien ohne Nummer werden fortlaufend nummeriert, `1 of 6` wird zum Teil
 - Mehrere Benutzer (Admin/Normal), Fortschritt, „Weiterschauen“, „Nächste Episoden“, Auto-Play der nächsten Folge
+- **Haushalte:** Mehrere Haushalte auf einem Server, etwa für Familie und Freunde. Jedes Konto ohne Admin-Rechte führt
+  seinen eigenen Haushalt mit eigenen Profilen, Altersfreigaben, PIN, Geräten, Fernsehern und Statistik. Weitere
+  Mitglieder können Haushalts-Admin werden. Die Admins legen Haushalte an, benennen sie um und verschieben Konten
+  und Profile dazwischen, Verlauf, Fortschritt, Bewertungen und Merkliste bleiben dabei erhalten.
 - Benutzer-Einladung per E-Mail: Zugangsdaten werden gemailt, Passwort muss beim ersten Login geändert werden;
   „Zugangsdaten mailen“ setzt jederzeit ein neues Passwort und verschickt es
 - **Eingebauter Mailserver** (nur Versand): Laterna stellt Mails per MX-Abfrage direkt beim Empfänger zu, optional
@@ -102,6 +110,7 @@ Die Streaming-Layouts ändern nicht mehr nur Farben, sondern bringen in `app/web
 - **Kopfleiste:** Sie bietet die Reiter Startseite, Angesagt, Aktivität und Mein Profil sowie einen Regler für die Kartengröße. Rechts sitzen Dashboard und Einstellungen und ein Avatar-Menü mit Ankündigungen, Problemmeldungen, App-Installation, Hilfe, Tastaturkürzeln und Benutzerwechsel.
 - **Konto:** Dazu gehören Profilbild, Name, E-Mail und Passwort, außerdem Zwei-Faktor-Anmeldung per Authenticator-App (TOTP). Weiter gibt es Home-PIN, Ton und Untertitel, die „Gesehen“-Anzeige, das Teilen von Aktivitäten, verbundene Konten und Konto löschen.
 - **Laterna Home:** verwaltete Mitbenutzer mit optionaler 4-stelliger PIN, ein Gastkonto, „Wer schaut?“ unter `/switch` und Mediatheken-Zugriff pro Benutzer.
+- **Haushalte:** Neben Laterna Home, dem Haushalt des Servers, bekommt jedes neue Konto ohne Admin-Rechte einen eigenen Haushalt und legt dort selbst Profile an, zum Beispiel für die Kinder. Nur die Mitglieder sehen sie, auch bei „Wer schaut?“ am Fernseher. Haushalts-Admins verwalten Mitglieder & Profile, Zugriff & Altersfreigaben, Geräte & Fernseher, Bildschirmschoner und Statistik ihres Haushalts. Unter Benutzer benennen die Admins Haushalte um und verschieben Konten und Profile mit „⇄ Haushalt“ in einen anderen oder einen neuen eigenen.
 - **Laterna Web:** Allgemein, Qualität getrennt nach Heimnetz und Internet, Debug mit Direct Play und Direct Stream, Wiedergabegerät mit Untertitel-Stil, Einbrennen, Downmix-Normalisierung.
 - **Server › Status:** Dashboard mit laufenden Wiedergaben und Statistik, Benachrichtigungen, Konvertierungen und gemeldete Probleme.
 - **Server › Einstellungen:** Allgemein, Fernzugriff mit Erreichbarkeitsprüfung, Metadaten-Agenten, Mediathek, Netzwerk und Transcoder. Außerdem Sprachen, Geplante Aufgaben mit Sicherung, Optimierung und Aufräumen, Extras mit Trailer-Regeln und Vorspann, E-Mail, Google/Apple sowie Webhooks.
