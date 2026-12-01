@@ -35,6 +35,10 @@ Keine externe Datenbank, keine Cloud-Anbindung, kein Konto nötig.
   DKIM-signiert; die Einstellungsseite prüft Port 25 und zeigt die nötigen SPF-/DKIM-DNS-Einträge. Alternativ ein
   externes SMTP-Konto
 - Suche, Kapitel, Stream-Infos, Admin-Übersicht aktiver Wiedergaben
+- **Apps:** TV-App für Samsung-Fernseher (Tizen), installiert direkt aus den Einstellungen, dazu eine Android-App für
+  Handy, Tablet und Android TV / Google TV / Fire TV sowie Desktop-Apps für Windows, macOS und Linux.
+  **Getestet sind die Fernseher-Apps bisher nur auf Samsung-TVs.** Auf Android TV, Google TV, Fire TV und Fernsehern
+  anderer Hersteller sollte die App laufen, ausprobiert ist sie dort aber noch nicht.
 - **Hörbücher** (Musik-Mediathek mit Option „Hörbuch-Modus“, automatisch beim Symbol „Buch“): Kapitel aus M4B-Dateien
   mit Sprung von Kapitel zu Kapitel, Abspieltempo 0,75–2×, Sleep-Timer (Minuten, Kapitelende, Ende des Teils),
   15 s zurück / 30 s vor, Fortschritt pro Benutzer auf dem Server („Weiterhören“ auf jedem Gerät und auf der Startseite)
