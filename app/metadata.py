@@ -242,6 +242,63 @@ def series_keys() -> int:
             changed += 1
     if changed:
         log.info("Filmreihen-Sortierung: %d Filme neu eingeordnet", changed)
+    return changed + show_keys()
+
+
+def _compact(t: str) -> str:
+    return "".join(c for c in t if c.isalnum())
+
+
+def _starts_with_show(title: str, key: str) -> bool:
+    """title begins with the show name key as whole words, spaces and dashes not counting:
+    "dragon ball daima" with "dragonball", "stargate atlantis" with "stargate" - but not "stargateway" or "bingo" with "bing"."""
+    k = _compact(key)
+    n = 0
+    for i, c in enumerate(title):
+        if c.isalnum():
+            if n == len(k) or c != k[n]:
+                return False
+            n += 1
+            if n == len(k):
+                return i + 1 == len(title) or not title[i + 1].isalnum()
+    return False
+
+
+def show_keys() -> int:
+    """Shows of one franchise in year order (user wish 2026-12-01): "Dragonball" 1986, "Dragonball Z" 1989 … "Dragon Ball
+    DAIMA" 2024 instead of DAIMA first because of the spelling; "Stargate" 1997, "Stargate: Infinity" 2002, "Stargate Atlantis"
+    2004 …; "Scrubs – Die Anfänger" 2001 before "Scrubs" 2026. A show name (at least 4 letters) that other shows start with is
+    the franchise; all its shows sort under the title of the oldest one, then by year (rel.col_sort / rel.col_order as for films)."""
+    rows = db.q("SELECT id, year, sort_title, extra FROM items WHERE type = 'show' AND missing = 0")
+    titles = {r["sort_title"] or "" for r in rows}
+    keys = sorted({t for t in titles if len(_compact(t)) >= 4 and any(o != t and _starts_with_show(o, t) for o in titles)},
+                  key=lambda t: len(_compact(t)))
+    grouped, first = [], {}
+    for r in rows:
+        st = r["sort_title"] or ""
+        k = next((k for k in keys if _starts_with_show(st, k)), None)  # shortest first: the whole franchise
+        if k:
+            pos = (r["year"] or 9999, st)
+            if k not in first or pos < first[k]:
+                first[k] = pos
+        grouped.append((r, k))
+    changed = 0
+    for r, k in grouped:
+        try:
+            ex = json.loads(r["extra"] or "{}") or {}
+        except ValueError:
+            ex = {}
+        rel = ex.get("rel") or {}
+        cs = first[k][1] if k else None
+        if rel.get("col_sort") != cs or rel.get("col_order") is not None:
+            if not cs and not rel:
+                continue
+            rel["col_sort"], rel["col_order"] = cs, None
+            ex["rel"] = rel
+            db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex), r["id"]))
+            changed += 1
+    if changed:
+        log.info("Serien-Sortierung: %d Serien neu eingeordnet", changed)
     return changed
 
 
@@ -296,10 +353,10 @@ def related(item: dict, force: bool = False, regroup: bool = True) -> dict:
                        "lang": v.get("iso_639_1")} for v in vids[:24]]}
     extra["rel"] = rel
     db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(extra), item["id"]))
-    if regroup and kind == "movie":
+    if regroup and kind in ("movie", "tv"):
         # the key above is the series name; the other films of the series sort under the title of its first film
         # (and in year order) - without this the new film stood apart until the next 6-hour run (2026-11-29)
-        series_keys()
+        series_keys() if kind == "movie" else show_keys()  # shows: same for a franchise (Dragonball, Stargate)
         row = db.q1("SELECT extra FROM items WHERE id = ?", (item["id"],))
         rel = (json.loads((row or {}).get("extra") or "{}") or {}).get("rel") or rel
     return rel
