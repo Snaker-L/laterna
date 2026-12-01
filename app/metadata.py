@@ -203,25 +203,38 @@ def series_keys() -> int:
     grouped, first = [], {}
     for r, ex, rel, cs, order in parsed:
         st = r["sort_title"] or ""
+        trailing = False
         if not cs:
             try:
                 managed = arr.radarr_managed(r)
             except Exception:  # noqa: BLE001
                 managed = False
             if not managed:
-                cs = next((k for k in longest_first if any(st.startswith(k + s) for s in seps)), None)
+                cs = next((k for k in longest_first if st == k or any(st.startswith(k + s) for s in seps)), None)
             if not cs:  # "Superman Returns" next to the Superman films: series name + one more word (not "Up in the Air")
                 cs = next((k for k in longest_first if len(k) >= 6 and st.startswith(k + " ") and " " not in st[len(k) + 1:].strip()), None)
             if not cs:
                 cs = next((k for k in alone_keys if st == k or any(st.startswith(k + s) for s in seps)), None)
-        if cs:
+            if not cs and managed:
+                # Radarr keeps them out of the series (Paw Patrol specials, Transformers 1986, Star Trek: Sektion 31,
+                # the Carrie remakes): they stand right next to it instead of somewhere else under the letter - older
+                # ones in front of the series ("Stargate" 1994 before "Stargate: Continuum"), newer ones after it
+                cs = next((k for k in longest_first if len(k) >= 3 and (st == k or any(st.startswith(k + s) for s in seps))), None)
+                trailing = bool(cs)
+        if cs and not trailing:
             pos = (order if order is not None else r["year"] or 9999, st)
             if cs not in first or pos < first[cs]:
                 first[cs] = pos
-        grouped.append((r, ex, rel, cs, order))
+        grouped.append((r, ex, rel, cs, order, trailing))
     changed = 0
-    for r, ex, rel, cs, order in grouped:
-        cs = first[cs][1] if cs else None
+    for r, ex, rel, cs, order, trailing in grouped:
+        if cs not in first:
+            cs = None
+        else:
+            if trailing:
+                y, fy = r["year"] or 9999, first[cs][0]
+                order = y - 100000 if y < fy else y + 100000
+            cs = first[cs][1]
         if rel.get("col_sort") != cs or rel.get("col_order") != order:
             rel["col_sort"], rel["col_order"] = cs, order
             ex["rel"] = rel

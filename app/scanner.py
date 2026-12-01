@@ -111,8 +111,13 @@ def parse_episode_end(name: str) -> int | None:
 
 
 def sort_key(title: str) -> str:
-    # articles count, like the title on screen: "Der Zauberer von Oz" under D (until 0.93.2 they were skipped)
-    return title.lower().strip()
+    """Articles count, like the title on screen: "Der Zauberer von Oz" under D (until 0.93.2 they were skipped).
+    Umlauts and accents sort like their base letter, as in a dictionary ("Jäger des verlorenen Schatzes" before "James Bond",
+    not after "Jurassic Park"), quotes and dots in front do not count ("…und dann kam Polly" under U)."""
+    import unicodedata  # noqa: PLC0415
+    t = title.lower().strip().replace("ß", "ss")
+    t = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
+    return re.sub(r"^[\W_]+", "", t) or t
 
 
 def resort_titles() -> int:

@@ -2231,6 +2231,7 @@
   window.laternaKey = function (code) {
     if (window.LaternaScreensaver && LaternaScreensaver.isShown()) return LaternaScreensaver.hide();  // the key only ends the screensaver
     if (window.LaternaScreensaver) LaternaScreensaver.setActive();
+    lastKeyAt = Date.now();
     onKey({keyCode: code, preventDefault: function () {}});
   };
   // Bildschirmschoner: lanterns after the household's idle time (Einstellungen › Haushalt), never in the player / a trailer
@@ -2371,6 +2372,19 @@
     setTimeout(function () { location.reload(); }, 2500);
   }
   document.addEventListener("visibilitychange", function () { if (document.hidden && RLD && !P) location.reload(); });
+
+  // user wish 2026-12-01: updates start by themselves. A TV that stays on Laterna never closed the app, so "Später" (or no
+  // answer at all) kept the old version for days. After 10 minutes without a key press - never during a film, a trailer or
+  // the update itself - new code is loaded and a new shell installed without asking; Laterna then starts again as usual.
+  var lastKeyAt = Date.now(), IDLE_UPDATE = 10 * 60000;
+  ["keydown", "mousedown", "touchstart"].forEach(function (t) { window.addEventListener(t, function () { lastKeyAt = Date.now(); }, true); });
+  setInterval(function () {
+    if ((!RLD && !UPD) || P || XT || $("updscreen") || Date.now() - lastKeyAt < IDLE_UPDATE) return;
+    var name = stack.length ? stack[stack.length - 1].name : "";
+    if (name === "play" || name === "xvideo" || name === "pair") return;
+    lastKeyAt = Date.now();  // one try per idle period
+    if (UPD) runUpdate(UPD.version); else location.reload();
+  }, 30000);
 
   // start screen: optional sound from the server (/static/intro.mp3), then fade out; any key skips it
   function splash() {
