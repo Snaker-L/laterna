@@ -2222,7 +2222,7 @@ def _title_key():
     """Python counterpart of TITLE_ORDER for lists sorted in memory."""
     cs = {r["id"]: (r["cs"], r["co"]) for r in _pooled(
         "SELECT id, json_extract(extra, '$.rel.col_sort') AS cs, json_extract(extra, '$.rel.col_order') AS co FROM items "
-        "WHERE type = 'movie' AND missing = 0 AND json_extract(extra, '$.rel.col_sort') IS NOT NULL", ())}
+        "WHERE type IN ('movie', 'show') AND missing = 0 AND json_extract(extra, '$.rel.col_sort') IS NOT NULL", ())}
 
     def key(it):
         st = (it["sort_title"] or it["title"] or "").lower()
