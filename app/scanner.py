@@ -292,12 +292,20 @@ def _upsert_file_item(library_id: int, item_type: str, parent_id: int | None, ti
 
 
 def _upsert_container_item(library_id: int, item_type: str, parent_id: int | None, title: str, year: int | None,
-                           season: int | None = None, path: str | None = None, folder: str | None = None) -> int:
+                           season: int | None = None, path: str | None = None, folder: str | None = None,
+                           old_title: str | None = None, force_year: bool = False) -> int:
     if item_type == "folder":  # photo/other-video folders are keyed by their directory
         existing = db.q1("SELECT * FROM items WHERE path = ?", (path,))
     elif item_type in ("artist", "album"):
         existing = db.q1("SELECT * FROM items WHERE library_id = ? AND type = ? AND IFNULL(parent_id,0) = IFNULL(?,0) AND lower(title) = lower(?)",
                          (library_id, item_type, parent_id, title))
+        if not existing and old_title and old_title.lower() != title.lower():
+            # the title now comes from the Lidarr folder: rename the album found by its former (tag) title
+            # instead of creating a second one, so cover and play state stay
+            existing = db.q1("SELECT * FROM items WHERE library_id = ? AND type = ? AND IFNULL(parent_id,0) = IFNULL(?,0) AND lower(title) = lower(?)",
+                             (library_id, item_type, parent_id, old_title))
+            if existing:
+                db.ex("UPDATE items SET title = ?, sort_title = ? WHERE id = ?", (title, sort_key(title), existing["id"]))
     elif item_type == "show":
         # a show is identified by its folder: after TMDB renamed it ("GOT" -> "Game of Thrones") the title no longer
         # matches the folder name, and matching by title would create a new show and lose the identification
@@ -311,7 +319,8 @@ def _upsert_container_item(library_id: int, item_type: str, parent_id: int | Non
         existing = db.q1("SELECT * FROM items WHERE parent_id = ? AND type = 'season' AND season_number = ?", (parent_id, season))
     now = db.now()
     if existing:
-        db.ex("UPDATE items SET missing = 0, updated_at = ?, parent_id = ?, year = COALESCE(year, ?), folder = COALESCE(?, folder) WHERE id = ?",
+        year_sql = "COALESCE(?, year)" if force_year else "COALESCE(year, ?)"
+        db.ex(f"UPDATE items SET missing = 0, updated_at = ?, parent_id = ?, year = {year_sql}, folder = COALESCE(?, folder) WHERE id = ?",
               (now, parent_id, year, folder, existing["id"]))
         return existing["id"]
     return db.ex(
@@ -541,7 +550,8 @@ def _year(v) -> int | None:
     return int(m.group(0)) if m else None
 
 
-TRACK_PREFIX_RE = re.compile(r"^\s*(?:(\d{1,2})[-.])?(\d{1,3})(?:\s*[-._]\s*|\s+)(.+)$")  # "1-03 - Titel", "03. Titel"
+LIDARR_ALBUM_RE = re.compile(r"^(.+?) \((\d{4})\)$")  # Lidarr album folder "Album (YYYY)"
+TRACK_PREFIX_RE =re.compile(r"^\s*(?:(\d{1,2})[-.])?(\d{1,3})(?:\s*[-._]\s*|\s+)(.+)$")  # "1-03 - Titel", "03. Titel"
 
 
 def _scan_music(lib: dict, roots: list[Path]) -> int:
@@ -583,11 +593,16 @@ def _scan_music(lib: dict, roots: list[Path]) -> int:
             for t, probe, tags in entries:
                 artist = (album_artist or tags.get("artist") or folder_artist or "Unbekannter Künstler").strip()
                 album = (tags.get("album") or folder_album or "Unbekanntes Album").strip()
+                year = _year(tags.get("date"))
+                old_album = None
+                lm = LIDARR_ALBUM_RE.match(folder_album) if folder_artist and len(rel) == 2 else None
+                if lm:  # Lidarr folder "Album (YYYY)": its name and year beat the tags (no "[Remastered]", no re-release year)
+                    old_album, album = album, lm.group(1).strip()
+                    year = int(lm.group(2))
                 m = TRACK_PREFIX_RE.match(t.stem)
                 title = (tags.get("title") or (m.group(3) if m else None) or t.stem).strip()
                 track_no = _num(tags.get("track")) or (int(m.group(2)) if m else None)
                 disc = _num(tags.get("disc")) or (int(m.group(1)) if m and m.group(1) else None)
-                year = _year(tags.get("date"))
                 scan_state["progress"] = f"{artist} – {album}"
                 _check_cancel()
                 artist_id = _upsert_container_item(lib["id"], "artist", None, artist, None)
@@ -607,7 +622,7 @@ def _scan_music(lib: dict, roots: list[Path]) -> int:
                         mbid = tags.get("musicbrainz_albumartistid") or tags.get("musicbrainz_artistid")
                         for kind, data in lidarr.artist_images(artist, mbid, tuple(missing)).items():
                             metadata.store_image(artist_id, kind, data)
-                album_id = _upsert_container_item(lib["id"], "album", artist_id, album, year)
+                album_id = _upsert_container_item(lib["id"], "album", artist_id, album, year, old_title=old_album, force_year=bool(lm))
                 if "poster" in sidecars and not db.q1("SELECT 1 FROM items WHERE id = ? AND has_poster > 0", (album_id,)):
                     metadata.store_image(album_id, "poster", sidecars["poster"].read_bytes())
                 try:
