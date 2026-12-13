@@ -791,3 +791,11 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 @keyframes lsflick { 0% { opacity: .65; } 40% { opacity: .95; } 70% { opacity: .78; } 100% { opacity: 1; } }
 @-webkit-keyframes lstw { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
 @keyframes lstw { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+
+/* Ersatzfassung einer verlorenen Folge (Classic Doctor Who) - identisch in app/web/static/app.css und app/tvapp/laterna/style.css */
+.repl{display:inline-block;vertical-align:.12em;margin-left:.55em;padding:.28em .65em;border-radius:999px;font-family:"Helvetica Neue",Arial,sans-serif;font-size:.74em;font-weight:700;line-height:1;letter-spacing:.02em;color:#fff;white-space:nowrap}
+.repl.animation{background:#2f7fd6}
+.repl.reconstruction{background:#b7791f}
+h1 .repl{font-size:.38em;vertical-align:.4em}
+.repnote{margin:.1em 0 .8em;color:#d4d4d4;font-size:.95em;line-height:1.4;max-width:46em}
+.dmeta .repnote{font-size:26px}  /* nur TV: so groß wie die Fakten darunter (10-Fuß-Abstand) */

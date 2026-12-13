@@ -741,6 +741,19 @@ function bindAccount() {
   if (b) b.onclick = async () => { try { await api("/auth/password", {method: "POST", body: {password: $("#mypw").value}}); alert("Passwort geändert"); } catch (e) { alert(e.message); } };
 }
 
+// Classic Doctor Who: the BBC wiped the original - the episode is an official animation or a reconstruction (app/replacements.py)
+const REPLACEMENT = {
+  animation: ["Animation", "Das Original dieser Folge hat die BBC gelöscht. Zu sehen ist die offizielle Animation mit dem erhaltenen Originalton."],
+  reconstruction: ["Rekonstruktion", "Das Original dieser Folge hat die BBC gelöscht. Zu sehen ist eine Rekonstruktion aus Standbildern mit dem erhaltenen Originalton."]};
+function replacementBadge(e) {
+  const r = REPLACEMENT[e && e.replacement];
+  return r ? `<span class="repl ${e.replacement}" title="${r[1]}">${r[0]}</span>` : "";
+}
+function replacementNote(e) {
+  const r = REPLACEMENT[e && e.replacement];
+  return r ? `<p class="repnote">${r[1]}</p>` : "";
+}
+
 function episodeNumberLabel(episode) {
   const end = Number(episode.episode_end);
   return end > episode.episode_number ? `${episode.episode_number}–${end}` : episode.episode_number;
@@ -781,7 +794,7 @@ function episodeList(eps) {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
       <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" title="Bild dieser Folge ändern oder sperren">🖼 Bild</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div>
+      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)}${replacementBadge(e)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div>
       ${LATERNA.user ? epWatchBtn(e.id, !!(p && p.watched)) : ""}</a>`;
   }).join("")}</div>`;
 }
@@ -2103,7 +2116,7 @@ async function detailPage(app, it) {
           ${it.up_next ? `<a class="upnext" href="${playTarget}">Aktuell — S${it.up_next.season_number} · F${it.up_next.episode_number}</a>` : ""}</div>
         <div class="dmeta">
           ${it.title_logo_url ? `<img class="dlogo" src="${it.title_logo_url}" alt="${esc(it.type === "episode" && it.show ? it.show.title : it.title)}" onerror="this.remove()">` : ""}
-          <h1 class="${it.title_logo_url ? "haslogo" : ""}">${it.type === "episode" ? `<span class="muted">S${it.season_number} · F${it.episode_number}</span> ` : ""}${esc(it.title)}</h1>
+          <h1 class="${it.title_logo_url ? "haslogo" : ""}">${it.type === "episode" ? `<span class="muted">S${it.season_number} · F${it.episode_number}</span> ` : ""}${esc(it.title)}${replacementBadge(it)}</h1>${replacementNote(it)}
           ${ex.tagline ? `<p class="tagline">${esc(ex.tagline)}</p>` : ""}
           <div class="dfacts">${fskOf(it) ? `<span class="crbadge" title="${it.rating_range ? "Freigaben der Staffeln" : "Altersfreigabe"}">${esc(fskLabel(fskOf(it)))}</span>` : ""}${[it.year, runtime, genres.slice(0, 3).join(", ") + (genres.length > 3 ? ", und mehr" : ""),
             it.type === "show" && it.season_count ? `${it.season_count} Staffel${it.season_count === 1 ? "" : "n"}` : null].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join("")}</div>

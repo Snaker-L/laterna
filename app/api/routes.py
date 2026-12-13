@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, lidarr, mail, metadata, names, oauth, scanner, segments, serverconf, shares, streaming, upload
+from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, lidarr, mail, metadata, names, oauth, replacements, scanner, segments, serverconf, shares, streaming, upload
 
 router = APIRouter(prefix="/api", tags=["api"])
 log = logging.getLogger("laterna.api")
@@ -885,6 +885,11 @@ def _with_progress(items: list[dict], user_id: int) -> list[dict]:
         i["thumb_url"] = f"/api/items/{i['id']}/image/thumb?v={i.get('updated_at') or 0}"  # frame grab, generated on first request
     _child_counts([i for i in items if i.get("type") in ("show", "season")], user_id)
     _season_ratings([i for i in items if i.get("type") in ("show", "season")])
+    if episode_ids:
+        try:
+            replacements.annotate([i for i in items if i.get("type") == "episode"])  # Classic Doctor Who: Animation / Rekonstruktion
+        except Exception:  # noqa: BLE001  (darf nie eine Seite kaputt machen)
+            log.exception("Ersatzfassungen nicht ermittelbar")
     try:
         completeness.annotate(items)  # gelbes Dreieck: Sonarr/Lidarr kennen fehlende Folgen bzw. Titel
     except Exception:  # noqa: BLE001  (darf nie eine Seite kaputt machen)

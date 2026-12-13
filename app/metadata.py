@@ -125,7 +125,8 @@ def _extra(d: dict, kind: str) -> str:
     vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("type") in ("Trailer", "Teaser")]
     vids.sort(key=lambda v: (v.get("type") != "Trailer", not v.get("official")))
     return json.dumps({"cast": cast, "crew": crew, "trailer_youtube": vids[0]["key"] if vids else None, "tagline": d.get("tagline") or None,
-                       **_labels(d), "vote_count": d.get("vote_count"), "runtime": d.get("runtime"), "status": d.get("status")})
+                       **_labels(d), "vote_count": d.get("vote_count"), "runtime": d.get("runtime"), "status": d.get("status"),
+                       **({"tvdb_id": (d.get("external_ids") or {}).get("tvdb_id")} if kind == "tv" else {})})
 
 
 def _labels(d: dict) -> dict:

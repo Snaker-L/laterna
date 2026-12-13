@@ -1201,7 +1201,7 @@
       var h = '<div class="backdrop" style="' + bg(it.backdrop_url || it.thumb_url) + '"></div><div class="detail"><div class="dtop">' +
         '<div class="dposter" style="' + bg(it.poster_url || it.thumb_url) + '"></div><div class="dmeta">' +
         (it.show ? '<div class="muted big">' + esc(it.show.title) + "</div>" : "") +
-        "<h1>" + (it.type === "episode" ? "S" + it.season_number + " F" + it.episode_number + " · " : "") + esc(it.title) + '</h1><div class="facts">' + f.join("") + "</div>" + (it.audio_langs ? '<div class="dlangs">' + langsLine(String(it.audio_langs).split(",").slice(0, 5).join(",")) + (String(it.audio_langs).split(",").length > 5 ? '<span class="lang more">+' + (String(it.audio_langs).split(",").length - 5) + " weitere</span>" : "") + "</div>" : "") + missingLine(it.incomplete_detail) +
+        "<h1>" + (it.type === "episode" ? "S" + it.season_number + " F" + it.episode_number + " · " : "") + esc(it.title) + replacementBadge(it) + "</h1>" + replacementNote(it) + '<div class="facts">' + f.join("") + "</div>" + (it.audio_langs ? '<div class="dlangs">' + langsLine(String(it.audio_langs).split(",").slice(0, 5).join(",")) + (String(it.audio_langs).split(",").length > 5 ? '<span class="lang more">+' + (String(it.audio_langs).split(",").length - 5) + " weitere</span>" : "") + "</div>" : "") + missingLine(it.incomplete_detail) +
         '<div class="ov">' + esc(it.overview || "") + "</div>" + btns + "</div></div><div id='more'></div></div>";
       var page = screen.querySelector(".page"); page.innerHTML = h; page.style.top = "0px";
       handlers.detailItem = it;
@@ -1331,6 +1331,18 @@
     var p = want === undefined ? !XT.paused : want;
     try { if (p) av.pause(); else av.play(); XT.paused = p; } catch (e) {}
   }
+  // Classic Doctor Who: the BBC wiped the original - official animation or reconstruction (same badge as the web app)
+  var REPLACEMENT = {
+    animation: ["Animation", "Das Original dieser Folge hat die BBC gelöscht. Zu sehen ist die offizielle Animation mit dem erhaltenen Originalton."],
+    reconstruction: ["Rekonstruktion", "Das Original dieser Folge hat die BBC gelöscht. Zu sehen ist eine Rekonstruktion aus Standbildern mit dem erhaltenen Originalton."]};
+  function replacementBadge(e) {
+    var r = REPLACEMENT[e && e.replacement];
+    return r ? '<span class="repl ' + e.replacement + '">' + r[0] + "</span>" : "";
+  }
+  function replacementNote(e) {
+    var r = REPLACEMENT[e && e.replacement];
+    return r ? '<p class="repnote">' + r[1] + "</p>" : "";
+  }
   function loadEpisodes(seasonId) {
     api("GET", "/items?parent_id=" + seasonId + "&sort=episode", null, function (err, eps) {
       if (err || !$("eps")) return;
@@ -1339,7 +1351,7 @@
         var e = eps[i], p = e.progress, pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
         var end = Number(e.episode_end), episodeNumber = end > e.episode_number ? e.episode_number + "–" + end : e.episode_number;
         h += '<div class="eprow"><div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' + flagsHtml(e.audio_langs) +
-          (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + episodeNumber + ". " + esc(e.title) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
+          (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + episodeNumber + ". " + esc(e.title) + replacementBadge(e) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
           "</span><p>" + esc(e.overview || "") + "</p></div></div>" + epWatchBtn(e.id, !!(p && p.watched)) + "</div>";
       }
       $("eps").innerHTML = h;
