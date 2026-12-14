@@ -1187,3 +1187,8 @@ body.playeropen { overflow: hidden; }
 .repl.reconstruction{background:#b7791f}
 h1 .repl{font-size:.38em;vertical-align:.4em}
 .repnote{margin:.1em 0 .8em;color:#d4d4d4;font-size:.95em;line-height:1.4;max-width:46em}
+/* Netzwerk & Freigaben: one line per share like the library list, status pill, actions in one row */
+.shareline .libtext{min-width:0}.shareline .libtext span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.shareline .libtext code{font-size:.8rem}
+.spill{display:inline-block;margin-left:.6em;padding:.12em .6em;border-radius:999px;font-size:.72rem;font-weight:600;vertical-align:.12em}
+.spill.on{background:#2e7d3233;color:#66bb6a}.spill.off{background:#c6282833;color:#ef5350}
+.sharebtns{display:inline-flex;align-items:center;gap:.15em;flex:none;white-space:nowrap}

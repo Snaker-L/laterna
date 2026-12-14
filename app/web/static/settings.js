@@ -1217,9 +1217,13 @@
     const cap = sh.capability;
     el.innerHTML = `<h3 class="fhead">Netzwerkfreigaben (NFS / SMB)</h3>${cap.mount_capable ? "" : `<p class="bad">Einbinden nicht möglich: ${cap.problems.map(esc).join(" · ")}</p>`}
       <div class="row"><button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button></div>
-      <table><tr><th>Name</th><th>Quelle</th><th>Eingebunden unter</th><th>Status</th><th></th></tr>${sh.shares.map(x => `<tr><td>${esc(x.name)}</td><td>${x.type.toUpperCase()} <code>${esc(x.source)}</code></td><td><code>${esc(x.mount_point)}</code></td>
-        <td>${x.mounted ? "<span class='ok'>eingebunden</span>" : `<span class='bad' title="${esc(x.last_error || "")}">getrennt</span>`}</td>
-        <td>${x.mounted ? `<button data-assign="${esc(x.mount_point)}">Unterordner zuordnen</button> <button data-unmount="${x.id}">Trennen</button>` : `<button data-mount="${x.id}">Einbinden</button>`} <button data-edit="${x.id}">Bearbeiten</button> <button class="danger" data-del="${x.id}">✕</button></td></tr>`).join("") || "<tr><td colspan='5' class='hint'>Noch keine Freigabe.</td></tr>"}</table><hr>`;
+      <div class="liblist sharelist">${sh.shares.map(x => `<div class="libline shareline"><span class="libico">${IC.network}</span>
+        <div class="libtext"><b>${esc(x.name)}<span class="spill ${x.mounted ? "on" : "off"}">${x.mounted ? "eingebunden" : "getrennt"}</span></b>
+          <span class="muted" title="${esc(x.source)} → ${esc(x.mount_point)}">${x.type.toUpperCase()}${x.smb_active ? " " + esc(x.smb_active) : ""} · <code>${esc(x.source)}</code> → <code>${esc(x.mount_point)}</code>${x.read_only ? " · nur lesen" : ""}</span>
+          ${!x.mounted && x.last_error ? `<span class="bad">${esc(x.last_error)}</span>` : ""}</div>
+        <span class="sharebtns">${x.mounted ? `<button data-assign="${esc(x.mount_point)}" title="Unterordner einer Mediathek zuordnen">${ICON.folderadd}</button><button data-unmount="${x.id}" title="Trennen">⏏</button>`
+          : `<button data-mount="${x.id}" title="Einbinden">⟳</button>`}<button data-edit="${x.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${x.id}" title="Entfernen">✕</button></span></div>`).join("")
+        || "<p class='hint'>Noch keine Freigabe.</p>"}</div><hr>`;
     form(el, [
       {k: "lan_networks", label: "Zusätzliche LAN-Netzwerke", ph: "z. B. 10.8.0.0/24", hint: "Durch Komma getrennte Netzwerke, die zusätzlich zu den privaten Adressbereichen als Heimnetz gelten (für Fernzugriff und Qualität)."},
       {k: "no_auth_networks", label: "Liste der IP-Adressen und Netzwerke, die keine Authentifizierung benötigen", ph: "z. B. 192.168.1.50/32",
