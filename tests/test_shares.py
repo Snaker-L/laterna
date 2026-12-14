@@ -33,3 +33,10 @@ def test_denied_hint_client_not_allowed(monkeypatch):
     monkeypatch.setattr(shares, "list_nfs_exports", lambda host: shares._parse_exports(SHOWMOUNT))
     h = shares._nfs_denied_hint({"type": "nfs", "host": "192.168.1.20", "share": "/mnt/pool/vol1/Media - Archiv"})
     assert "192.168.1.50" in h and "Docker-Host" in h
+
+
+def test_denied_hint_nas_alias_path(monkeypatch):
+    # the NAS web UI shows "/nfs/Media - Archiv" for the export showmount lists as "/mnt/pool/vol1/Media - Archiv"
+    monkeypatch.setattr(shares, "list_nfs_exports", lambda host: shares._parse_exports(SHOWMOUNT))
+    h = shares._nfs_denied_hint({"type": "nfs", "host": "192.168.1.20", "share": "/nfs/Media - Archiv"})
+    assert "192.168.1.50" in h and "gibt es nicht" not in h

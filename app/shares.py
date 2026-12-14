@@ -523,6 +523,10 @@ def _nfs_denied_hint(share: dict) -> str:
         return " (Hinweis: Exportpfad prüfen und im NAS die IP des Laterna-Hosts für diesen Export freigeben)"
     path = source(share).split(":", 1)[1]
     hit = next((x for x in exports if x["name"].rstrip("/") == path.rstrip("/")), None)
+    if not hit:  # NAS web UIs name the export "/nfs/Media - Archiv", showmount the real "/mnt/pool/vol1/Media - Archiv"
+        base = path.rstrip("/").rsplit("/", 1)[-1]
+        same = [x for x in exports if x["name"].rstrip("/").rsplit("/", 1)[-1] == base]
+        hit = same[0] if len(same) == 1 else None
     if not hit:
         near = [x["name"] for x in exports if x["name"].startswith(path)]
         if near:
