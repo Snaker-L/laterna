@@ -1239,8 +1239,15 @@
     };
 
     const load = async () => {
-      body.innerHTML = "<p class='muted'>Lade…</p>";
-      st.data = await api(`/move/candidates?kind=${st.kind}`);
+      body.innerHTML = `<p class='muted'>Lade ${st.kind === "show" ? "Serien" : "Filme"}…</p><p class="hint" id="mvslow" hidden>Dauert länger als üblich – Laterna wartet auf die Freigaben bzw. auf Sonarr/Radarr.</p><div class="row"><button id="mvclose">Schließen</button></div>`;
+      $("#mvclose", body).onclick = close;
+      const slow = setTimeout(() => { const h = $("#mvslow", body); if (h) h.hidden = false; }, 6000);
+      try { st.data = await api(`/move/candidates?kind=${st.kind}`); }
+      catch (e) {
+        body.innerHTML = `<p class="bad">Liste konnte nicht geladen werden: ${esc(e.message)}</p><div class="row"><button class="primary" id="mvretry">Erneut versuchen</button><button id="mvclose">Schließen</button></div>`;
+        $("#mvretry", body).onclick = load; $("#mvclose", body).onclick = close;
+        return;
+      } finally { clearTimeout(slow); }
       if (!st.target) { const t = st.data.targets.find(x => x.writable); st.target = t ? t.path : ""; }
       render();
     };
@@ -1259,7 +1266,7 @@
           <span class="mvt"><span class="mvtl"><b>${esc(i.title)}</b>${i.year ? ` <span class="muted">(${i.year})</span>` : ""}${i.managed ? ` <span class="mvbadge">${esc(i.managed)}</span>` : ""}</span><small class="muted">${esc(i.root)}/${esc(i.rel)}</small></span>
           <span class="mvsize">${gb(i.size)}</span></label>`).join("") || "<p class='muted'>Nichts gefunden.</p>"}</div>
         <label>Verschieben nach</label>
-        <div class="row"><select id="mvtarget" style="flex:1">${targets.map(t => `<option value="${esc(t.path)}" ${st.target === t.path ? "selected" : ""} ${t.writable ? "" : "disabled"}>${esc(t.path)} · ${esc(t.library)}${t.free != null ? " · " + gb(t.free) + " frei" : ""}${t.writable ? "" : " · nur lesen"}</option>`).join("")}</select>
+        <div class="row"><select id="mvtarget" style="flex:1">${targets.map(t => `<option value="${esc(t.path)}" ${st.target === t.path ? "selected" : ""} ${t.writable ? "" : "disabled"}>${esc(t.path)} · ${esc(t.library)}${t.free != null ? " · " + gb(t.free) + " frei" : ""}${t.error ? " · " + esc(t.error) : t.writable ? "" : " · nur lesen"}</option>`).join("")}</select>
           <button id="mvbrowse">Anderer Ordner…</button></div>
         <p class="hint">Die Ordnerstruktur bleibt: <code>…/Filme/A/Titel (Jahr)</code> landet unter <code>Ziel/A/Titel (Jahr)</code>. Erst wird kopiert und geprüft, dann Sonarr/Radarr umgestellt, zuletzt das Original gelöscht.</p>
         <div id="mvcheck">${checkHtml()}</div>
@@ -1298,7 +1305,8 @@
       try { await api("/move/start", {method: "POST", body: {ids, target: st.target}}); progress(); } catch (e) { alert(e.message); st.check = null; render(); }
     };
 
-    const s = await api("/move/status");
+    let s = {};
+    try { s = await api("/move/status"); } catch (e) { /* the list shows the error */ }
     if (s.running) return progress();  // a move still running (dialog was closed): show its progress
     load();
   }

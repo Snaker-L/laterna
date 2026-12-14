@@ -30,6 +30,8 @@ ARR_MAX_DEPTH = 5
 ARR_MAX_LISTINGS = 400
 MOVIE_LIB_TYPES = ("movie", "mixed")
 SHOW_LIB_TYPES = ("tv", "mixed")
+ARR_WAIT = 8     # seconds the list waits for Sonarr/Radarr when nothing is cached yet (without them: no "managed" badge)
+MOUNT_WAIT = 4   # seconds the list waits for the targets' mounts (free space, writable)
 
 _lock = threading.Lock()
 _job: dict = {"running": False}
@@ -92,6 +94,26 @@ def _unit(item: dict, roots: list[dict], maps: dict, dir_counts: dict | None = N
     return {"mode": "dir", "src": folder, "root": root, "rel": os.path.relpath(folder, root), "arr": ("sonarr", rec) if rec else None}
 
 
+def _within(fn, default, seconds: float):
+    """fn() in its own thread, at most `seconds` long: a hanging NAS mount or Sonarr/Radarr must not keep the list
+    from loading (the thread may finish later on its own)."""
+    box: dict = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except Exception:  # noqa: BLE001
+            log.exception("Medien verschieben: %s", getattr(fn, "__name__", fn))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    return box.get("v", default)
+
+
+def _target_info(p: str) -> dict:
+    return {"writable": _writable(p), "free": _free(p)}
+
+
 def _like(s: str) -> str:
     return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -102,7 +124,7 @@ def candidates(kind: str) -> dict:
     roots = _roots()
     # for the list only the "managed by" badge needs Sonarr/Radarr: take what is already cached, however old, instead of
     # waiting for their whole libraries (check() before moving always asks them afresh)
-    maps = arr._cache if arr._cache.get("at") else _arr_maps()
+    maps = arr._cache if arr._cache.get("at") else _within(_arr_maps, {}, ARR_WAIT)
     if kind == "movie":
         rows = db.q("SELECT id, library_id, type, title, year, path, folder, size FROM items WHERE type = 'movie' AND missing = 0 ORDER BY sort_title")
     else:
@@ -126,11 +148,16 @@ def candidates(kind: str) -> dict:
         out.append({"id": r["id"], "title": r["title"], "year": r["year"], "size": r["size"] or 0, "root": u["root"], "rel": u["rel"],
                     "managed": {"radarr": "Radarr", "sonarr": "Sonarr"}[u["arr"][0]] if u["arr"] else None})
     lib_types = MOVIE_LIB_TYPES if kind == "movie" else SHOW_LIB_TYPES
-    targets = []
-    for r in roots:
-        if r["type"] in lib_types:
-            p = r["path"].rstrip("/")
-            targets.append({"path": p, "library": r["name"], "writable": _writable(p), "free": _free(p)})
+    targets = [{"path": r["path"].rstrip("/"), "library": r["name"]} for r in roots if r["type"] in lib_types]
+    infos: dict = {}
+    threads = [threading.Thread(target=lambda t=t: infos.__setitem__(t["path"], _target_info(t["path"])), daemon=True) for t in targets]
+    for t in threads:
+        t.start()
+    end = time.time() + MOUNT_WAIT
+    for t in threads:
+        t.join(max(0.0, end - time.time()))
+    for t in targets:  # a target whose mount doesn't answer in time can't be chosen
+        t.update(infos.get(t["path"]) or {"writable": False, "free": None, "error": "antwortet nicht"})
     return {"items": out, "roots": sorted({x["root"] for x in out}), "targets": targets}
 
 

@@ -223,3 +223,21 @@ def test_candidate_list_matches_per_title_units_and_is_fast(world):
     t = time.time()
     items = mover.candidates("movie")["items"]
     assert len(items) >= 3000 and time.time() - t < 2, time.time() - t
+
+
+def test_candidate_list_does_not_wait_for_hanging_mount_or_arr(world, monkeypatch):
+    """A NAS mount that doesn't answer (free space hangs) or a Sonarr/Radarr that doesn't answer must not keep the
+    dialog at "Lade…": the list comes back, that target can't be chosen and the "managed" badges are missing."""
+    world["item"](type="movie", title="Ein Film", path=_w(os.path.join(world["a"], "Ein Film (2010)", "Ein Film (2010).mkv")))
+    real = mover._target_info
+    monkeypatch.setattr(mover, "_target_info", lambda p: time.sleep(30) if p == world["a"] else real(p))
+    monkeypatch.setattr(mover, "_arr_maps", lambda: time.sleep(30))
+    monkeypatch.setattr(mover.arr, "_cache", {"at": 0.0})
+    monkeypatch.setattr(mover, "MOUNT_WAIT", 0.5)
+    monkeypatch.setattr(mover, "ARR_WAIT", 0.5)
+    t = time.time()
+    got = mover.candidates("movie")
+    assert time.time() - t < 3
+    assert any(i["title"] == "Ein Film" and i["managed"] is None for i in got["items"])
+    tgt = next(x for x in got["targets"] if x["path"] == world["a"])
+    assert tgt["writable"] is False and tgt["error"] == "antwortet nicht"
