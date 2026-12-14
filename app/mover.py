@@ -55,9 +55,11 @@ def _arr_maps() -> dict:
         return {}
 
 
-def _unit(item: dict, roots: list[dict], maps: dict) -> dict | None:
+def _unit(item: dict, roots: list[dict], maps: dict, dir_counts: dict | None = None, list_files: bool = True) -> dict | None:
     """What moving a title means: its folder (or, for a film without a folder of its own, its file and the files with
-    the same name stem next to it) relative to the library folder it lies in."""
+    the same name stem next to it) relative to the library folder it lies in.
+    dir_counts: films per folder, counted once for a whole list (saves one query per film);
+    list_files=False: don't read the folder on the NAS for the companion files (only needed when actually moving)."""
     if item["type"] == "movie":
         if not item.get("path"):
             return None
@@ -65,11 +67,17 @@ def _unit(item: dict, roots: list[dict], maps: dict) -> dict | None:
         if not root:
             return None
         d = os.path.dirname(item["path"])
-        others = db.q1("SELECT COUNT(*) AS n FROM items WHERE type = 'movie' AND missing = 0 AND path LIKE ? ESCAPE '\\'", (_like(d) + "/%",))["n"]
+        if dir_counts is not None:
+            others = dir_counts.get(d, 0)
+        else:
+            others = db.q1("SELECT COUNT(*) AS n FROM items WHERE type = 'movie' AND missing = 0 AND path LIKE ? ESCAPE '\\'", (_like(d) + "/%",))["n"]
         if d != root and others <= 1:
             rec = (maps.get("movies") or {}).get(_norm(os.path.basename(d)))
             return {"mode": "dir", "src": d, "root": root, "rel": os.path.relpath(d, root), "arr": ("radarr", rec) if rec else None}
         stem = Path(item["path"]).stem
+        if not list_files:
+            return {"mode": "files", "src": item["path"], "files": [item["path"]], "root": root,
+                    "rel": os.path.relpath(item["path"], root), "arr": None}
         try:
             files = sorted(str(p) for p in Path(d).iterdir() if p.is_file() and p.name.startswith(stem))
         except OSError:
@@ -92,16 +100,27 @@ def candidates(kind: str) -> dict:
     """Films ("movie") or shows ("show") with where they lie now, size and whether Radarr/Sonarr manage them."""
     kind = "show" if kind == "show" else "movie"
     roots = _roots()
-    maps = _arr_maps()
+    # for the list only the "managed by" badge needs Sonarr/Radarr: take what is already cached, however old, instead of
+    # waiting for their whole libraries (check() before moving always asks them afresh)
+    maps = arr._cache if arr._cache.get("at") else _arr_maps()
     if kind == "movie":
         rows = db.q("SELECT id, library_id, type, title, year, path, folder, size FROM items WHERE type = 'movie' AND missing = 0 ORDER BY sort_title")
     else:
         rows = db.q("""SELECT s.id, s.library_id, s.type, s.title, s.year, s.path, s.folder,
                        (SELECT SUM(e.size) FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = s.id AND e.missing = 0) AS size
                        FROM items s WHERE s.type = 'show' AND s.missing = 0 ORDER BY s.sort_title""")
+    dir_counts: dict | None = None
+    if kind == "movie":
+        dir_counts = {}
+        for r in rows:
+            if r["path"]:
+                d = os.path.dirname(r["path"])
+                while d and d != "/" and d != os.path.dirname(d):  # count the film in its folder and every folder above
+                    dir_counts[d] = dir_counts.get(d, 0) + 1
+                    d = os.path.dirname(d)
     out = []
     for r in rows:
-        u = _unit(r, roots, maps)
+        u = _unit(r, roots, maps, dir_counts, list_files=False)
         if not u:
             continue
         out.append({"id": r["id"], "title": r["title"], "year": r["year"], "size": r["size"] or 0, "root": u["root"], "rel": u["rel"],

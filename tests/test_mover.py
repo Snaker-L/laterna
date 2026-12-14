@@ -199,3 +199,27 @@ def test_managed_movie_blocked_when_radarr_does_not_see_target(world, monkeypatc
     monkeypatch.setattr(mover, "_arr_maps", lambda: {"movies": {"ronin1998": {**r.movie, "_svc": r.svc}}})
     chk = mover.check([mid], world["b"])
     assert not chk["ok"] and "sieht" in chk["units"][0]["problem"] and "Radarr" in chk["units"][0]["problem"]
+
+
+def test_candidate_list_matches_per_title_units_and_is_fast(world):
+    """The list counts films per folder once instead of asking the database per film, and doesn't read the NAS folders;
+    what it shows must still be exactly what moving would take (own folder vs. single files)."""
+    a = world["a"]
+    own = world["item"](type="movie", title="Eigener Ordner", path=_w(os.path.join(a, "Eigener Ordner (2001)", "Eigener Ordner (2001).mkv")))
+    loose = [world["item"](type="movie", title=f"Lose {n}", path=_w(os.path.join(a, "Sammlung", f"Lose {n}.mkv"))) for n in (1, 2)]
+    nested = [world["item"](type="movie", title=f"Teil {n}", path=_w(os.path.join(a, "Reihe", f"Teil {n}", f"Teil {n}.mkv"))) for n in (1, 2)]
+    top = world["item"](type="movie", title="Oben", path=_w(os.path.join(a, "Reihe", "Oben.mkv")))
+    root_file = world["item"](type="movie", title="Direkt", path=_w(os.path.join(a, "Direkt.mkv")))
+    got = {i["id"]: i["rel"] for i in mover.candidates("movie")["items"]}
+    roots = mover._roots()
+    for mid in [own, *loose, *nested, top, root_file]:
+        row = db.q1("SELECT id, library_id, type, title, year, path, folder, size FROM items WHERE id = ?", (mid,))
+        assert got[mid] == mover._unit(row, roots, {})["rel"], row["title"]
+    assert got[own] == "Eigener Ordner (2001)" and got[loose[0]] == os.path.join("Sammlung", "Lose 1.mkv")
+    assert got[nested[0]] == os.path.join("Reihe", "Teil 1") and got[top] == os.path.join("Reihe", "Oben.mkv")
+
+    for n in range(3000):  # a big collection: films lying in their own folders that don't exist on disk
+        world["item"](type="movie", title=f"Film {n}", path=os.path.join(a, f"Film {n} (2000)", f"Film {n} (2000).mkv"))
+    t = time.time()
+    items = mover.candidates("movie")["items"]
+    assert len(items) >= 3000 and time.time() - t < 2, time.time() - t
