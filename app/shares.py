@@ -26,9 +26,15 @@ CRED_DIR = config.CONFIG_DIR / "shares"
 CAP_SYS_ADMIN_BIT = 21
 CAP_DAC_READ_SEARCH_BIT = 2  # mount.cifs needs it inside containers ("Unable to apply new capability set")
 DEFAULT_OPTS = {
-    "smb": "vers=3.0,iocharset=utf8,file_mode=0644,dir_mode=0755,noperm",
+    "smb": "iocharset=utf8,file_mode=0644,dir_mode=0755,noperm",
     "nfs": "nfsvers=3,nolock,soft,timeo=100,retrans=3",
 }
+# SMB dialects, newest first. Without "vers=" in a share's options Laterna tries them in this order (the newest the NAS
+# speaks wins); SMB 1.0 only when chosen explicitly (insecure, for very old devices).
+SMB_VERSIONS = ("3.1.1", "3.0", "2.1", "2.0", "1.0")
+SMB_AUTO = ("3.1.1", "3.0", "2.1", "2.0")
+# mount.cifs errors that mean "this dialect is not spoken here": try the next older one
+SMB_DIALECT_ERR_RE = re.compile(r"error\((95|112|22|5|11)\)|Operation not supported|Host is down|Invalid argument")
 PUBLIC_COLS = "id, name, slug, type, host, share, username, domain, read_only, options, enabled, last_error, created_at"
 
 
@@ -110,6 +116,19 @@ def _mounted_paths() -> set[str]:
     return out
 
 
+def mounted_smb_version(path: Path) -> str | None:
+    """SMB dialect the kernel negotiated for a mounted share ("vers=3.1.1" in /proc/mounts), None if not mounted."""
+    try:
+        for line in Path("/proc/mounts").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[1].replace("\\040", " ").replace("\\011", "\t") == str(path):
+                m = re.search(r"(?:^|,)vers=([0-9.]+)", parts[3])
+                return m.group(1) if m else None
+    except OSError:
+        pass
+    return None
+
+
 def is_mounted(path: Path) -> bool:
     return str(path) in _mounted_paths()
 
@@ -122,6 +141,8 @@ def list_shares() -> list[dict]:
         s["mount_point"] = str(mp)
         s["source"] = source(s)
         s["mounted"] = str(mp) in mounted
+        s["smb_version"] = smb_version(s) if s["type"] == "smb" else None  # set by hand, None = automatic
+        s["smb_active"] = mounted_smb_version(mp) if s["type"] == "smb" and s["mounted"] else None  # negotiated
         s["read_only"] = bool(s["read_only"])
         s["enabled"] = bool(s["enabled"])
         s["has_password"] = bool(s["has_password"])
@@ -193,8 +214,16 @@ def _cred_file(share: dict) -> Path:
     return f
 
 
-def _options(share: dict) -> str:
+def smb_version(share: dict) -> str | None:
+    """The SMB version set for a share ("vers=2.1" in its options), None = automatic (newest the NAS speaks)."""
+    m = re.search(r"(?:^|,)\s*vers=([0-9.]+)", share.get("options") or "")
+    return m.group(1) if m else None
+
+
+def _options(share: dict, vers: str | None = None) -> str:
     extra = [o.strip() for o in (share.get("options") or "").split(",") if o.strip()]
+    if vers:
+        extra = [o for o in extra if not o.startswith("vers=")] + [f"vers={vers}"]
     keys = {o.split("=")[0] for o in extra}
     opts = [o for o in DEFAULT_OPTS[share["type"]].split(",") if o.split("=")[0] not in keys]
     if share["type"] == "smb":
@@ -215,8 +244,13 @@ def mount(share: dict) -> None:
     if is_mounted(mp):
         return
     fstype = "cifs" if share["type"] == "smb" else "nfs"
-    cmd = _sudo() + ["mount", "-t", fstype, source(share), str(mp), "-o", _options(share)]
-    rc, out = _run(cmd)
+    auto = fstype == "cifs" and not smb_version(share)
+    for vers in (SMB_AUTO if auto else (None,)):
+        cmd = _sudo() + ["mount", "-t", fstype, source(share), str(mp), "-o", _options(share, vers)]
+        rc, out = _run(cmd)
+        if rc == 0 or not vers or not SMB_DIALECT_ERR_RE.search(out):
+            break
+        log.info("Freigabe %s: SMB %s geht nicht (%s), versuche die nächstältere", share["name"], vers, out.splitlines()[-1] if out else rc)
     if rc != 0:
         hint = ""
         if "Unable to apply new capability set" in out:
@@ -227,6 +261,10 @@ def mount(share: dict) -> None:
             hint = " (Benutzername/Passwort oder Freigabename prüfen)"
         if "access denied by server" in out and fstype == "nfs":
             hint = _nfs_denied_hint(share)
+        if fstype == "cifs" and SMB_DIALECT_ERR_RE.search(out):
+            tried = ", ".join(SMB_AUTO) if auto else smb_version(share)
+            hint = (f" (SMB {tried} versucht – ein älteres Gerät kann vielleicht nur SMB 1.0: in der Freigabe unter "
+                    "„SMB-Version“ wählen)")
         raise RuntimeError(f"mount fehlgeschlagen (rc={rc}): {out or 'keine Ausgabe'}{hint}")
     log.info("Freigabe %s eingebunden: %s -> %s", share["name"], source(share), mp)
 
@@ -460,13 +498,34 @@ def _temp_cred(spec: dict) -> Path:
     return _cred_file(tmp)
 
 
+SMB1_ONLY_RE = re.compile(r"NT_STATUS_CONNECTION_(DISCONNECTED|RESET)|NT_STATUS_INVALID_NETWORK_RESPONSE|protocol negotiation failed|NT_STATUS_NOT_SUPPORTED",
+                          re.IGNORECASE)
+
+
 def list_smb_shares(host: str, username: str | None = None, password: str | None = None, domain: str | None = None) -> list[dict]:
-    """Disk shares on host via smbclient -L; AuthRequired when guest access is refused."""
+    """Disk shares on host via smbclient -L; AuthRequired when guest access is refused. A device that speaks only SMB 1.0
+    (old NAS) refuses smbclient's SMB2+ - then it is asked again with SMB 1.0 and its shares carry "vers": "1.0"."""
+    try:
+        return _list_smb_shares(host, username, password, domain, smb1=False)
+    except RuntimeError as e:
+        if isinstance(e, AuthRequired) or not SMB1_ONLY_RE.search(str(e)):
+            raise
+        try:
+            found = _list_smb_shares(host, username, password, domain, smb1=True)
+        except AuthRequired:
+            raise
+        except RuntimeError:
+            raise e from None
+        log.info("%s spricht nur SMB 1.0", host)
+        return [{**x, "vers": "1.0", "comment": (x["comment"] + " · " if x["comment"] else "") + "nur SMB 1.0"} for x in found]
+
+
+def _list_smb_shares(host: str, username: str | None, password: str | None, domain: str | None, smb1: bool) -> list[dict]:
     exe = shutil.which("smbclient")
     if not exe:
         raise RuntimeError("smbclient fehlt im Image")
     cred = None
-    cmd = [exe, "-L", host, "-g"]
+    cmd = [exe, "-L", host, "-g"] + (["-m", "NT1", "--option=client min protocol=NT1"] if smb1 else [])
     if username or password:
         cred = _temp_cred({"username": username, "password": password, "domain": domain})
         cmd += ["-A", str(cred)]

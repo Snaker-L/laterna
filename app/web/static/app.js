@@ -814,21 +814,33 @@ async function identifyDialog(item) {
   $("#idsearch", m).onclick = run; $("#idclose", m).onclick = () => m.remove(); run();
 }
 
+// SMB dialects for a share (app/shares.py SMB_VERSIONS); "" = newest, with automatic step down if the NAS can't
+const SMB_VERSIONS = [["", "SMB 3.1.1 – neueste (Standard; kann der NAS sie nicht, nimmt Laterna automatisch 3.0, 2.1 oder 2.0)"],
+  ["3.0", "SMB 3.0"], ["2.1", "SMB 2.1"], ["2.0", "SMB 2.0"], ["1.0", "SMB 1.0 – nur für sehr alte Geräte (unsicher)"]];
+
 async function shareDialog(s, onSaved) {
   const m = document.createElement("div"); m.className = "modal picker-modal";
   const f = (id, label, val, type = "text", ph = "") => `<label>${label}</label><input id="${id}" type="${type}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" style="width:100%">`;
   m.innerHTML = `<div class="box settings"><h2>Freigabe bearbeiten: ${esc(s.name)}</h2>
     ${f("e_name", "Name", s.name)}<label>Typ</label><select id="e_type" style="width:100%"><option value="smb" ${s.type === "smb" ? "selected" : ""}>SMB / CIFS</option><option value="nfs" ${s.type === "nfs" ? "selected" : ""}>NFS</option></select>
     ${f("e_host", "Host oder IP", s.host)}${f("e_share", "Freigabe / Exportpfad", s.share)}${f("e_user", "Benutzer (SMB)", s.username)}
-    ${f("e_pw", "Passwort (SMB)", "", "password", s.has_password ? "unverändert lassen = leer" : "")}${f("e_domain", "Domäne/Workgroup (optional)", s.domain)}${f("e_opts", "Zusätzliche Mount-Optionen", s.options)}
+    ${f("e_pw", "Passwort (SMB)", "", "password", s.has_password ? "unverändert lassen = leer" : "")}${f("e_domain", "Domäne/Workgroup (optional)", s.domain)}
+    <div id="e_smbv"><label>SMB-Version${s.smb_active ? ` <span class="muted">– verbunden mit SMB ${esc(s.smb_active)}</span>` : ""}</label>${SMB_VERSIONS.map(([v, label]) =>
+      `<label style="color:inherit;display:block;margin:.25em 0"><input type="radio" name="e_vers" value="${v}" ${(s.smb_version || "") === v ? "checked" : ""} style="min-width:0;width:auto"> ${label}</label>`).join("")}</div>
+    ${f("e_opts", "Zusätzliche Mount-Optionen", (s.options || "").split(",").map(o => o.trim()).filter(o => o && !o.startsWith("vers=")).join(","))}
     <label style="color:inherit"><input type="checkbox" id="e_ro" ${s.read_only ? "checked" : ""} style="min-width:0;width:auto"> nur lesen</label>
     <div class="row" style="margin-top:1em"><button class="primary" id="e_save">Speichern &amp; neu einbinden</button><button id="e_close">Abbrechen</button></div></div>`;
   document.body.appendChild(m);
+  const smbOnly = () => { $("#e_smbv", m).style.display = $("#e_type", m).value === "smb" ? "" : "none"; };
+  $("#e_type", m).onchange = smbOnly; smbOnly();
   $("#e_close", m).onclick = () => m.remove();
   $("#e_save", m).onclick = async () => {
+    // SMB version as "vers=…" in the mount options; the newest (automatic) writes nothing
+    const vers = $("#e_type", m).value === "smb" ? (m.querySelector("input[name=e_vers]:checked") || {}).value : "";
+    const options = [...$("#e_opts", m).value.split(",").map(o => o.trim()).filter(o => o && !o.startsWith("vers=")), ...(vers ? [`vers=${vers}`] : [])].join(",");
     try {
       const r = await api(`/shares/${s.id}`, {method: "PUT", body: {name: $("#e_name", m).value, type: $("#e_type", m).value, host: $("#e_host", m).value, share: $("#e_share", m).value,
-        username: $("#e_user", m).value || null, password: $("#e_pw", m).value || null, domain: $("#e_domain", m).value || null, options: $("#e_opts", m).value || null, read_only: $("#e_ro", m).checked}});
+        username: $("#e_user", m).value || null, password: $("#e_pw", m).value || null, domain: $("#e_domain", m).value || null, options: options || null, read_only: $("#e_ro", m).checked}});
       if (r.error) alert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error);
       m.remove();
       if (onSaved) onSaved(); else location.reload();
@@ -913,12 +925,13 @@ async function browseDialog(input, opts = {}) {
       bind(i => {
         const e = entries[i];
         if (e.existing && e.existing.mounted && !opts.shareOnly) return go({kind: "local", path: e.existing.mount_point});
-        go({kind: "share", host: v.host, hostName: v.name, type: e.type, share: e.name, rel: ""});
+        go({kind: "share", host: v.host, hostName: v.name, type: e.type, share: e.name, vers: e.vers, rel: ""});
       });
     },
     async share(v) {
       chosen = null; sel.disabled = true;
-      const spec = {host: v.host, type: v.type, share: v.share, ...(v.type === "smb" ? (creds[v.host] || {}) : {})};
+      // a device that answered only to SMB 1.0 (list_smb_shares) is mounted with it
+      const spec = {host: v.host, type: v.type, share: v.share, ...(v.type === "smb" ? (creds[v.host] || {}) : {}), ...(v.vers ? {options: `vers=${v.vers}`} : {})};
       let d;
       if (!probe || probe.spec.host !== v.host || probe.spec.share !== v.share || probe.spec.type !== v.type) {
         closeProbe();
