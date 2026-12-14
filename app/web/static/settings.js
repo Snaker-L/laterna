@@ -1249,7 +1249,7 @@
       }
     };
 
-    // ---- places of the selected library (drop-downs), remembered per library
+    // ---- places of the selected library (drop-downs)
     const loadPlaces = async () => {
       body.innerHTML = `<p class="muted">Lade…</p><p class="hint" id="mvslow" hidden>Dauert länger als üblich – Laterna wartet auf die Freigaben.</p><div class="row"><button id="mvclose">Schließen</button></div>`;
       $("#mvclose", body).onclick = close;
@@ -1263,18 +1263,20 @@
       } finally { clearTimeout(slow); }
       st.libs = d.libraries; st.lib = d.library; st.places = d.places; st.check = null;
       localStorage.setItem("mvlib", st.lib || "");
-      let saved = [];
-      try { saved = JSON.parse(localStorage.getItem("mvplaces:" + st.lib) || "[]"); } catch (e) { saved = []; }
-      const all = allPlaces();
-      const left = all.find(p => p.path === saved[0]) || all[0];
-      const right = all.find(p => p.path === saved[1] && (!left || p.path !== left.path)) || all.find(p => left && p.path !== left.path && p.writable) || all.find(p => !left || p.path !== left.path);
+      // left: the (first) folder of the chosen library; right: its second folder if it has one, else a network share
+      // (one Laterna may write to and that doesn't hold the left folder first), else another library's folder
+      const all = allPlaces(), own = all.filter(p => p.group.startsWith("Mediathek "));
+      const left = own[0] || all[0];
+      const inside = (p, x) => x && (x.path === p.path || x.path.startsWith(p.path.replace(/\/$/, "") + "/"));
+      const rest = all.filter(p => p !== left), net = rest.filter(p => p.group === "Netzwerkfreigaben" && !p.error);
+      const right = own[1] || net.find(p => p.writable && !inside(p, left)) || net.find(p => p.writable) || net.find(p => !inside(p, left)) || net[0]
+        || rest.find(p => p.writable) || rest[0];
       st.panes = [pane(), pane()];
       layout();
       if (left) open(0, left.path, left.path);
       if (right) open(1, right.path, right.path);
     };
     const allPlaces = () => [...st.places, ...st.extra.filter(p => !st.places.some(q => q.path === p.path))];
-    const remember = () => localStorage.setItem("mvplaces:" + st.lib, JSON.stringify(st.panes.map(p => p.place)));
 
     // ---- the whole dialog; the panes are drawn on their own (the filter field keeps its focus)
     const layout = () => {
@@ -1345,7 +1347,7 @@
     // NAS can take long for a big folder; until then (or if it doesn't answer) the pane works with the first list.
     const open = async (i, path, place) => {
       const p = st.panes[i];
-      if (place !== undefined) { p.place = place; remember(); }
+      if (place !== undefined) p.place = place;
       p.path = path; p.loading = true; p.err = ""; p.note = ""; p.data = null; p.sel.clear(); p.q = ""; st.check = null;
       drawPane(i); foot();
       const q = encodeURIComponent(path);
