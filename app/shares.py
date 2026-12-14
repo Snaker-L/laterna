@@ -225,6 +225,8 @@ def mount(share: dict) -> None:
             hint = " (Hinweis: Container braucht cap_add SYS_ADMIN und apparmor=unconfined, bei NFS zusätzlich die Freigabe für die Host-IP)"
         if "Permission denied" in out and fstype == "cifs":
             hint = " (Benutzername/Passwort oder Freigabename prüfen)"
+        if "access denied by server" in out and fstype == "nfs":
+            hint = _nfs_denied_hint(share)
         raise RuntimeError(f"mount fehlgeschlagen (rc={rc}): {out or 'keine Ausgabe'}{hint}")
     log.info("Freigabe %s eingebunden: %s -> %s", share["name"], source(share), mp)
 
@@ -495,12 +497,39 @@ def list_nfs_exports(host: str) -> list[dict]:
     rc, out = _run([exe, "-e", "--no-headers", host], timeout=20)
     if rc != 0:
         raise RuntimeError(out.strip().splitlines()[-1] if out.strip() else f"showmount rc={rc}")
+    return _parse_exports(out)
+
+
+def _parse_exports(out: str) -> list[dict]:
+    """showmount -e lines "<path> <clients>": the clients are the LAST word (comma list without spaces), everything
+    before is the path - it may hold spaces ("/mnt/pool/vol1/Media - Archiv 192.168.1.50"; until 1.1.1 only
+    "/mnt/pool/vol1/Media" was taken, the server then answered "access denied")."""
     exports = []
     for line in out.splitlines():
-        parts = line.split()
-        if parts and parts[0].startswith("/"):
-            exports.append({"name": parts[0], "comment": " ".join(parts[1:])})
+        line = line.rstrip()
+        if not line.startswith("/"):
+            continue
+        m = re.match(r"^(/.*?)\s+(\S+)$", line)
+        path, clients = (m.group(1), m.group(2)) if m else (line, "")
+        exports.append({"name": path, "clients": clients, "comment": f"erlaubt: {clients}" if clients else ""})
     return exports
+
+
+def _nfs_denied_hint(share: dict) -> str:
+    """Why an NFS server said "access denied": the export does not exist under this path, or it does not allow us."""
+    try:
+        exports = list_nfs_exports(share["host"])
+    except RuntimeError:
+        return " (Hinweis: Exportpfad prüfen und im NAS die IP des Laterna-Hosts für diesen Export freigeben)"
+    path = source(share).split(":", 1)[1]
+    hit = next((x for x in exports if x["name"].rstrip("/") == path.rstrip("/")), None)
+    if not hit:
+        near = [x["name"] for x in exports if x["name"].startswith(path)]
+        if near:
+            return f" (den Export „{path}“ gibt es nicht – gemeint ist wohl „{near[0]}“: Freigabe bearbeiten oder neu auswählen)"
+        return f" (den Export „{path}“ gibt es nicht; vorhanden: {', '.join(x['name'] for x in exports) or 'keine'})"
+    return (f" (der NAS gibt „{path}“ nur frei für: {hit['clients'] or '?'} – dort die IP des Rechners eintragen, auf dem "
+            "Laterna läuft; im Docker-Bridge-Netz ist das die IP des Docker-Hosts)")
 
 
 # --- probe mounts: temporary read-only mounts for browsing a share before it is saved
