@@ -29,7 +29,7 @@ def _w(p, data=b"x" * 1000):
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """NAS A (source, library folder) and NAS B (target, not yet in the library); no Sonarr/Radarr."""
-    a, b = tmp_path / "qnap" / "Filme", tmp_path / "archiv" / "Filme"
+    a, b = tmp_path / "nas1" / "Filme", tmp_path / "nas2" / "Filme"
     a.mkdir(parents=True)
     b.mkdir(parents=True)
     now = int(time.time())
