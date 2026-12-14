@@ -1315,7 +1315,7 @@
     const [s, sh] = await Promise.all([srv(), api("/shares")]);
     const cap = sh.capability;
     el.innerHTML = `<h3 class="fhead">Netzwerkfreigaben (NFS / SMB)</h3>${cap.mount_capable ? "" : `<p class="bad">Einbinden nicht möglich: ${cap.problems.map(esc).join(" · ")}</p>`}
-      <div class="row">${/from=mediatheken/.test(location.hash) ? `<button id="netback" title="Zurück zu den Mediatheken">← Zurück</button>` : ""}<button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button></div>
+      <div class="row"><button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button>${/from=mediatheken/.test(location.hash) ? `<button id="netback" title="Zurück zu den Mediatheken" style="margin-left:auto">← Zurück</button>` : ""}</div>
       <div class="liblist sharelist">${sh.shares.map(x => `<div class="libline shareline"><span class="libico">${IC.network}</span>
         <div class="libtext"><b>${esc(x.name)}<span class="spill ${x.mounted ? "on" : "off"}">${x.mounted ? "eingebunden" : "getrennt"}</span></b>
           <span class="muted" title="${esc(x.source)} → ${esc(x.mount_point)}">${x.type.toUpperCase()}${x.smb_active ? " " + esc(x.smb_active) : ""} · <code>${esc(x.source)}</code> → <code>${esc(x.mount_point)}</code>${x.read_only ? " · nur lesen" : ""}</span>
