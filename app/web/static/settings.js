@@ -1213,7 +1213,7 @@
   };
 
   // "Medien verschieben": films / shows with checkboxes -> another NAS, same folder structure (app/mover.py)
-  async function moveDialog(onDone) {
+  async function moveMediaDialog(onDone) {
     const m = modal(`<h2>Medien verschieben</h2><div id="mvbody"><p class="muted">Lade…</p></div>`, "mvmodal");
     const body = $("#mvbody", m);
     const st = {kind: "movie", data: null, sel: new Set(), src: "", q: "", target: "", extra: [], check: null};
@@ -1307,7 +1307,7 @@
     const [s, sh] = await Promise.all([srv(), api("/shares")]);
     const cap = sh.capability;
     el.innerHTML = `<h3 class="fhead">Netzwerkfreigaben (NFS / SMB)</h3>${cap.mount_capable ? "" : `<p class="bad">Einbinden nicht möglich: ${cap.problems.map(esc).join(" · ")}</p>`}
-      <div class="row"><button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button></div>
+      <div class="row">${/from=mediatheken/.test(location.hash) ? `<button id="netback" title="Zurück zu den Mediatheken">← Zurück</button>` : ""}<button class="primary" id="netbrowse">🌐 Netzwerk durchsuchen…</button><button id="manualshare">Manuell eintragen</button></div>
       <div class="liblist sharelist">${sh.shares.map(x => `<div class="libline shareline"><span class="libico">${IC.network}</span>
         <div class="libtext"><b>${esc(x.name)}<span class="spill ${x.mounted ? "on" : "off"}">${x.mounted ? "eingebunden" : "getrennt"}</span></b>
           <span class="muted" title="${esc(x.source)} → ${esc(x.mount_point)}">${x.type.toUpperCase()}${x.smb_active ? " " + esc(x.smb_active) : ""} · <code>${esc(x.source)}</code> → <code>${esc(x.mount_point)}</code>${x.read_only ? " · nur lesen" : ""}</span>
@@ -1321,6 +1321,7 @@
         hint: "<span class='bad'>Vorsicht:</span> Geräte aus diesen Netzwerken sind ohne Anmeldung als Administrator angemeldet. Nur für vertrauenswürdige Geräte wie einen Smart-TV-Browser verwenden."},
       {k: "webhooks_enabled", type: "check", label: "Webhooks aktiviert", hint: "Erlaube dem Server, Ereignisse an externe Dienste zu senden (siehe Webhooks)."},
     ], s.values, saveServer);
+    const back = $("#netback", el); if (back) back.onclick = () => { location.hash = "mediatheken"; };
     $("#netbrowse", el).onclick = () => browseDialog(null, {shareOnly: true});
     $("#manualshare", el).onclick = () => {
       const m = modal(`<h2>Freigabe manuell eintragen</h2><div class="settings"><label>Name</label><input id="n" style="width:100%"><label>Typ</label><select id="t" style="width:100%"><option value="smb">SMB / CIFS</option><option value="nfs">NFS</option></select>
@@ -1726,8 +1727,8 @@
           <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
       form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
       $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
-      $("#srcmgr", el).onclick = () => { location.hash = "netzwerk"; };  // Quellen = Netzwerkfreigaben (SMB/NFS) unter Netzwerk & Freigaben
-      $("#movemedia", el).onclick = () => moveDialog(render);
+      $("#srcmgr", el).onclick = () => { location.hash = "netzwerk?from=mediatheken"; };  // Quellen = Netzwerkfreigaben (SMB/NFS) unter Netzwerk & Freigaben
+      $("#movemedia", el).onclick = () => moveMediaDialog(render);
       const cs = $("#cancelscan", el); if (cs) cs.onclick = async () => { await api("/scan/cancel", {method: "POST"}); setTimeout(render, 800); };
       const sa = $("#scanall", el); if (sa) sa.onclick = async () => { await api("/scan", {method: "POST"}); setTimeout(render, 500); };
       // order everywhere (sidebar, start page, TV menu): move with ▲▼, saved right away
