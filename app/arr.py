@@ -142,6 +142,33 @@ def sonarr_episodes(show: dict) -> dict[tuple[int, int], dict]:
     return out
 
 
+_file_cache: dict[tuple[str, int], tuple[float, dict]] = {}
+
+
+def sonarr_original_names(show: dict) -> dict[str, str]:
+    """Name of every episode file of a show as it was downloaded, before Sonarr renamed it: {file name (lower case):
+    sceneName, else the file name of originalFilePath}. Empty without Sonarr / unknown folder / Sonarr does not know it.
+    Tells a title that came with the release from one that Sonarr put into the name when renaming."""
+    folder = folder_of(show)
+    if not folder:
+        return {}
+    series = _maps()["series"].get(_norm(folder))
+    if not series:
+        return {}
+    sid, svc = series["id"], series["_svc"]
+    hit = _file_cache.get((svc["id"], sid))
+    if hit and time.time() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    out: dict[str, str] = {}
+    for f in _rows(svc, f"/api/v3/episodefile?seriesId={sid}"):
+        name = os.path.basename((f.get("relativePath") or f.get("path") or "").replace("\\", "/"))
+        orig = (f.get("sceneName") or "").strip() or os.path.basename((f.get("originalFilePath") or "").replace("\\", "/"))
+        if name and orig:
+            out[name.lower()] = orig
+    _file_cache[(svc["id"], sid)] = (time.time(), out)
+    return out
+
+
 def whisparr_movie(item: dict) -> dict | None:
     """Whisparr's record for a film folder (TMDB does not know these titles), None = not managed by Whisparr."""
     folder = folder_of(item)

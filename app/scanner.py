@@ -486,7 +486,8 @@ def _scan_show(lib: dict, show_dir: Path, duplicates: list[str]) -> int:
             if "poster" in sidecars and p.parent != show_dir and not db.q1("SELECT has_poster FROM items WHERE id = ? AND has_poster > 0", (season_ids[season],)):
                 metadata.store_image(season_ids[season], "poster", sidecars["poster"].read_bytes())
             try:
-                eid = _upsert_file_item(lib["id"], "episode", season_ids[season], ep_title, year, p, season, episode)
+                # Sonarr names double-episode files "A + B": shown as "A / B" like every other double episode
+                eid = _upsert_file_item(lib["id"], "episode", season_ids[season], re.sub(r"\s+\+\s+", " / ", ep_title), year, p, season, episode)
             except Unreadable:
                 continue
             end = parse_episode_end(p.name)  # one file holding two episodes (S09E23-E24): remember the last number

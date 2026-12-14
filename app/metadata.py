@@ -940,6 +940,8 @@ def fetch_show(client: httpx.Client, show: dict) -> bool:
         log.info("%s: %d Folgen ohne deutschen Text bei TMDB - englischer Text eingesetzt", show["title"], plan["en_text"])
     if plan["by_title"]:
         log.info("%s: %d Folgen über den Titel im Dateinamen zugeordnet (Nummerierung TVDB/TMDB verschieden)", show["title"], plan["by_title"])
+    if plan["by_runtime"]:
+        log.info("%s: %d Halbstunden-Dateien als zwei TMDB-Folgen zugeordnet (Laufzeit doppelt so lang)", show["title"], plan["by_runtime"])
     for ep, e, name in plan["episodes"]:
         _apply(ep["id"], title=name, overview=e.get("overview"), rating=e.get("vote_average"),
                year=int(e["air_date"][:4]) if e.get("air_date") else None)
@@ -1012,6 +1014,85 @@ def _file_title_parts(path: str | None) -> list[str]:
         return []
     keys = [FILE_QUALITY_RE.sub("", _ep_key(x)) for x in raw]
     return keys if all(len(k) >= 4 and not GENERIC_EP_RE.match(k) for k in keys) else []
+
+
+VIDEO_EXT_RE = re.compile(r"\.(mkv|mp4|m4v|avi|ts|m2ts|wmv|mov|webm|mpg|mpeg)$", re.IGNORECASE)
+# release tags NOISE_RE does not cut off ("s01e02.REAL.GERMAN", "s01e02.WS.dubbed"): no episode title
+RELEASE_TAG_WORDS = {"real", "ws", "fs", "uncut", "dual", "dubbed", "subbed", "sub", "read", "nfo", "readnfo", "dc", "line", "md", "ld",
+                     "ac3d", "custom", "retail", "rerip", "dirfix", "nfofix", "samplefix", "festival", "limited", "remastered"}
+
+
+def _release_title(original: str | None) -> str:
+    """Episode title in the name the file had when it was downloaded (Sonarr's sceneName / originalFilePath),
+    normalized; "" if that name holds only "SxxEyy" and release tags ("t.o.t.s.s01e02.german.dl.1080p.web.h264-GRP")."""
+    if not original:
+        return ""
+    name = os.path.basename(original.replace("\\", "/"))
+    if not VIDEO_EXT_RE.search(name):
+        name += ".mkv"  # a sceneName has no extension: "Show.S01E02.The.End" must keep its last word
+    k = " ".join(w for w in _file_title(name).split() if w not in RELEASE_TAG_WORDS)
+    return k if len(k) >= 4 and not GENERIC_EP_RE.match(k) else ""
+
+
+def _sonarr_claimed(original: str | None) -> bool:
+    """True when the title in the current file name came from Sonarr's renaming, not from the release: Sonarr knows
+    the original name and it holds no title. Then the title is only Sonarr's guess (taken from the TheTVDB episode it
+    picked by number - T.O.T.S.: "S01E02 - Whale, Hello There" for a file that holds TMDB E03 + E04).
+    Without Sonarr or without an original name: False (the title counts, as before)."""
+    return bool(original) and not _release_title(original)
+
+
+def _join_names(items: list[tuple[str | None, dict | None]]) -> str:
+    """Display name of a file that holds several TMDB episodes: (name, TMDB episode) each, joined as "A / B".
+    TMDB sometimes has both stories already in the first episode's name ("Ein anhängliches Kätzchen / Ein Wal hebt ab"
+    for E01, only "Folge 2" in German for E02): then the next names are not appended once more - a further episode is
+    covered by a part of the first name when that part is its name, or when it has no German name of its own (the part
+    is then its German title)."""
+    items = [(n, e) for n, e in items if n]
+    if not items:
+        return ""
+    first = items[0][0]
+    segs = [p for p in DOUBLE_SPLIT_RE.split(first) if p]
+    if len(items) > 1 and len(segs) >= len(items):
+        def covered(seg: str, name: str, e: dict | None) -> bool:
+            de = (e or {}).get("name") or ""
+            return _ep_key(seg) in (_ep_key(name), _ep_key(de)) or _generic_name(de)
+        if all(covered(segs[j], n, e) for j, (n, e) in enumerate(items[1:], 1)):
+            return first
+    out: list[str] = []
+    for n, _e in items:
+        if _ep_key(n) not in {_ep_key(x) for x in out}:
+            out.append(n)
+    return " / ".join(out)
+
+
+DOUBLE_RUNTIME = 1.7  # a file this many times as long as the season's TMDB episodes holds two of them
+
+
+def _runtime_pairs(rows: list[dict], tmdb_eps: dict[int, dict]) -> tuple[dict[int, tuple[int, int]] | None, str]:
+    """German children's shows count half hours, TMDB/TheTVDB every 11-minute story (T.O.T.S., Puppy Dog Pals):
+    a file twice as long as TMDB's episodes holds two of them. Only for a season built that way throughout - every
+    file a single episode (no "E01-E02"), every one at least DOUBLE_RUNTIME times TMDB's runtime, files numbered
+    1..n and TMDB with exactly 2n episodes: then file n = TMDB 2n-1 + 2n -> ({n: (2n-1, 2n)}, "").
+    Otherwise (None, reason); reason is "" when no file is that long at all (nothing worth a log line)."""
+    runtimes = sorted(e["runtime"] for e in tmdb_eps.values() if e.get("runtime"))
+    if not rows or not runtimes:
+        return None, ""
+    median = runtimes[len(runtimes) // 2]
+    long = [r for r in rows if r.get("duration") and r["duration"] / 60 >= DOUBLE_RUNTIME * median]
+    if not long:
+        return None, ""
+    nums = sorted(r["episode_number"] for r in rows)
+    if any(_episode_end(r) for r in rows):
+        return None, "Staffel hat schon Doppelfolgen-Dateien"
+    if len(long) < len(rows):
+        return None, f"nur {len(long)} von {len(rows)} Dateien doppelt so lang wie bei TMDB ({median} Min.)"
+    if nums != list(range(1, len(rows) + 1)):
+        return None, "Dateien nicht lückenlos ab 1 nummeriert"
+    tmdb_nums = sorted(n for n in tmdb_eps if n)
+    if tmdb_nums != list(range(1, 2 * len(rows) + 1)):
+        return None, f"{len(rows)} Dateien, TMDB hat {len(tmdb_nums)} Folgen statt {2 * len(rows)}"
+    return {n: (2 * n - 1, 2 * n) for n in nums}, ""
 
 
 def _generic_name(name: str | None) -> bool:
@@ -1095,7 +1176,8 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     cache: dict = {}
     if sd1 is not None:
         cache[1] = sd1
-    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0, "en_text": 0}
+    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0, "en_text": 0,
+           "claimed": 0, "by_runtime": 0}
     index: _TitleIndex | None = None
 
     def get_index() -> _TitleIndex:
@@ -1119,6 +1201,18 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     except Exception:  # noqa: BLE001
         log.exception("Sonarr-Folgen für %s nicht abrufbar", show.get("title"))
         tvdb = {}
+    originals: dict[str, str] | None = None
+
+    def original_of(row: dict) -> str | None:
+        """Name of the file before Sonarr renamed it (fetched from Sonarr once per show, only when a file has a title)."""
+        nonlocal originals
+        if originals is None:
+            try:
+                originals = arr.sonarr_original_names(show) if tvdb else {}
+            except Exception:  # noqa: BLE001
+                log.exception("Sonarr-Dateien für %s nicht abrufbar", show.get("title"))
+                originals = {}
+        return originals.get(os.path.basename(row.get("path") or "").lower())
     for season in lib_seasons:
         num = season["season_number"]
         running = absolute and num >= 1
@@ -1130,11 +1224,22 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
         rows = [dict(r) for r in db.q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'", (season["id"],))]
         titles = {r["id"]: _file_title(r.get("path")) for r in rows}
         parts_of = {r["id"]: _file_title_parts(r.get("path")) for r in rows}
+        # a title Sonarr put into the name when renaming (the release had none) is only its guess: no evidence for
+        # mapping by title - neither the file name's nor TheTVDB's title of that number (both come from the same guess)
+        claimed = {r["id"] for r in rows if (titles[r["id"]] or parts_of[r["id"]]) and _sonarr_claimed(original_of(r))}
+        for rid in claimed:
+            titles[rid], parts_of[rid] = "", []
+        if claimed:
+            out["claimed"] += len(claimed)
+            log.info("%s S%02d: %d Dateinamen-Titel stammen von Sonarr, nicht aus dem Release - Zuordnung über die Nummer",
+                     show.get("title"), num or 0, len(claimed))
         if sd:
             out["seasons"].append((season, sd, running))
         off = offsets.get(num, 0) if running else 0
         episodes: dict = {}
         ends: dict = {}
+        tmdb_eps: dict = {}
+        pairs: dict | None = None
         if sd:
             ends = {r["episode_number"]: _episode_end(r) for r in rows}
             local = set()
@@ -1142,19 +1247,33 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 local.update(range(n, (end or n) + 1))
             tmdb_eps = {e["episode_number"]: e for e in sd.get("episodes", [])}
             episodes = tmdb_eps if running else _align_episodes(tmdb_eps, local)
+            if not running and not any(titles[r["id"]] or parts_of[r["id"]] for r in rows):
+                # no title from a release to go by: half-hour files against 11-minute TMDB episodes (rule in _runtime_pairs)
+                pairs, why = _runtime_pairs(rows, tmdb_eps)
+                if why:
+                    log.info("%s S%02d: Laufzeit-Regel (Halbstunde = zwei TMDB-Folgen) nicht angewandt: %s", show.get("title"), num or 0, why)
         for ep in rows:
             e = episodes.get(ep["episode_number"] + off)
+            sv = tvdb.get((num, ep["episode_number"]))
+            if pairs and ep["episode_number"] in pairs:
+                a, b = (tmdb_eps.get(k) for k in pairs[ep["episode_number"]])
+                if a and b:
+                    out["checked"] += 1
+                    out["ok"] += 1
+                    if not e or e.get("id") != a.get("id"):
+                        ep["_remap"] = True
+                        out["by_runtime"] += 1
+                    # TheTVDB's data of this number (sv) belongs to Sonarr's wrong guess: not used
+                    out["episodes"].append((ep, a, _join_names([(readable(a), a), (readable(b), b)]), None))
+                    continue
             name = None
             if e:
                 name = e.get("name") or ep["title"]
                 end = ends.get(ep["episode_number"])
                 if end:  # "S09E23-E24": title of both parts, "A / B"
-                    names = [readable(episodes.get(k + off)) for k in range(ep["episode_number"], end + 1)]
-                    names = [x for x in names if x]
-                    if len(names) > 1:
-                        name = " / ".join(names)
+                    eps_in = [episodes.get(k + off) for k in range(ep["episode_number"], end + 1)]
+                    name = _join_names([(readable(x), x) for x in eps_in if x]) or name
             t = titles.get(ep["id"])
-            sv = tvdb.get((num, ep["episode_number"]))
             parts = parts_of.get(ep["id"]) or []
             if parts:
                 # double-episode file "A + B" (Baby Shark, Dino-Zug): every story found by its own title, named "A / B",
@@ -1169,9 +1288,11 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                         if not e or e0["id"] != e.get("id"):
                             ep["_remap"] = True
                             out["by_title"] += 1
-                        out["episodes"].append((ep, e0, " / ".join(names), sv))
+                        out["episodes"].append((ep, e0, _join_names([(n, f[0]) for n, f in zip(names, found)]), sv))
                         continue
-            st = FILE_QUALITY_RE.sub("", _ep_key(sv["title"])) if sv and sv.get("title") else ""
+                log.info("%s S%02dE%02d: Teile %s bei TMDB nicht gefunden (%s)", show.get("title"), num or 0, ep["episode_number"],
+                         " + ".join(parts), ", ".join("ja" if f else "nein" for f in found))
+            st = "" if ep["id"] in claimed else FILE_QUALITY_RE.sub("", _ep_key(sv["title"])) if sv and sv.get("title") else ""
             if st and (len(st) < 4 or GENERIC_EP_RE.match(st)):
                 st = ""
             keys = [k for k in (t, st) if k]  # file name title (often German), TheTVDB's title from Sonarr (English)
@@ -1208,6 +1329,8 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 name = name or e.get("name") or ep["title"]
                 if _generic_name(name):  # German name is only "Folge 42": English name, else TheTVDB's
                     name = readable(e, name) or name
+                if name == ep["title"]:  # fell back to the file name's title: "A + B" shown as "A / B" like everywhere else
+                    name = PLUS_SPLIT_RE.sub(" / ", name)
                 out["episodes"].append((ep, e, name, sv))
     # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TMDB's English text,
     # else TheTVDB's via Sonarr (keyed by the file's own numbers, so it always belongs to this file) - better than none
