@@ -1212,6 +1212,97 @@
       v => saveServer({...v, scan_interval_hours: +v.scan_interval_hours, watched_threshold: +v.watched_threshold}));
   };
 
+  // "Medien verschieben": films / shows with checkboxes -> another NAS, same folder structure (app/mover.py)
+  async function moveDialog(onDone) {
+    const m = modal(`<h2>Medien verschieben</h2><div id="mvbody"><p class="muted">Lade…</p></div>`, "mvmodal");
+    const body = $("#mvbody", m);
+    const st = {kind: "movie", data: null, sel: new Set(), src: "", q: "", target: "", extra: [], check: null};
+    const close = () => { m.remove(); if (onDone) onDone(); };
+    const gb = n => fmtBytes(n || 0) || "0 B";
+
+    const progress = async () => {
+      const s = await api("/move/status");
+      const pct = s.total ? Math.min(100, s.copied / s.total * 100) : 0;
+      body.innerHTML = `<p>${s.running ? `Verschiebe ${s.done.length + 1} von ${s.count}${s.current ? `: <b>${esc(s.current)}</b>` : ""}` : `Fertig: ${s.done.length} von ${s.count} verschoben`} nach <code>${esc(s.target)}</code></p>
+        <div class="mvbar"><i style="width:${pct.toFixed(1)}%"></i></div><p class="hint">${gb(s.copied)} von ${gb(s.total)}</p>
+        ${s.errors.length ? `<div class="bad">${s.errors.map(e => `${esc(e.title)}: ${esc(e.error)}`).join("<br>")}</div>` : ""}
+        ${s.done.length ? `<details><summary>${s.done.length} verschoben</summary><p class="hint">${s.done.map(d => esc(d.title)).join("<br>")}</p></details>` : ""}
+        <div class="row" style="margin-top:1em">${s.running ? `<button id="mvcancel">Abbrechen</button>` : `<button class="primary" id="mvagain">Weitere verschieben</button><button id="mvclose">Schließen</button>`}</div>
+        ${s.running ? `<p class="hint">Der Titel, der gerade kopiert wird, bleibt beim Abbrechen am alten Ort. Das Fenster darf geschlossen werden – das Verschieben läuft weiter.</p>` : ""}`;
+      if (s.running) {
+        $("#mvcancel", body).onclick = async () => { await api("/move/cancel", {method: "POST"}); };
+        if (document.body.contains(m)) setTimeout(progress, 1000);
+      } else {
+        $("#mvagain", body).onclick = () => { st.data = null; st.sel.clear(); st.check = null; load(); };
+        $("#mvclose", body).onclick = close;
+      }
+    };
+
+    const load = async () => {
+      body.innerHTML = "<p class='muted'>Lade…</p>";
+      st.data = await api(`/move/candidates?kind=${st.kind}`);
+      if (!st.target) { const t = st.data.targets.find(x => x.writable); st.target = t ? t.path : ""; }
+      render();
+    };
+
+    const visible = () => st.data.items.filter(i => (!st.src || i.root === st.src) && (!st.q || i.title.toLowerCase().includes(st.q.toLowerCase())));
+
+    const render = () => {
+      const d = st.data, vis = visible();
+      const targets = [...d.targets, ...st.extra.filter(p => !d.targets.some(t => t.path === p)).map(p => ({path: p, library: "anderer Ordner", writable: true}))];
+      const selSize = d.items.filter(i => st.sel.has(i.id)).reduce((a, i) => a + i.size, 0);
+      body.innerHTML = `<div class="mvtabs"><button data-k="movie" class="${st.kind === "movie" ? "on" : ""}">Filme</button><button data-k="show" class="${st.kind === "show" ? "on" : ""}">Serien</button></div>
+        <div class="row"><select id="mvsrc" style="flex:1"><option value="">Alle Quellen (${d.items.length})</option>${d.roots.map(r => `<option value="${esc(r)}" ${st.src === r ? "selected" : ""}>${esc(r)} (${d.items.filter(i => i.root === r).length})</option>`).join("")}</select>
+          <input id="mvq" placeholder="Titel suchen…" value="${esc(st.q)}" style="flex:1"></div>
+        <label class="mvall"><input type="checkbox" id="mvall" ${vis.length && vis.every(i => st.sel.has(i.id)) ? "checked" : ""}> Alle angezeigten auswählen (${vis.length})</label>
+        <div class="mvlist">${vis.map(i => `<label class="mvrow"><input type="checkbox" data-id="${i.id}" ${st.sel.has(i.id) ? "checked" : ""}>
+          <span class="mvt"><span class="mvtl"><b>${esc(i.title)}</b>${i.year ? ` <span class="muted">(${i.year})</span>` : ""}${i.managed ? ` <span class="mvbadge">${esc(i.managed)}</span>` : ""}</span><small class="muted">${esc(i.root)}/${esc(i.rel)}</small></span>
+          <span class="mvsize">${gb(i.size)}</span></label>`).join("") || "<p class='muted'>Nichts gefunden.</p>"}</div>
+        <label>Verschieben nach</label>
+        <div class="row"><select id="mvtarget" style="flex:1">${targets.map(t => `<option value="${esc(t.path)}" ${st.target === t.path ? "selected" : ""} ${t.writable ? "" : "disabled"}>${esc(t.path)} · ${esc(t.library)}${t.free != null ? " · " + gb(t.free) + " frei" : ""}${t.writable ? "" : " · nur lesen"}</option>`).join("")}</select>
+          <button id="mvbrowse">Anderer Ordner…</button></div>
+        <p class="hint">Die Ordnerstruktur bleibt: <code>…/Filme/A/Titel (Jahr)</code> landet unter <code>Ziel/A/Titel (Jahr)</code>. Erst wird kopiert und geprüft, dann Sonarr/Radarr umgestellt, zuletzt das Original gelöscht.</p>
+        <div id="mvcheck">${checkHtml()}</div>
+        <div class="row" style="margin-top:1em"><button class="primary" id="mvgo" ${st.sel.size && st.target ? "" : "disabled"}>${st.check && st.check.ok ? `${st.check.units.filter(u => !u.problem).length} Titel verschieben (${gb(st.check.total)})` : `Prüfen (${st.sel.size} ausgewählt${st.sel.size ? ", " + gb(selSize) : ""})`}</button><button id="mvclose">Schließen</button></div>`;
+      body.querySelectorAll(".mvtabs button").forEach(b => b.onclick = () => { if (b.dataset.k === st.kind) return; st.kind = b.dataset.k; st.sel.clear(); st.src = ""; st.check = null; st.target = ""; load(); });
+      $("#mvsrc", body).onchange = e => { st.src = e.target.value; render(); };
+      const q = $("#mvq", body); q.oninput = () => { st.q = q.value; const pos = q.selectionStart; render(); const n = $("#mvq", body); n.focus(); n.setSelectionRange(pos, pos); };
+      $("#mvall", body).onchange = e => { vis.forEach(i => e.target.checked ? st.sel.add(i.id) : st.sel.delete(i.id)); st.check = null; render(); };
+      body.querySelectorAll(".mvrow input").forEach(c => c.onchange = () => { c.checked ? st.sel.add(+c.dataset.id) : st.sel.delete(+c.dataset.id); st.check = null; render(); });
+      $("#mvtarget", body).onchange = e => { st.target = e.target.value; st.check = null; render(); };
+      $("#mvbrowse", body).onclick = () => browseDialog(null, {title: "Zielordner wählen", onPick: p => { st.extra.push(p); st.target = p; st.check = null; render(); }});
+      $("#mvclose", body).onclick = close;
+      $("#mvgo", body).onclick = go;
+    };
+
+    const checkHtml = () => {
+      const c = st.check;
+      if (!c) return "";
+      const bad = c.units.filter(u => u.problem);
+      return `<div class="mvcheck">${c.problems.map(p => `<p class="bad">✕ ${esc(p)}</p>`).join("")}
+        ${c.arr.map(a => `<p class="${a.path ? "ok" : "bad"}">${a.path ? "✓" : "✕"} ${esc(a.name)}: ${a.path ? `sieht das Ziel als <code>${esc(a.path)}</code>${a.root_exists ? "" : " – Stammordner wird angelegt"}` : esc(a.error || "sieht das Ziel nicht")}</p>`).join("")}
+        ${c.warnings.map(w => `<p class="hint">⚠ ${esc(w)}</p>`).join("")}
+        ${bad.length ? `<p class="bad">Wird übersprungen:</p><p class="hint">${bad.map(u => `${esc(u.title)}: ${esc(u.problem)}`).join("<br>")}</p>` : ""}
+        ${c.ok ? `<p class="ok">✓ Bereit: ${c.units.length - bad.length} Titel, ${gb(c.total)}${c.free != null ? `, ${gb(c.free)} frei auf dem Ziel` : ""}</p>` : ""}</div>`;
+    };
+
+    const go = async () => {
+      const ids = [...st.sel];
+      const b = $("#mvgo", body);
+      if (!st.check || !st.check.ok) {
+        b.disabled = true; b.textContent = "Prüfe… (Sonarr/Radarr werden gefragt)";
+        try { st.check = await api("/move/check", {method: "POST", body: {ids, target: st.target}}); } catch (e) { alert(e.message); }
+        return render();
+      }
+      if (!confirm(`${st.check.units.filter(u => !u.problem).length} Titel nach ${st.target} verschieben? Die Originale werden nach dem Kopieren gelöscht.`)) return;
+      try { await api("/move/start", {method: "POST", body: {ids, target: st.target}}); progress(); } catch (e) { alert(e.message); st.check = null; render(); }
+    };
+
+    const s = await api("/move/status");
+    if (s.running) return progress();  // a move still running (dialog was closed): show its progress
+    load();
+  }
+
   SECTIONS.netzwerk = async el => {
     const [s, sh] = await Promise.all([srv(), api("/shares")]);
     const cap = sh.capability;
@@ -1628,7 +1719,7 @@
   SECTIONS.mediatheken = async el => {
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
-      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)<br><span class="hint">Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span></span><span class="evbtns"><button id="srcmgr" title="NAS-Freigaben (SMB/NFS) hinzufügen, bearbeiten, einbinden">Quellen verwalten</button> <button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
+      el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)<br><span class="hint">Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span></span><span class="evbtns"><button id="srcmgr" title="NAS-Freigaben (SMB/NFS) hinzufügen, bearbeiten, einbinden">Quellen verwalten</button> <button id="movemedia" title="Filme und Serien auf ein anderes NAS verschieben, mit gleicher Ordnerstruktur">Medien verschieben</button> <button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
         <div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
           <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
@@ -1636,6 +1727,7 @@
       form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
       $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
       $("#srcmgr", el).onclick = () => { location.hash = "netzwerk"; };  // Quellen = Netzwerkfreigaben (SMB/NFS) unter Netzwerk & Freigaben
+      $("#movemedia", el).onclick = () => moveDialog(render);
       const cs = $("#cancelscan", el); if (cs) cs.onclick = async () => { await api("/scan/cancel", {method: "POST"}); setTimeout(render, 800); };
       const sa = $("#scanall", el); if (sa) sa.onclick = async () => { await api("/scan", {method: "POST"}); setTimeout(render, 500); };
       // order everywhere (sidebar, start page, TV menu): move with ▲▼, saved right away

@@ -1192,3 +1192,15 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .spill{display:inline-block;margin-left:.6em;padding:.12em .6em;border-radius:999px;font-size:.72rem;font-weight:600;vertical-align:.12em}
 .spill.on{background:#2e7d3233;color:#66bb6a}.spill.off{background:#c6282833;color:#ef5350}
 .sharebtns{display:inline-flex;align-items:center;gap:.15em;flex:none;white-space:nowrap}
+/* Medien verschieben (settings.js moveDialog) */
+.mvmodal .box{max-width:900px}
+.mvtabs{display:flex;gap:.4em;margin-bottom:.8em}.mvtabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.mvall{display:flex;gap:.5em;align-items:center;margin:.6em 0 .3em;color:inherit}
+.mvlist{max-height:42vh;overflow:auto;border:1px solid #ffffff14;border-radius:6px}
+.mvrow{display:flex;align-items:center;gap:.7em;padding:.45em .8em;border-bottom:1px solid #ffffff0d;cursor:pointer;color:inherit;margin:0}.mvrow:hover{background:#ffffff08}
+.mvrow input,.mvall input{min-width:0;width:auto;flex:none}
+.mvt{flex:1;min-width:0;display:flex;flex-direction:column}.mvtl{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mvt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem}
+.mvsize{flex:none;color:var(--muted);font-size:.85rem}
+.mvbadge{display:inline-block;margin-left:.4em;padding:.05em .5em;border-radius:999px;background:#ffffff14;font-size:.7rem;color:#ccc;vertical-align:.1em}
+.mvcheck{margin-top:.8em;padding:.6em .9em;border-radius:6px;background:#ffffff08}.mvcheck p{margin:.25em 0}
+.mvbar{height:8px;background:#ffffff14;border-radius:4px;overflow:hidden}.mvbar i{display:block;height:100%;background:var(--accent)}

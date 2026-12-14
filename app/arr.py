@@ -62,6 +62,7 @@ def _maps() -> dict:
             series = _by_folder("sonarr", "/api/v3/series")
             movies = _by_folder("radarr", "/api/v3/movie")
             _cache["series"] = series
+            _cache["movies"] = movies  # folder name -> Radarr record (with "_svc"), for moving files (mover.py)
             _cache["tv"] = {f: int(r["tmdbId"]) for f, r in series.items() if r.get("tmdbId")}
             _cache["movie"] = {f: int(r["tmdbId"]) for f, r in movies.items() if r.get("tmdbId")}
             # film series (TMDB collection) per folder and per TMDB-ID of the film

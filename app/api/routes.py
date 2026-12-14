@@ -590,6 +590,47 @@ def api_browse(path: str = "/", user: dict = Depends(auth.admin_user)):
 
 # ---------------------------------------------------------------- network browser (hosts -> shares -> folders)
 
+class MoveMediaBody(BaseModel):
+    ids: list[int]
+    target: str
+
+
+@router.get("/move/candidates")
+def api_move_candidates(kind: str = "movie", user: dict = Depends(auth.admin_user)):
+    """Films or shows that can be moved to another NAS (with their current folder, size, Sonarr/Radarr) and the targets."""
+    from .. import mover  # noqa: PLC0415
+    return mover.candidates(kind)
+
+
+@router.post("/move/check")
+def api_move_check(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
+    """Dry run: what would stop moving these titles to target (space, write access, Sonarr/Radarr see the target?)."""
+    from .. import mover  # noqa: PLC0415
+    return mover.check(body.ids, body.target)
+
+
+@router.post("/move/start")
+def api_move_start(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
+    from .. import mover  # noqa: PLC0415
+    try:
+        return mover.start(body.ids, body.target)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.get("/move/status")
+def api_move_status(user: dict = Depends(auth.admin_user)):
+    from .. import mover  # noqa: PLC0415
+    return mover.status()
+
+
+@router.post("/move/cancel")
+def api_move_cancel(user: dict = Depends(auth.admin_user)):
+    from .. import mover  # noqa: PLC0415
+    mover.cancel()
+    return mover.status()
+
+
 class NetHostBody(BaseModel):
     host: str
     username: str | None = None

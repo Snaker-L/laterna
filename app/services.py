@@ -140,6 +140,26 @@ def get_json(svc: dict, path: str, timeout: int = 30):
         return json.loads(body)
 
 
+def send_json(svc: dict, method: str, path: str, body=None, timeout: int = 60):
+    """PUT/POST/DELETE with a JSON body to a *arr API; returns the decoded answer (None if empty). Raises on HTTP errors
+    with the service's own message (Sonarr/Radarr answer validation errors as a list of {"errorMessage": …})."""
+    import urllib.error  # noqa: PLC0415
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(svc["url"] + path, data=data, method=method,
+                                 headers={"X-Api-Key": svc["api_key"], "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Laterna"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return json.loads(raw) if raw and "json" in (r.headers.get("Content-Type") or "") else None
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read() or b"null")
+            msg = "; ".join(x.get("errorMessage", "") for x in err) if isinstance(err, list) else (err or {}).get("message") or str(e)
+        except ValueError:
+            msg = str(e)
+        raise RuntimeError(f"{svc.get('name')}: {msg}") from None
+
+
 def test(data: dict) -> dict:
     """Test with the values typed into the form; empty key = the saved one of that entry."""
     t = data.get("type")
