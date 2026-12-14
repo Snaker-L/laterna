@@ -51,33 +51,40 @@ def _wait():
     raise AssertionError("Verschieben hängt")
 
 
-def test_movie_folder_keeps_structure(world):
+def test_folder_keeps_structure_and_target_joins_library(world):
     src = os.path.join(world["a"], "P", "Der Pate (1972)")
     f = _w(os.path.join(src, "Der Pate (1972).mkv"), b"v" * 5000)
     _w(os.path.join(src, "Der Pate (1972).de.srt"), b"s" * 10)
+    os.makedirs(os.path.join(src, "Extras"))  # empty folders move too
     mid = world["item"](type="movie", title="Der Pate", year=1972, path=f, size=5000)
-    db.ex("INSERT INTO progress (user_id, item_id, position, watched, updated_at) VALUES (1, ?, 0, 1, 0)", (mid,)) if db.q1("SELECT 1 FROM users WHERE id = 1") else None
+    tgt = os.path.join(world["b"], "P")
+    os.makedirs(tgt)
 
-    chk = mover.check([mid], world["b"])
-    assert chk["ok"] and chk["total"] == 5010, chk
-    mover.start([mid], world["b"])
+    chk = mover.check([src], tgt)
+    assert chk["ok"] and chk["total"] == 5010 and chk["units"][0]["dest"] == os.path.join(tgt, "Der Pate (1972)"), chk
+    assert "_u" not in chk["units"][0]  # internal plan (with Sonarr/Radarr API keys) stays on the server
+    mover.start([src], tgt)
     st = _wait()
     assert not st["errors"] and len(st["done"]) == 1, st
-    dest = os.path.join(world["b"], "P", "Der Pate (1972)")
+    dest = os.path.join(tgt, "Der Pate (1972)")
     assert os.path.isfile(os.path.join(dest, "Der Pate (1972).mkv")) and os.path.isfile(os.path.join(dest, "Der Pate (1972).de.srt"))
+    assert os.path.isdir(os.path.join(dest, "Extras"))
     assert not os.path.exists(src)  # original gone
     assert db.q1("SELECT path FROM items WHERE id = ?", (mid,))["path"] == os.path.join(dest, "Der Pate (1972).mkv")  # same item, new path
-    assert db.q1("SELECT 1 FROM library_folders WHERE library_id = ? AND path = ?", (world["lib"], world["b"]))  # target joined the library
-    assert not [n for n in os.listdir(os.path.join(world["b"], "P")) if n.startswith(".laterna")]  # no temp folders left
+    # the source lay in <Filme>/P, the target is <B>/P: <B> becomes the library folder, not <B>/P
+    assert db.q1("SELECT 1 FROM library_folders WHERE library_id = ? AND path = ?", (world["lib"], world["b"]))
+    assert not [n for n in os.listdir(tgt) if n.startswith(".laterna")]  # no temp folders left
 
 
-def test_movie_without_own_folder_moves_its_files(world):
+def test_file_moves_with_its_companion_files_only(world):
     f = _w(os.path.join(world["a"], "Alien (1979).mkv"))
-    _w(os.path.join(world["a"], "Alien (1979).nfo"), b"n")
+    nfo = _w(os.path.join(world["a"], "Alien (1979).nfo"), b"n")
     other = _w(os.path.join(world["a"], "Aliens (1986).mkv"))
-    mid = world["item"](type="movie", title="Alien", year=1979, path=f)
+    world["item"](type="movie", title="Alien", year=1979, path=f)
     world["item"](type="movie", title="Aliens", year=1986, path=other)
-    mover.start([mid], world["b"])
+    chk = mover.check([f, nfo], world["b"])  # marking the .nfo too must not plan it twice
+    assert len(chk["units"]) == 1 and "Begleitdatei" in chk["units"][0]["title"], chk
+    mover.start([f], world["b"])
     st = _wait()
     assert not st["errors"], st
     assert sorted(os.listdir(world["b"])) == ["Alien (1979).mkv", "Alien (1979).nfo"]
@@ -90,23 +97,26 @@ def test_show_moves_with_seasons_and_episodes(world):
     sid = world["item"](type="show", title="Bluey", folder=sf)
     se = world["item"](type="season", title="Staffel 1", parent_id=sid, season_number=1, folder=os.path.join(sf, "Season 01"))
     eid = world["item"](type="episode", title="Magische Xylophon", parent_id=se, season_number=1, episode_number=1, path=e1)
-    mover.start([sid], world["b"])
+    mover.start([sf, os.path.join(sf, "Season 01")], world["b"])  # the marked season lies in the marked show: moves with it
     st = _wait()
-    assert not st["errors"], st
+    assert not st["errors"] and st["count"] == 1, st
     nf = os.path.join(world["b"], "Bluey")
     assert db.q1("SELECT folder FROM items WHERE id = ?", (sid,))["folder"] == nf
     assert db.q1("SELECT folder FROM items WHERE id = ?", (se,))["folder"] == os.path.join(nf, "Season 01")
     assert db.q1("SELECT path FROM items WHERE id = ?", (eid,))["path"] == os.path.join(nf, "Season 01", "Bluey - S01E01.mkv")
 
 
-def test_check_blocks_existing_target_and_read_only_target(world, monkeypatch):
-    f = _w(os.path.join(world["a"], "Heat (1995)", "Heat (1995).mkv"))
-    mid = world["item"](type="movie", title="Heat", year=1995, path=f)
+def test_check_blocks_existing_read_only_and_nonsense_targets(world, monkeypatch):
+    src = os.path.join(world["a"], "Heat (1995)")
+    _w(os.path.join(src, "Heat (1995).mkv"))
     os.makedirs(os.path.join(world["b"], "Heat (1995)"))
-    chk = mover.check([mid], world["b"])
-    assert not chk["ok"] and chk["units"][0]["problem"] == "am Ziel gibt es diesen Ordner schon"
+    chk = mover.check([src], world["b"])
+    assert not chk["ok"] and chk["units"][0]["problem"] == "am Ziel gibt es das schon"
+    assert mover.check([src], world["a"])["units"][0]["problem"] == "liegt schon dort"
+    assert mover.check([world["a"]], src)["units"][0]["problem"] == "das Ziel liegt in diesem Ordner"
+    assert not mover.check([src], os.path.join(world["b"], "gibts-nicht"))["ok"]
     monkeypatch.setattr(mover, "_probe_write", lambda t: False)
-    chk = mover.check([mid], world["b"])
+    chk = mover.check([src], world["b"])
     assert not chk["ok"] and "nur lesen" in chk["problems"][0]
 
 
@@ -118,11 +128,75 @@ def test_failed_copy_leaves_original(world, monkeypatch):
     def boom(s, d):
         raise OSError("NAS weg")
     monkeypatch.setattr(mover, "_copy_file", boom)
-    mover.start([mid], world["b"])
+    mover.start([src], world["b"])
     st = _wait()
     assert st["errors"] and "NAS weg" in st["errors"][0]["error"]
     assert os.path.isfile(f) and db.q1("SELECT path FROM items WHERE id = ?", (mid,))["path"] == f
     assert not os.path.exists(os.path.join(world["b"], "Ran (1985)")) and not [n for n in os.listdir(world["b"]) if n.startswith(".laterna")]
+
+
+def test_library_target_keeps_the_layout_below_the_library_folder(world):
+    roots = mover._roots()
+    a, b = world["a"], world["b"]
+    lib = world["lib"]
+    assert mover._library_target(os.path.join(a, "A", "Titel"), os.path.join(b, "A"), lib, roots) == b
+    assert mover._library_target(os.path.join(a, "A", "Titel"), os.path.join(b, "X"), lib, roots) == os.path.join(b, "X")
+    assert mover._library_target(os.path.join(a, "Titel"), os.path.join(b, "A"), lib, roots) == os.path.join(b, "A")
+
+
+# ---------------------------------------------------------------- the panes
+
+def test_browse_lists_folders_first_with_what_laterna_knows(world, monkeypatch):
+    a = world["a"]
+    world["item"](type="movie", title="Heat", year=1995, path=_w(os.path.join(a, "Heat (1995)", "Heat (1995).mkv")), size=3000)
+    for n in (1, 2):
+        world["item"](type="movie", title=f"Teil {n}", year=2000 + n, path=_w(os.path.join(a, "Reihe", f"Teil {n} (200{n})", "t.mkv")), size=100)
+    sf = os.path.join(a, "Bluey")
+    world["item"](type="show", title="Bluey", year=2018, folder=sf)
+    world["item"](type="episode", title="E1", path=_w(os.path.join(sf, "Season 01", "e1.mkv")), size=50)
+    _w(os.path.join(a, "lose.mkv"), b"x" * 7)
+    _w(os.path.join(a, ".versteckt", "x"))
+    monkeypatch.setattr(mover.arr, "_cache", {"at": 1.0, "movies": {"heat1995": {"id": 1}}, "series": {}})
+    d = mover.browse(a)
+    names = [e["name"] for e in d["entries"]]
+    assert names == ["Bluey", "Heat (1995)", "Reihe", "lose.mkv"], names  # folders first, hidden ones left out
+    e = {x["name"]: x for x in d["entries"]}
+    assert (e["Heat (1995)"]["title"], e["Heat (1995)"]["year"], e["Heat (1995)"]["managed"], e["Heat (1995)"]["size"]) == ("Heat", 1995, "Radarr", 3000)
+    assert e["Reihe"]["titles"] == 2 and e["Reihe"]["title"] is None and e["Reihe"]["size"] == 200
+    assert e["Bluey"]["title"] == "Bluey" and e["Bluey"]["kind"] == "show" and e["Bluey"]["managed"] is None
+    assert e["lose.mkv"]["size"] == 7 and not e["lose.mkv"]["dir"]
+    assert d["parent"] == os.path.dirname(a)
+
+
+def test_browse_and_places_do_not_hang_on_a_dead_mount(world, monkeypatch):
+    monkeypatch.setattr(mover, "BROWSE_WAIT", 0.3)
+    monkeypatch.setattr(mover.os, "listdir", lambda p: time.sleep(30))
+    t = time.time()
+    with pytest.raises(RuntimeError, match="antwortet nicht"):
+        mover.browse(world["a"])
+    assert time.time() - t < 10  # far below the 30 s a hanging NAS would take
+    with pytest.raises(RuntimeError, match="gibt es nicht"):
+        monkeypatch.undo()
+        mover.browse(os.path.join(world["a"], "fehlt"))
+
+
+def test_places_offer_library_folders_and_mark_dead_mounts(world, monkeypatch):
+    monkeypatch.setattr(mover, "MOUNT_WAIT", 0.3)
+    real = mover._free
+    monkeypatch.setattr(mover, "_free", lambda p: time.sleep(30) if p == world["a"] else real(p))
+    t = time.time()
+    d = mover.places(world["lib"])
+    assert time.time() - t < 10  # far below the 30 s the dead mount would take (a slow test machine needs some slack)
+    assert d["library"] == world["lib"] and any(x["id"] == world["lib"] for x in d["libraries"])
+    p = next(x for x in d["places"] if x["path"] == world["a"])
+    assert p["error"] == "antwortet nicht" and p["writable"] is False
+
+
+def test_mkdir_validates_the_name(world):
+    assert mover.mkdir(world["b"], "Neu") == os.path.join(world["b"], "Neu")
+    for bad in ("", "..", "a/b", ".versteckt", "Neu"):
+        with pytest.raises(RuntimeError):
+            mover.mkdir(world["b"], bad)
 
 
 # ---------------------------------------------------------------- Sonarr/Radarr
@@ -169,75 +243,70 @@ def test_arr_locate_finds_target_under_other_path(world, monkeypatch):
     assert not os.listdir(world["b"])  # marker removed again
 
 
+
 def test_managed_movie_path_updated_in_radarr_and_root_folder_created(world, monkeypatch):
-    src = os.path.join(world["a"], "Heat (1995)")
-    f = _w(os.path.join(src, "Heat (1995).mkv"))
-    mid = world["item"](type="movie", title="Heat", year=1995, path=f)
+    src = os.path.join(world["a"], "H", "Heat (1995)")
+    world["item"](type="movie", title="Heat", year=1995, path=_w(os.path.join(src, "Heat (1995).mkv")))
+    world["item"](type="movie", title="Hero", year=2002, path=_w(os.path.join(world["a"], "H", "Hero (2002)", "Hero (2002).mkv")))
     r = FakeRadarr(world["b"])
     monkeypatch.setattr(services, "get_json", r.get_json)
     monkeypatch.setattr(services, "send_json", r.send_json)
     monkeypatch.setattr(services, "all_", lambda: [r.svc])
     monkeypatch.setattr(mover, "_arr_maps", lambda: {"movies": {"heat1995": {**r.movie, "_svc": r.svc}}})
-    chk = mover.check([mid], world["b"])
-    assert chk["ok"] and chk["arr"][0]["path"] == "/archiv/Filme" and not chk["arr"][0]["root_exists"]
-    mover.start([mid], world["b"])
+    folder = os.path.join(world["a"], "H")  # a whole letter folder: the managed film in it is updated
+    chk = mover.check([folder], world["b"])
+    assert chk["ok"] and chk["arr"][0]["path"] == "/archiv/Filme" and not chk["arr"][0]["root_exists"], chk
+    assert chk["units"][0]["managed"] == ["Radarr"]
+    mover.start([folder], world["b"])
     st = _wait()
     assert not st["errors"], st
     methods = [(m, p) for m, p, _ in r.calls]
     assert ("POST", "/api/v3/rootfolder") in methods  # Stammordner angelegt
     assert ("PUT", "/api/v3/movie/7?moveFiles=false") in methods  # Radarr verschiebt nicht selbst
-    assert r.movie["path"] == "/archiv/Filme/Heat (1995)"
+    assert r.movie["path"] == "/archiv/Filme/H/Heat (1995)"
     assert any(p == "/api/v3/command" and b["name"] == "RescanMovie" for m, p, b in r.calls)
 
 
 def test_managed_movie_blocked_when_radarr_does_not_see_target(world, monkeypatch):
-    f = _w(os.path.join(world["a"], "Ronin (1998)", "Ronin (1998).mkv"))
-    mid = world["item"](type="movie", title="Ronin", year=1998, path=f)
+    src = os.path.join(world["a"], "Ronin (1998)")
+    world["item"](type="movie", title="Ronin", year=1998, path=_w(os.path.join(src, "Ronin (1998).mkv")))
     r = FakeRadarr(world["b"])
     r._fs = lambda path: {"directories": [], "files": []}  # NAS B not mounted in Radarr's container
     monkeypatch.setattr(services, "get_json", r.get_json)
     monkeypatch.setattr(mover, "_arr_maps", lambda: {"movies": {"ronin1998": {**r.movie, "_svc": r.svc}}})
-    chk = mover.check([mid], world["b"])
+    chk = mover.check([src], world["b"])
     assert not chk["ok"] and "sieht" in chk["units"][0]["problem"] and "Radarr" in chk["units"][0]["problem"]
 
 
-def test_candidate_list_matches_per_title_units_and_is_fast(world):
-    """The list counts films per folder once instead of asking the database per film, and doesn't read the NAS folders;
-    what it shows must still be exactly what moving would take (own folder vs. single files)."""
+def test_radarr_path_set_back_when_switching_over_fails(world, monkeypatch):
+    src = os.path.join(world["a"], "Heat (1995)")
+    f = _w(os.path.join(src, "Heat (1995).mkv"))
+    world["item"](type="movie", title="Heat", year=1995, path=f)
+    r = FakeRadarr(world["b"])
+    monkeypatch.setattr(services, "get_json", r.get_json)
+    monkeypatch.setattr(services, "send_json", r.send_json)
+    monkeypatch.setattr(services, "all_", lambda: [r.svc])
+    monkeypatch.setattr(mover, "_arr_maps", lambda: {"movies": {"heat1995": {**r.movie, "_svc": r.svc}}})
+
+    def boom(old, new):
+        raise RuntimeError("Datenbank gesperrt")
+    monkeypatch.setattr(mover, "_repath", boom)
+    mover.start([src], world["b"])
+    st = _wait()
+    assert st["errors"] and "Datenbank gesperrt" in st["errors"][0]["error"]
+    assert r.movie["path"] == "/data/Filme/Heat (1995)"  # back to the old path
+    assert os.path.isfile(f) and not os.path.exists(os.path.join(world["b"], "Heat (1995)"))  # the copy is gone again
+
+
+def test_quick_browse_shows_what_laterna_knows_without_asking_the_nas(world, monkeypatch):
     a = world["a"]
-    own = world["item"](type="movie", title="Eigener Ordner", path=_w(os.path.join(a, "Eigener Ordner (2001)", "Eigener Ordner (2001).mkv")))
-    loose = [world["item"](type="movie", title=f"Lose {n}", path=_w(os.path.join(a, "Sammlung", f"Lose {n}.mkv"))) for n in (1, 2)]
-    nested = [world["item"](type="movie", title=f"Teil {n}", path=_w(os.path.join(a, "Reihe", f"Teil {n}", f"Teil {n}.mkv"))) for n in (1, 2)]
-    top = world["item"](type="movie", title="Oben", path=_w(os.path.join(a, "Reihe", "Oben.mkv")))
-    root_file = world["item"](type="movie", title="Direkt", path=_w(os.path.join(a, "Direkt.mkv")))
-    got = {i["id"]: i["rel"] for i in mover.candidates("movie")["items"]}
-    roots = mover._roots()
-    for mid in [own, *loose, *nested, top, root_file]:
-        row = db.q1("SELECT id, library_id, type, title, year, path, folder, size FROM items WHERE id = ?", (mid,))
-        assert got[mid] == mover._unit(row, roots, {})["rel"], row["title"]
-    assert got[own] == "Eigener Ordner (2001)" and got[loose[0]] == os.path.join("Sammlung", "Lose 1.mkv")
-    assert got[nested[0]] == os.path.join("Reihe", "Teil 1") and got[top] == os.path.join("Reihe", "Oben.mkv")
+    world["item"](type="movie", title="Heat", year=1995, path=_w(os.path.join(a, "Heat (1995)", "Heat (1995).mkv")), size=3000)
+    _w(os.path.join(a, "unbekannt.txt"))
 
-    for n in range(3000):  # a big collection: films lying in their own folders that don't exist on disk
-        world["item"](type="movie", title=f"Film {n}", path=os.path.join(a, f"Film {n} (2000)", f"Film {n} (2000).mkv"))
-    t = time.time()
-    items = mover.candidates("movie")["items"]
-    assert len(items) >= 3000 and time.time() - t < 2, time.time() - t
-
-
-def test_candidate_list_does_not_wait_for_hanging_mount_or_arr(world, monkeypatch):
-    """A NAS mount that doesn't answer (free space hangs) or a Sonarr/Radarr that doesn't answer must not keep the
-    dialog at "Lade…": the list comes back, that target can't be chosen and the "managed" badges are missing."""
-    world["item"](type="movie", title="Ein Film", path=_w(os.path.join(world["a"], "Ein Film (2010)", "Ein Film (2010).mkv")))
-    real = mover._target_info
-    monkeypatch.setattr(mover, "_target_info", lambda p: time.sleep(30) if p == world["a"] else real(p))
-    monkeypatch.setattr(mover, "_arr_maps", lambda: time.sleep(30))
-    monkeypatch.setattr(mover.arr, "_cache", {"at": 0.0})
-    monkeypatch.setattr(mover, "MOUNT_WAIT", 0.5)
-    monkeypatch.setattr(mover, "ARR_WAIT", 0.5)
-    t = time.time()
-    got = mover.candidates("movie")
-    assert time.time() - t < 3
-    assert any(i["title"] == "Ein Film" and i["managed"] is None for i in got["items"])
-    tgt = next(x for x in got["targets"] if x["path"] == world["a"])
-    assert tgt["writable"] is False and tgt["error"] == "antwortet nicht"
+    def no_nas(p):
+        raise AssertionError("quick darf das NAS nicht fragen")
+    monkeypatch.setattr(mover.os, "listdir", no_nas)
+    d = mover.browse(a, quick=True)
+    assert d["partial"] and [e["name"] for e in d["entries"]] == ["Heat (1995)"] and d["entries"][0]["title"] == "Heat"
+    monkeypatch.undo()
+    assert not mover.browse(a)["partial"] and len(mover.browse(a)["entries"]) == 2

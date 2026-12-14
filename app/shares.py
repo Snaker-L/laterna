@@ -36,6 +36,26 @@ SMB_AUTO = ("3.1.1", "3.0", "2.1", "2.0")
 # mount.cifs errors that mean "this dialect is not spoken here": try the next older one
 SMB_DIALECT_ERR_RE = re.compile(r"error\((95|112|22|5|11)\)|Operation not supported|Host is down|Invalid argument")
 PUBLIC_COLS = "id, name, slug, type, host, share, username, domain, read_only, options, enabled, last_error, created_at"
+SMB1_HOST_HINT = (" (dieser Docker-Host kann kein SMB 1.0: sein Linux-Kernel ist ohne SMB-1.0-Unterstützung gebaut, z. B. Docker "
+                  "Desktop/WSL2 – am Gerät SMB 2 oder 3 einschalten oder Laterna auf einem Linux-Host betreiben, dessen Kernel "
+                  "SMB 1.0 erlaubt)")
+
+
+def smb1_supported() -> bool | None:
+    """Whether this host's kernel may mount SMB 1.0 at all. Many kernels are built without it (Docker Desktop/WSL2,
+    newer distributions): mount.cifs then only says "Invalid argument". The cifs driver names it among its features
+    (ALLOW_INSECURE_LEGACY); None = unknown (driver not loaded yet)."""
+    try:
+        if Path("/sys/module/cifs/parameters/disable_legacy_dialects").read_text().strip().upper() in ("Y", "1"):
+            return False
+    except OSError:
+        pass
+    try:
+        text = Path("/proc/fs/cifs/DebugData").read_text(errors="replace")
+    except OSError:
+        return None
+    m = re.search(r"^Features:(.*)$", text, re.M)
+    return None if not m else "ALLOW_INSECURE_LEGACY" in m.group(1)
 
 
 def slugify(name: str) -> str:
@@ -45,6 +65,41 @@ def slugify(name: str) -> str:
 
 def mount_point(share: dict) -> Path:
     return config.MOUNT_ROOT / share["slug"]
+
+
+MOUNT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def check_mount_name(name: str, share_id: int | None = None) -> str:
+    """The folder under MOUNT_ROOT a share is mounted at (chosen when creating, changeable later): lower case letters,
+    digits, dot, dash, underscore; not used by another share, and not an existing folder with something in it."""
+    name = (name or "").strip()
+    if not MOUNT_NAME_RE.match(name):
+        raise ValueError("Einbindeordner: nur Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich (z. B. nas-filme)")
+    if db.q1("SELECT 1 FROM shares WHERE slug = ? AND id IS NOT ?", (name, share_id)):
+        raise ValueError(f"Den Einbindeordner {name} verwendet schon eine andere Freigabe")
+    mp = config.MOUNT_ROOT / name
+    try:
+        busy = mp.exists() and (str(mp) in _mounted_paths() or any(mp.iterdir()))
+    except OSError:
+        busy = True
+    if busy:
+        raise ValueError(f"{mp} gibt es schon und ist nicht leer")
+    return name
+
+
+def repath_prefix(old: str, new: str) -> int:
+    """Everything Laterna stored below `old` (library folders, titles) now lies below `new` - after the share's mount
+    folder changed. Watched state, ratings, pictures hang on the IDs and stay. Returns the number of titles changed."""
+    old, new = old.rstrip("/"), new.rstrip("/")
+    like = old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+    n = len(old) + 1
+    for table, col in (("libraries", "path"), ("library_folders", "path"), ("items", "folder")):
+        db.ex(f"UPDATE {table} SET {col} = ? || substr({col}, ?) WHERE {col} = ? OR {col} LIKE ? ESCAPE '\\'", (new, n, old, like))
+    count = db.q1("SELECT COUNT(*) AS c FROM items WHERE path = ? OR path LIKE ? ESCAPE '\\'", (old, like))["c"]
+    db.ex("UPDATE items SET path = ? || substr(path, ?) WHERE path = ? OR path LIKE ? ESCAPE '\\'", (new, n, old, like))
+    log.info("Pfade %s -> %s umgeschrieben (%d Einträge)", old, new, count)
+    return count
 
 
 def source(share: dict) -> str:
@@ -263,8 +318,13 @@ def mount(share: dict) -> None:
             hint = _nfs_denied_hint(share)
         if fstype == "cifs" and SMB_DIALECT_ERR_RE.search(out):
             tried = ", ".join(SMB_AUTO) if auto else smb_version(share)
-            hint = (f" (SMB {tried} versucht – ein älteres Gerät kann vielleicht nur SMB 1.0: in der Freigabe unter "
-                    "„SMB-Version“ wählen)")
+            if tried == "1.0":
+                hint = SMB1_HOST_HINT if smb1_supported() is False else " (SMB 1.0 versucht – Adresse, Freigabename und Anmeldedaten prüfen)"
+            elif smb1_supported() is False:
+                hint = f" (SMB {tried} versucht – kann das Gerät nur SMB 1.0, geht es hier nicht:{SMB1_HOST_HINT[1:]}"
+            else:
+                hint = (f" (SMB {tried} versucht – ein älteres Gerät kann vielleicht nur SMB 1.0: in der Freigabe unter "
+                        "„SMB-Version“ wählen)")
         raise RuntimeError(f"mount fehlgeschlagen (rc={rc}): {out or 'keine Ausgabe'}{hint}")
     log.info("Freigabe %s eingebunden: %s -> %s", share["name"], source(share), mp)
 
@@ -320,9 +380,12 @@ def unmount_all() -> None:
 # ------------------------------------------------------------------ CRUD
 
 def create(data: dict) -> dict:
-    slug = slugify(data["name"])
-    if db.q1("SELECT 1 FROM shares WHERE slug = ?", (slug,)):
-        raise ValueError("Eine Freigabe mit diesem Namen existiert bereits")
+    if (data.get("mount_name") or "").strip():
+        slug = check_mount_name(data["mount_name"])
+    else:
+        slug = slugify(data["name"])
+        if db.q1("SELECT 1 FROM shares WHERE slug = ?", (slug,)):
+            raise ValueError("Eine Freigabe mit diesem Namen existiert bereits")
     share_id = db.ex(
         "INSERT INTO shares(name, slug, type, host, share, username, password, domain, read_only, options, enabled, created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,1,?)",
@@ -517,7 +580,8 @@ def list_smb_shares(host: str, username: str | None = None, password: str | None
         except RuntimeError:
             raise e from None
         log.info("%s spricht nur SMB 1.0", host)
-        return [{**x, "vers": "1.0", "comment": (x["comment"] + " · " if x["comment"] else "") + "nur SMB 1.0"} for x in found]
+        note = "nur SMB 1.0" + (" – kann dieser Host nicht einbinden" if smb1_supported() is False else "")
+        return [{**x, "vers": "1.0", "comment": (x["comment"] + " · " if x["comment"] else "") + note} for x in found]
 
 
 def _list_smb_shares(host: str, username: str | None, password: str | None, domain: str | None, smb1: bool) -> list[dict]:

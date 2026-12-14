@@ -67,6 +67,7 @@ def _fake_mount(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(shares, "is_mounted", lambda p: False)
     monkeypatch.setattr(shares, "_sudo", lambda: [])
     monkeypatch.setattr(shares, "_cred_file", lambda s: tmp_path / "cred")
+    monkeypatch.setattr(shares, "smb1_supported", lambda: None)  # not the kernel of the machine running the tests
 
     def run(cmd, timeout=60):
         opts = cmd[cmd.index("-o") + 1]
@@ -106,6 +107,7 @@ def test_mount_chosen_version_only(monkeypatch, tmp_path):
 
 def test_list_smb1_only_device(monkeypatch):
     monkeypatch.setattr(shares.shutil, "which", lambda x: "/usr/bin/smbclient")
+    monkeypatch.setattr(shares, "smb1_supported", lambda: None)
 
     def run(cmd, timeout=60):
         if "NT1" in cmd:
@@ -114,3 +116,77 @@ def test_list_smb1_only_device(monkeypatch):
     monkeypatch.setattr(shares, "_run", run)
     found = shares.list_smb_shares("old-nas")
     assert found == [{"name": "Filme", "comment": "Archiv · nur SMB 1.0", "vers": "1.0"}]
+
+
+def test_smb1_on_a_host_whose_kernel_cannot(monkeypatch, tmp_path):
+    """Docker Desktop/WSL2 and newer kernels are built without SMB 1.0: mount.cifs only says "Invalid argument" -
+    the hint must say that it's the host, not suggest SMB 1.0 again."""
+    import pytest
+    calls = _fake_mount(monkeypatch, tmp_path, lambda v: (32, "mount error(22): Invalid argument"))
+    monkeypatch.setattr(shares, "smb1_supported", lambda: False)
+    with pytest.raises(RuntimeError) as e:
+        shares.mount(_smb("vers=1.0"))
+    assert calls == ["vers=1.0"] and "Docker-Host kann kein SMB 1.0" in str(e.value) and "unter „SMB-Version“ wählen" not in str(e.value)
+    with pytest.raises(RuntimeError) as e:
+        shares.mount(_smb())
+    assert "kann das Gerät nur SMB 1.0, geht es hier nicht" in str(e.value)
+
+
+def test_smb1_support_read_from_the_cifs_driver(monkeypatch, tmp_path):
+    files = {}
+    real = shares.Path
+
+    class FakePath(type(real())):
+        def read_text(self, *a, **k):
+            if str(self) in files:
+                return files[str(self)]
+            raise OSError("fehlt")
+    monkeypatch.setattr(shares, "Path", FakePath)
+    assert shares.smb1_supported() is None  # driver not loaded
+    files["/proc/fs/cifs/DebugData"] = "CIFS Version 2.57\nFeatures: DFS,STATS2,DEBUG,UPCALL(SPNEGO),XATTR,ACL\n"
+    assert shares.smb1_supported() is False
+    files["/proc/fs/cifs/DebugData"] = "Features: DFS,FSCACHE,ALLOW_INSECURE_LEGACY,XATTR\n"
+    assert shares.smb1_supported() is True
+    files["/sys/module/cifs/parameters/disable_legacy_dialects"] = "Y\n"
+    assert shares.smb1_supported() is False
+
+
+def test_mount_name_checked(monkeypatch, tmp_path):
+    import pytest
+    from app import db
+    db.init()
+    monkeypatch.setattr(shares.config, "MOUNT_ROOT", tmp_path)
+    monkeypatch.setattr(shares, "_mounted_paths", lambda: set())
+    now = db.now()
+    sid = db.ex("INSERT INTO shares(name, slug, type, host, share, read_only, enabled, created_at) VALUES ('A', 'belegt', 'smb', 'h', 's', 1, 1, ?)", (now,))
+    assert shares.check_mount_name(" nas-filme ") == "nas-filme"
+    assert shares.check_mount_name("belegt", sid) == "belegt"  # its own folder
+    (tmp_path / "voll").mkdir()
+    (tmp_path / "voll" / "x").write_text("x")
+    (tmp_path / "leer").mkdir()
+    assert shares.check_mount_name("leer") == "leer"
+    for bad in ("", "NAS", "a b", "../x", ".x", "belegt", "voll"):
+        with pytest.raises(ValueError):
+            shares.check_mount_name(bad)
+
+
+def test_repath_prefix_moves_libraries_and_titles_only_below_the_old_folder():
+    from app import db
+    db.init()
+    now = db.now()
+    lib = db.ex("INSERT INTO libraries (name, type, path, created_at) VALUES ('Filme R', 'movie', '/mnt/shares/alt_x/Filme', ?)", (now,))
+    db.ex("INSERT INTO library_folders (library_id, path) VALUES (?, '/mnt/shares/alt_x/Filme')", (lib,))
+    db.ex("INSERT INTO library_folders (library_id, path) VALUES (?, '/mnt/shares/alt_xy/Filme')", (lib,))  # other share, similar name
+
+    def item(**k):
+        k = {"library_id": lib, "sort_title": "", "title": "t", "added_at": now, "updated_at": now, "type": "movie", **k}
+        return db.ex(f"INSERT INTO items ({','.join(k)}) VALUES ({','.join('?' * len(k))})", tuple(k.values()))
+    a = item(path="/mnt/shares/alt_x/Filme/Heat (1995)/Heat (1995).mkv")
+    b = item(path="/mnt/shares/alt_xy/Filme/Ran (1985)/Ran (1985).mkv")
+    s = item(type="show", folder="/mnt/shares/alt_x/Serien/Bluey")
+    assert shares.repath_prefix("/mnt/shares/alt_x", "/mnt/shares/nas") == 1
+    assert db.q1("SELECT path FROM items WHERE id = ?", (a,))["path"] == "/mnt/shares/nas/Filme/Heat (1995)/Heat (1995).mkv"
+    assert db.q1("SELECT path FROM items WHERE id = ?", (b,))["path"].startswith("/mnt/shares/alt_xy/")  # "_" is no wildcard
+    assert db.q1("SELECT folder FROM items WHERE id = ?", (s,))["folder"] == "/mnt/shares/nas/Serien/Bluey"
+    assert db.q1("SELECT path FROM libraries WHERE id = ?", (lib,))["path"] == "/mnt/shares/nas/Filme"
+    assert sorted(r["path"] for r in db.q("SELECT path FROM library_folders WHERE library_id = ?", (lib,))) == ["/mnt/shares/alt_xy/Filme", "/mnt/shares/nas/Filme"]

@@ -822,7 +822,10 @@ async function shareDialog(s, onSaved) {
   const m = document.createElement("div"); m.className = "modal picker-modal";
   const f = (id, label, val, type = "text", ph = "") => `<label>${label}</label><input id="${id}" type="${type}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" style="width:100%">`;
   m.innerHTML = `<div class="box settings"><h2>Freigabe bearbeiten: ${esc(s.name)}</h2>
-    ${f("e_name", "Name", s.name)}<label>Typ</label><select id="e_type" style="width:100%"><option value="smb" ${s.type === "smb" ? "selected" : ""}>SMB / CIFS</option><option value="nfs" ${s.type === "nfs" ? "selected" : ""}>NFS</option></select>
+    ${f("e_name", "Name", s.name)}
+    <label>Einbindeordner</label><div class="row" style="gap:.4em;flex-wrap:nowrap"><code style="flex:none">${esc(s.mount_point.slice(0, -s.slug.length))}</code><input id="e_mp" value="${esc(s.slug)}" style="flex:1;min-width:0"><button id="e_mpname" type="button" title="Aus dem Namen bilden">↻ aus Name</button></div>
+    <p class="hint" style="margin-top:.3em">So heißt der Ordner, unter dem die Freigabe im Laterna-Container liegt. Änderst du ihn, ziehen die Pfade aller Mediatheken und Titel darauf mit – Gesehen-Status und Bewertungen bleiben.</p>
+    <label>Typ</label><select id="e_type" style="width:100%"><option value="smb" ${s.type === "smb" ? "selected" : ""}>SMB / CIFS</option><option value="nfs" ${s.type === "nfs" ? "selected" : ""}>NFS</option></select>
     ${f("e_host", "Host oder IP", s.host)}${f("e_share", "Freigabe / Exportpfad", s.share)}${f("e_user", "Benutzer (SMB)", s.username)}
     ${f("e_pw", "Passwort (SMB)", "", "password", s.has_password ? "unverändert lassen = leer" : "")}${f("e_domain", "Domäne/Workgroup (optional)", s.domain)}
     <div id="e_smbv"><label>SMB-Version${s.smb_active ? ` <span class="muted">– verbunden mit SMB ${esc(s.smb_active)}</span>` : ""}</label>${SMB_VERSIONS.map(([v, label]) =>
@@ -834,17 +837,43 @@ async function shareDialog(s, onSaved) {
   const smbOnly = () => { $("#e_smbv", m).style.display = $("#e_type", m).value === "smb" ? "" : "none"; };
   $("#e_type", m).onchange = smbOnly; smbOnly();
   $("#e_close", m).onclick = () => m.remove();
+  // same rule as app/shares.py slugify()
+  $("#e_mpname", m).onclick = () => { $("#e_mp", m).value = $("#e_name", m).value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "share"; };
   $("#e_save", m).onclick = async () => {
+    const mp = $("#e_mp", m).value.trim();
+    if (mp && mp !== s.slug && !confirm(`Einbindeordner von „${s.slug}“ auf „${mp}“ ändern?\n\nLaterna hält einen laufenden Suchlauf an, trennt die Freigabe kurz, bindet sie unter ${s.mount_point.slice(0, -s.slug.length)}${mp} ein und schreibt die Pfade der Mediatheken und Titel darauf um.`)) return;
     // SMB version as "vers=…" in the mount options; the newest (automatic) writes nothing
     const vers = $("#e_type", m).value === "smb" ? (m.querySelector("input[name=e_vers]:checked") || {}).value : "";
     const options = [...$("#e_opts", m).value.split(",").map(o => o.trim()).filter(o => o && !o.startsWith("vers=")), ...(vers ? [`vers=${vers}`] : [])].join(",");
+    const body = {name: $("#e_name", m).value, type: $("#e_type", m).value, host: $("#e_host", m).value, share: $("#e_share", m).value,
+      username: $("#e_user", m).value || null, password: $("#e_pw", m).value || null, domain: $("#e_domain", m).value || null, options: options || null, read_only: $("#e_ro", m).checked, mount_name: mp || null};
+    // progress window: the steps the server reports (stop scan, unmount, mount, rewrite paths) while it works
+    const box = $(".box", m);
+    box.innerHTML = `<h2>Freigabe speichern: ${esc(body.name)}</h2><div id="e_prog"><p class="muted"><span class="spin"></span> Wird gestartet…</p></div><div class="row" style="margin-top:1em" id="e_done" hidden><button class="primary" id="e_ok">Schließen</button></div>`;
+    const prog = $("#e_prog", box);
+    const show = (p, final) => {
+      if (!p.steps.length) return;
+      prog.innerHTML = `<ol class="opsteps">${p.steps.map((t, i) => `<li class="${i < p.step || final && !p.error ? "ok" : i === p.step ? (p.error ? "bad" : "now") : "todo"}">${i < p.step || final && !p.error ? "✓" : i === p.step ? (p.error ? "✕" : `<span class="spin"></span>`) : "○"} ${esc(t)}</li>`).join("")}</ol>
+        ${p.detail ? `<p class="hint">${esc(p.detail)}</p>` : ""}`;
+    };
+    let finished = false;
+    const poll = async () => { if (finished) return; try { show(await api(`/shares/${s.id}/progress`)); } catch (e) { /* the result says it */ } if (!finished) setTimeout(poll, 600); };
+    setTimeout(poll, 300);
+    const done = (html) => {
+      finished = true;
+      prog.insertAdjacentHTML("beforeend", html);
+      $("#e_done", box).hidden = false;
+      $("#e_ok", box).onclick = () => { m.remove(); if (onSaved) onSaved(); else location.reload(); };
+    };
     try {
-      const r = await api(`/shares/${s.id}`, {method: "PUT", body: {name: $("#e_name", m).value, type: $("#e_type", m).value, host: $("#e_host", m).value, share: $("#e_share", m).value,
-        username: $("#e_user", m).value || null, password: $("#e_pw", m).value || null, domain: $("#e_domain", m).value || null, options: options || null, read_only: $("#e_ro", m).checked}});
-      if (r.error) alert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error);
-      m.remove();
-      if (onSaved) onSaved(); else location.reload();
-    } catch (e) { alert(e.message); }
+      const r = await api(`/shares/${s.id}`, {method: "PUT", body});
+      try { show(await api(`/shares/${s.id}/progress`), !r.error); } catch (e) { /* keep the last view */ }
+      done(r.error ? `<p class="bad">Gespeichert, aber Einbinden fehlgeschlagen: ${esc(r.error)}</p>`
+        : `<p class="ok">✓ Eingebunden unter <code>${esc(r.share.mount_point)}</code>${r.moved != null ? ` – ${r.moved} Titel-Pfade angepasst` : ""}${r.rescan ? ". Der Suchlauf startet neu." : ""}</p>`);
+    } catch (e) {
+      try { show(await api(`/shares/${s.id}/progress`)); } catch (e2) { /* keep the last view */ }
+      done(`<p class="bad">${esc(e.message)}</p>`);
+    }
   };
 }
 

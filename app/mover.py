@@ -1,18 +1,22 @@
-"""Filme und Serien von einem NAS auf ein anderes verschieben, mit gleicher Ordnerstruktur.
+"""Medien zwischen Ordnern bzw. NAS verschieben - zwei Fenster wie im Total Commander: links und rechts je ein Ort
+(Ordner einer Mediathek, eingebundene Freigabe oder beliebiger Ordner), markierte Ordner/Dateien wandern in den
+aktuellen Ordner der anderen Seite.
 
-Ablauf pro Titel (Film-Ordner bzw. Serien-Ordner):
-  1. in einen versteckten Ordner neben dem Ziel kopieren (".laterna-move-…": den übergeht der Scanner), Größe jeder Datei prüfen
-  2. verwaltet Sonarr/Radarr den Titel: dort den neuen Pfad eintragen (ohne dass sie selbst verschieben)
+Ablauf pro markiertem Eintrag (Ordner, bzw. Datei samt gleichnamiger Begleitdateien):
+  1. in einen versteckten Ordner im Ziel kopieren (".laterna-move-…": den übergeht der Scanner), Größe jeder Datei prüfen
+  2. liegen darin Titel, die Sonarr/Radarr verwalten (auch mehrere, z. B. ein Ordner „A“ mit vielen Filmen): dort den
+     neuen Pfad eintragen (ohne dass sie selbst verschieben)
   3. unter der Scan-Sperre umbenennen und Laternas Pfade umschreiben - Gesehen-Status, Bewertungen, Bilder hängen an
-     der ID und bleiben
-  4. erst dann das Original löschen; Sonarr/Radarr lesen den Titel neu ein
+     der ID und bleiben; liegt das Ziel in keinem Ordner der Mediathek, wird es einer
+  4. erst dann das Original löschen; Sonarr/Radarr lesen die Titel neu ein
 Vorher prüft check(): Ziel beschreibbar, Platz, Original löschbar, und ob Sonarr/Radarr das Ziel sehen (Markerdatei im
 Ziel, gesucht über ihre Dateisystem-API, denn deren Pfade unterscheiden sich von Laternas). Sehen sie es, fehlt aber
-der Stammordner, wird er dort angelegt; sehen sie es nicht, sind ihre Titel gesperrt."""
+der Stammordner, wird er dort angelegt; sehen sie es nicht, bleibt der Eintrag gesperrt."""
 import logging
 import os
 import secrets
 import shutil
+import stat
 import threading
 import time
 import urllib.parse
@@ -28,24 +32,42 @@ ARR_SKIP = {"proc", "sys", "dev", "run", "etc", "usr", "bin", "sbin", "lib", "li
             "srv", "root", "home", "app", "lsiopy", "package", "defaults", "config", "etc", "snap", "lost+found"}
 ARR_MAX_DEPTH = 5
 ARR_MAX_LISTINGS = 400
-MOVIE_LIB_TYPES = ("movie", "mixed")
-SHOW_LIB_TYPES = ("tv", "mixed")
-ARR_WAIT = 8     # seconds the list waits for Sonarr/Radarr when nothing is cached yet (without them: no "managed" badge)
-MOUNT_WAIT = 4   # seconds the list waits for the targets' mounts (free space, writable)
+SKIP_NAMES = {"@eaDir", "#recycle", "$RECYCLE.BIN", "System Volume Information", "lost+found"}
+MOUNT_WAIT = 4    # seconds the place list waits for a mount (free space, writable)
+BROWSE_WAIT = 45  # seconds a folder listing may take before the NAS counts as not answering
 
 _lock = threading.Lock()
 _job: dict = {"running": False}
 
 
-# ---------------------------------------------------------------- what can be moved
+def _within(fn, default, seconds: float, reraise: bool = False):
+    """fn() in its own thread, at most `seconds` long: a hanging NAS mount must not hang the request (the thread may
+    finish later on its own). reraise: an exception of fn is raised here instead of logged."""
+    box: dict = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except Exception as e:  # noqa: BLE001
+            box["e"] = e
+            if not reraise:
+                log.exception("Medien verschieben: %s", getattr(fn, "__name__", fn))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if reraise and "e" in box:
+        raise box["e"]
+    return box.get("v", default)
+
 
 def _roots() -> list[dict]:
     return db.q("SELECT lf.library_id, lf.path, l.name, l.type FROM library_folders lf JOIN libraries l ON l.id = lf.library_id")
 
 
 def _root_of(path: str, roots: list[dict], library_id: int | None = None) -> str | None:
-    """The library folder a path lies in (the longest one; the item's own library first)."""
-    hits = [r["path"].rstrip("/") for r in roots if path.startswith(r["path"].rstrip("/") + "/") and (library_id is None or r["library_id"] == library_id)]
+    """The library folder a path lies in (the longest one; only folders of `library_id` if given)."""
+    hits = [r["path"].rstrip("/") for r in roots if (path == r["path"].rstrip("/") or path.startswith(r["path"].rstrip("/") + "/"))
+            and (library_id is None or r["library_id"] == library_id)]
     return max(hits, key=len) if hits else None
 
 
@@ -57,108 +79,25 @@ def _arr_maps() -> dict:
         return {}
 
 
-def _unit(item: dict, roots: list[dict], maps: dict, dir_counts: dict | None = None, list_files: bool = True) -> dict | None:
-    """What moving a title means: its folder (or, for a film without a folder of its own, its file and the files with
-    the same name stem next to it) relative to the library folder it lies in.
-    dir_counts: films per folder, counted once for a whole list (saves one query per film);
-    list_files=False: don't read the folder on the NAS for the companion files (only needed when actually moving)."""
-    if item["type"] == "movie":
-        if not item.get("path"):
-            return None
-        root = _root_of(item["path"], roots, item["library_id"]) or _root_of(item["path"], roots)
-        if not root:
-            return None
-        d = os.path.dirname(item["path"])
-        if dir_counts is not None:
-            others = dir_counts.get(d, 0)
-        else:
-            others = db.q1("SELECT COUNT(*) AS n FROM items WHERE type = 'movie' AND missing = 0 AND path LIKE ? ESCAPE '\\'", (_like(d) + "/%",))["n"]
-        if d != root and others <= 1:
-            rec = (maps.get("movies") or {}).get(_norm(os.path.basename(d)))
-            return {"mode": "dir", "src": d, "root": root, "rel": os.path.relpath(d, root), "arr": ("radarr", rec) if rec else None}
-        stem = Path(item["path"]).stem
-        if not list_files:
-            return {"mode": "files", "src": item["path"], "files": [item["path"]], "root": root,
-                    "rel": os.path.relpath(item["path"], root), "arr": None}
-        try:
-            files = sorted(str(p) for p in Path(d).iterdir() if p.is_file() and p.name.startswith(stem))
-        except OSError:
-            files = [item["path"]]
-        return {"mode": "files", "src": item["path"], "files": files or [item["path"]], "root": root,
-                "rel": os.path.relpath(item["path"], root), "arr": None}
-    folder = (item.get("folder") or "").rstrip("/")
-    root = _root_of(folder, roots, item["library_id"]) or _root_of(folder, roots) if folder else None
-    if not root:
-        return None
-    rec = (maps.get("series") or {}).get(_norm(os.path.basename(folder)))
-    return {"mode": "dir", "src": folder, "root": root, "rel": os.path.relpath(folder, root), "arr": ("sonarr", rec) if rec else None}
-
-
-def _within(fn, default, seconds: float):
-    """fn() in its own thread, at most `seconds` long: a hanging NAS mount or Sonarr/Radarr must not keep the list
-    from loading (the thread may finish later on its own)."""
-    box: dict = {}
-
-    def run():
-        try:
-            box["v"] = fn()
-        except Exception:  # noqa: BLE001
-            log.exception("Medien verschieben: %s", getattr(fn, "__name__", fn))
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    t.join(seconds)
-    return box.get("v", default)
-
-
-def _target_info(p: str) -> dict:
-    return {"writable": _writable(p), "free": _free(p)}
+def _cached_maps() -> dict:
+    """Sonarr/Radarr as far as already known - for the listings, which must not wait for them."""
+    return arr._cache if arr._cache.get("at") else {}
 
 
 def _like(s: str) -> str:
     return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def candidates(kind: str) -> dict:
-    """Films ("movie") or shows ("show") with where they lie now, size and whether Radarr/Sonarr manage them."""
-    kind = "show" if kind == "show" else "movie"
-    roots = _roots()
-    # for the list only the "managed by" badge needs Sonarr/Radarr: take what is already cached, however old, instead of
-    # waiting for their whole libraries (check() before moving always asks them afresh)
-    maps = arr._cache if arr._cache.get("at") else _within(_arr_maps, {}, ARR_WAIT)
-    if kind == "movie":
-        rows = db.q("SELECT id, library_id, type, title, year, path, folder, size FROM items WHERE type = 'movie' AND missing = 0 ORDER BY sort_title")
-    else:
-        rows = db.q("""SELECT s.id, s.library_id, s.type, s.title, s.year, s.path, s.folder,
-                       (SELECT SUM(e.size) FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = s.id AND e.missing = 0) AS size
-                       FROM items s WHERE s.type = 'show' AND s.missing = 0 ORDER BY s.sort_title""")
-    dir_counts: dict | None = None
-    if kind == "movie":
-        dir_counts = {}
-        for r in rows:
-            if r["path"]:
-                d = os.path.dirname(r["path"])
-                while d and d != "/" and d != os.path.dirname(d):  # count the film in its folder and every folder above
-                    dir_counts[d] = dir_counts.get(d, 0) + 1
-                    d = os.path.dirname(d)
-    out = []
-    for r in rows:
-        u = _unit(r, roots, maps, dir_counts, list_files=False)
-        if not u:
-            continue
-        out.append({"id": r["id"], "title": r["title"], "year": r["year"], "size": r["size"] or 0, "root": u["root"], "rel": u["rel"],
-                    "managed": {"radarr": "Radarr", "sonarr": "Sonarr"}[u["arr"][0]] if u["arr"] else None})
-    lib_types = MOVIE_LIB_TYPES if kind == "movie" else SHOW_LIB_TYPES
-    targets = [{"path": r["path"].rstrip("/"), "library": r["name"]} for r in roots if r["type"] in lib_types]
-    infos: dict = {}
-    threads = [threading.Thread(target=lambda t=t: infos.__setitem__(t["path"], _target_info(t["path"])), daemon=True) for t in targets]
-    for t in threads:
-        t.start()
-    end = time.time() + MOUNT_WAIT
-    for t in threads:
-        t.join(max(0.0, end - time.time()))
-    for t in targets:  # a target whose mount doesn't answer in time can't be chosen
-        t.update(infos.get(t["path"]) or {"writable": False, "free": None, "error": "antwortet nicht"})
-    return {"items": out, "roots": sorted({x["root"] for x in out}), "targets": targets}
+def _norm_path(p: str) -> str:
+    p = os.path.normpath(p or "")
+    if not os.path.isabs(p):
+        raise ValueError(f"Kein absoluter Pfad: {p}")
+    return p
+
+
+def _under(p: str, d: str) -> bool:
+    """p is d or lies below it."""
+    return p == d or p.startswith(d.rstrip("/") + "/")
 
 
 def _writable(p: str) -> bool:
@@ -186,6 +125,208 @@ def _tree_size(src: str, files: list[str] | None = None) -> int:
             except OSError:
                 pass
     return total
+
+
+# ---------------------------------------------------------------- the two panes: places and folder listings
+
+def places(library_id: int | None = None) -> dict:
+    """What the pane drop-downs offer for a library: its folders, the mounted network shares, the folders of other
+    libraries of the same kind - each with free space and whether Laterna may write there."""
+    from . import shares  # noqa: PLC0415
+    libs = db.q("SELECT id, name, type FROM libraries ORDER BY COALESCE(position, 1e9), id")
+    lib = next((x for x in libs if x["id"] == library_id), libs[0] if libs else None)
+    roots = _roots()
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(path: str, label: str, group: str):
+        path = path.rstrip("/") or "/"
+        if path not in seen:
+            seen.add(path)
+            out.append({"path": path, "label": label, "group": group})
+    if lib:
+        for r in roots:
+            if r["library_id"] == lib["id"]:
+                add(r["path"], r["path"], f"Mediathek {lib['name']}")
+    mounted = shares._mounted_paths()
+    for s in db.q("SELECT * FROM shares ORDER BY name"):
+        mp = str(shares.mount_point(s))
+        if mp in mounted:
+            add(mp, f"{s['name']} ({mp})", "Netzwerkfreigaben")
+    if lib:
+        for r in roots:
+            if r["library_id"] != lib["id"] and r["type"] == lib["type"]:
+                add(r["path"], f"{r['path']} · {r['name']}", "Andere Mediatheken")
+    infos: dict = {}
+    threads = [threading.Thread(target=lambda p=p["path"]: infos.__setitem__(p, {"writable": _writable(p), "free": _free(p)}), daemon=True)
+               for p in out]
+    for t in threads:
+        t.start()
+    end = time.time() + MOUNT_WAIT
+    for t in threads:
+        t.join(max(0.0, end - time.time()))
+    for p in out:  # a mount that doesn't answer in time can't be used
+        p.update(infos.get(p["path"]) or {"writable": False, "free": None, "error": "antwortet nicht"})
+    return {"libraries": libs, "library": lib["id"] if lib else None, "places": out}
+
+
+def browse(path: str, quick: bool = False) -> dict:
+    """One pane: the folders and files in `path` (hidden ones left out), folders first. What Laterna knows about
+    them comes from the database, not from the NAS: the title and year of a film or show folder, how many titles a
+    folder holds, their size, and whether Sonarr/Radarr manage it (from what is cached - no waiting for them).
+    quick: without asking the NAS at all - only what Laterna knows lies there ("partial"); the pane shows that at
+    once and then asks again without quick (a slow NAS can take long for a big folder)."""
+    path = _norm_path(path)
+    base = path.rstrip("/") + "/"
+    hi = path.rstrip("/") + "0"  # "0" follows "/": everything below `path` sorts between base and hi (uses the path index)
+    rows = db.q("SELECT id, type, title, year, path, size FROM items WHERE missing = 0 AND path >= ? AND path < ?", (base, hi))
+    shows = db.q("SELECT id, title, year, folder FROM items WHERE type = 'show' AND missing = 0 AND folder >= ? AND folder < ?", (base, hi))
+    # folder or file, and a file's size: from the database where Laterna knows the entry, from the NAS only for the rest
+    known: dict[str, tuple[bool, int | None]] = {}
+    for r in rows:
+        top, sep, _rest = r["path"][len(base):].partition("/")
+        known[top] = (True, None) if sep else known.get(top, (False, r["size"]))
+    for s in shows:
+        known[s["folder"][len(base):].split("/", 1)[0]] = (True, None)
+
+    def listing():  # names only: one directory read; a stat per entry costs a round trip each on SMB/NFS
+        return [n for n in os.listdir(path) if not n.startswith(".") and n not in SKIP_NAMES]
+    if quick:
+        names = list(known)
+    else:
+        try:
+            names = _within(listing, None, BROWSE_WAIT, reraise=True)
+        except FileNotFoundError:
+            raise RuntimeError(f"{path} gibt es nicht (mehr)") from None
+        except NotADirectoryError:
+            raise RuntimeError(f"{path} ist kein Ordner") from None
+        except PermissionError:
+            raise RuntimeError(f"Keine Berechtigung für {path}") from None
+        if names is None:
+            raise RuntimeError(f"{path} antwortet nicht (Freigabe hängt?)")
+    unknown = [n for n in names if n not in known]
+
+    def stats():
+        out = {}
+        for n in unknown:
+            try:
+                st = os.stat(os.path.join(path, n))
+                out[n] = (stat.S_ISDIR(st.st_mode), st.st_size)
+            except OSError:
+                pass
+        return out
+    found = (_within(stats, None, BROWSE_WAIT) or {}) if unknown else {}
+    entries = []
+    for n in names:
+        is_dir, size = known.get(n) or found.get(n) or (None, None)
+        if is_dir is None:
+            continue  # vanished, or the NAS didn't answer for it
+        entries.append({"name": n, "path": os.path.join(path, n), "dir": is_dir, "size": None if is_dir else size})
+    maps = _cached_maps()
+    by_name = {e["name"]: e for e in entries}
+    for e in entries:
+        e.update(size_db=0, titles=0, title=None, year=None, kind=None, managed=None)
+    movie_dirs: dict[str, list[dict]] = {}
+    for r in rows:
+        rel = r["path"][len(base):]
+        top = rel.split("/", 1)[0]
+        e = by_name.get(top)
+        if not e:
+            continue
+        e["size_db"] += r["size"] or 0
+        if r["path"] == e["path"]:  # the entry is this file
+            e.update(title=r["title"], year=r["year"], kind=r["type"])
+        if r["type"] == "movie":
+            e["titles"] += 1
+            movie_dirs.setdefault(os.path.dirname(r["path"]), []).append(r)
+    for s in shows:
+        e = by_name.get(s["folder"][len(base):].split("/", 1)[0])
+        if e:
+            e["titles"] += 1
+            if s["folder"].rstrip("/") == e["path"]:
+                e.update(title=s["title"], year=s["year"], kind="show")
+                rec = (maps.get("series") or {}).get(_norm(e["name"]))
+                e["managed"] = "Sonarr" if rec else None
+    for e in entries:
+        if e["dir"] and e["kind"] is None and len(movie_dirs.get(e["path"], [])) == 1 and e["titles"] == 1:
+            m = movie_dirs[e["path"]][0]
+            e.update(title=m["title"], year=m["year"], kind="movie")
+            e["managed"] = "Radarr" if (maps.get("movies") or {}).get(_norm(e["name"])) else None
+        if e["dir"]:
+            e["size"] = e["size_db"] or None  # folders: what Laterna knows lies in them (reading the NAS would be slow)
+        del e["size_db"]
+    entries.sort(key=lambda e: (not e["dir"], e["name"].casefold()))
+    parent = os.path.dirname(path) if path != "/" else None
+    if quick:
+        return {"path": path, "parent": parent, "entries": entries, "partial": True, "writable": None, "free": None}
+    info = _within(lambda: (_writable(path), _free(path)), (None, None), MOUNT_WAIT)
+    return {"path": path, "parent": parent, "entries": entries, "partial": False, "writable": info[0], "free": info[1]}
+
+
+def mkdir(path: str, name: str) -> str:
+    """A new folder in `path` (F7 in the pane)."""
+    path = _norm_path(path)
+    name = (name or "").strip()
+    if not name or name in (".", "..") or "/" in name or "\\" in name or name.startswith("."):
+        raise RuntimeError("Ungültiger Ordnername")
+    new = os.path.join(path, name)
+    if os.path.exists(new):
+        raise RuntimeError(f"{name} gibt es dort schon")
+    try:
+        os.mkdir(new)
+    except OSError as e:
+        raise RuntimeError(f"Ordner nicht angelegt: {e.strerror or e}") from None
+    return new
+
+
+# ---------------------------------------------------------------- what moving an entry means
+
+def _unit(src: str, target: str, maps: dict) -> dict:
+    """What moving `src` into `target` takes: a folder moves as a whole; a file takes the files with the same name
+    stem next to it (subtitles, .nfo, poster). Plus the titles Sonarr/Radarr manage in it and the libraries of the
+    titles in it."""
+    if os.path.isdir(src):
+        u = {"mode": "dir", "src": src, "files": None, "dest": os.path.join(target, os.path.basename(src))}
+        like = _like(src) + "/%"
+        movies = db.q("SELECT id, library_id, path FROM items WHERE type = 'movie' AND missing = 0 AND path LIKE ? ESCAPE '\\'", (like,))
+        shows = db.q("SELECT id, library_id, folder FROM items WHERE type = 'show' AND missing = 0 AND (folder = ? OR folder LIKE ? ESCAPE '\\')", (src, like))
+        libs = {r["library_id"] for r in db.q("SELECT DISTINCT library_id FROM items WHERE path LIKE ? ESCAPE '\\' OR folder = ? OR folder LIKE ? ESCAPE '\\'",
+                                                  (like, src, like))}
+        refs = []
+        per_dir: dict[str, int] = {}
+        for m in movies:
+            per_dir[os.path.dirname(m["path"])] = per_dir.get(os.path.dirname(m["path"]), 0) + 1
+        for d, n in per_dir.items():  # a film's own folder is what Radarr knows as its path
+            rec = (maps.get("movies") or {}).get(_norm(os.path.basename(d))) if n == 1 else None
+            if rec:
+                refs.append({"kind": "radarr", "rec": rec, "old": d})
+        for s in shows:
+            rec = (maps.get("series") or {}).get(_norm(os.path.basename(s["folder"].rstrip("/"))))
+            if rec:
+                refs.append({"kind": "sonarr", "rec": rec, "old": s["folder"].rstrip("/")})
+    else:
+        d, stem = os.path.dirname(src), Path(src).stem
+        try:
+            files = sorted(str(p) for p in Path(d).iterdir() if p.is_file() and (str(p) == src or p.name.startswith(stem + ".")))
+        except OSError:
+            files = [src]
+        u = {"mode": "files", "src": src, "files": files or [src], "dest": os.path.join(target, os.path.basename(src))}
+        libs = {r["library_id"] for r in db.q(f"SELECT DISTINCT library_id FROM items WHERE path IN ({','.join('?' * len(u['files']))})", tuple(u["files"]))}
+        refs = []
+    for r in refs:  # where the title's folder lies after the move, seen from Laterna
+        r["new"] = os.path.join(target, os.path.relpath(r["old"], os.path.dirname(src)))
+    u["refs"], u["libs"] = refs, sorted(libs)
+    return u
+
+
+def _library_target(src: str, target: str, library_id: int, roots: list[dict]) -> str:
+    """Which folder becomes the library's folder on the target: keeps the source's layout below its library folder
+    (moving …/Filme/A/Titel into Ziel/A makes Ziel the library folder, not Ziel/A)."""
+    root = _root_of(os.path.dirname(src), roots, library_id)
+    sub = os.path.relpath(os.path.dirname(src), root) if root else "."
+    if sub != "." and target.endswith("/" + sub):
+        return target[: -len(sub) - 1]
+    return target
 
 
 # ---------------------------------------------------------------- Sonarr/Radarr: where do they see the target?
@@ -245,15 +386,22 @@ def _arr_root_exists(svc: dict, arr_path: str) -> bool:
     return False
 
 
+
 # ---------------------------------------------------------------- check
 
-def check(ids: list[int], target: str, locate=True) -> dict:
-    """Everything that would stop the move, before anything is touched. Per title: ok or the reason; overall problems
-    (target not writable, too little space) block all."""
+def _plan(paths: list[str], target: str, locate: bool = True) -> dict:
+    """Everything that would stop the move, before anything is touched. Per entry ok or the reason; overall problems
+    (target not writable, too little space) block all. Entries keep their internal plan under "_u"."""
     target = (target or "").rstrip("/")
-    out: dict = {"target": target, "problems": [], "warnings": [], "units": [], "arr": [], "total": 0, "free": _free(target)}
-    if not target or not os.path.isdir(target):
-        out["problems"].append(f"Zielordner {target or '?'} gibt es nicht (Freigabe eingebunden?)")
+    out: dict = {"target": target, "problems": [], "warnings": [], "units": [], "arr": [], "total": 0, "free": None}
+    try:
+        target = _norm_path(target)
+    except ValueError:
+        out["problems"].append("Kein Zielordner gewählt")
+        return _done(out)
+    out["target"], out["free"] = target, _free(target)
+    if not os.path.isdir(target):
+        out["problems"].append(f"Zielordner {target} gibt es nicht (Freigabe eingebunden?)")
         return _done(out)
     if not _writable(target) or not _probe_write(target):
         out["problems"].append(f"In {target} kann Laterna nicht schreiben – die Freigabe ist wohl „nur lesen“ eingebunden "
@@ -261,42 +409,64 @@ def check(ids: list[int], target: str, locate=True) -> dict:
         return _done(out)
     roots = _roots()
     maps = _arr_maps()
-    covered_by = _root_of(target + "/x", roots)
+    srcs: list[str] = []
+    for p in paths or []:
+        try:
+            p = _norm_path(p)
+        except ValueError:
+            continue
+        if p not in srcs:
+            srcs.append(p)
+    srcs = [p for p in srcs if not any(q != p and _under(p, q) for q in srcs)]  # inside another marked folder: moves with it
     need_svc: dict[str, dict] = {}
-    for iid in ids:
-        item = db.q1("SELECT id, library_id, type, title, year, path, folder FROM items WHERE id = ? AND type IN ('movie', 'show')", (iid,))
-        if not item:
-            continue
-        u = _unit(item, roots, maps)
-        entry = {"id": iid, "title": item["title"], "year": item["year"], "problem": None}
+    taken: set[str] = set()
+    for src in srcs:
+        entry = {"src": src, "title": os.path.basename(src), "dest": os.path.join(target, os.path.basename(src)), "problem": None,
+                 "managed": [], "size": 0}
         out["units"].append(entry)
-        if not u:
-            entry["problem"] = "liegt in keinem Mediathek-Ordner"
+        if not os.path.exists(src):
+            entry["problem"] = "gibt es nicht (mehr)"
             continue
-        entry.update(src=u["src"], rel=u["rel"], dest=os.path.join(target, u["rel"]), managed=u["arr"][1]["_svc"]["name"] if u["arr"] else None)
-        if u["root"] == target or target.startswith(u["src"].rstrip("/") + "/") or u["src"].startswith(target + "/"):
+        if os.path.dirname(src) == target:
             entry["problem"] = "liegt schon dort"
             continue
-        if os.path.exists(entry["dest"]):
-            entry["problem"] = "am Ziel gibt es diesen Ordner schon"
+        if _under(target, src):
+            entry["problem"] = "das Ziel liegt in diesem Ordner"
             continue
-        parent = os.path.dirname(u["src"]) if u["mode"] == "dir" else os.path.dirname(u["src"])
-        if not os.access(parent, os.W_OK):
+        u = _unit(src, target, maps)
+        files = u["files"] or [src]
+        if u["mode"] == "files" and any(f in taken for f in files):
+            out["units"].pop()  # a companion file of an entry already planned (e.g. .srt next to the marked .mkv)
+            continue
+        taken.update(files)
+        if any(os.path.exists(os.path.join(target, os.path.basename(f))) for f in files):
+            entry["problem"] = "am Ziel gibt es das schon"
+            continue
+        if not os.access(os.path.dirname(src), os.W_OK):
             entry["problem"] = "Quelle ist nur lesbar eingebunden – das Original könnte nicht gelöscht werden"
             continue
         try:
-            entry["size"] = _tree_size(u["src"], u.get("files"))
+            entry["size"] = _tree_size(src, u["files"])
         except OSError as e:
             entry["problem"] = f"Quelle nicht lesbar: {e}"
             continue
+        if u["mode"] == "files" and len(files) > 1:
+            entry["title"] += f" (+{len(files) - 1} Begleitdatei{'en' if len(files) > 2 else ''})"
+        entry["_u"] = u
         out["total"] += entry["size"]
-        if covered_by and _root_of(target + "/x", roots, item["library_id"]) is None:
-            lib = next((r["name"] for r in roots if r["path"].rstrip("/") == covered_by), "?")
-            out["warnings"].append(f"{target} gehört zur Mediathek „{lib}“ – „{item['title']}“ erscheint danach dort")
-        if u["arr"]:
-            svc = u["arr"][1]["_svc"]
+        for lib_id in u["libs"]:
+            lt = _library_target(src, target, lib_id, roots)
+            other = _root_of(lt, roots)
+            if other and _root_of(lt, roots, lib_id) is None:
+                lib = next((r["name"] for r in roots if r["path"].rstrip("/") == other), "?")
+                w = f"{target} gehört zur Mediathek „{lib}“ – was darin liegt, erscheint danach dort"
+                if w not in out["warnings"]:
+                    out["warnings"].append(w)
+        for r in u["refs"]:
+            svc = r["rec"]["_svc"]
             need_svc.setdefault(svc["id"], svc)
-            entry["svc"] = svc["id"]
+            if svc.get("name") not in entry["managed"]:
+                entry["managed"].append(svc.get("name"))
     for sid, svc in need_svc.items():
         info = {"id": sid, "name": svc.get("name"), "path": None, "root_exists": False, "error": None}
         if locate:
@@ -309,14 +479,21 @@ def check(ids: list[int], target: str, locate=True) -> dict:
         if not info["path"]:
             why = info["error"] or f"{svc.get('name')} sieht {target} nicht – das NAS muss auch im {svc.get('name')}-Container eingebunden sein"
             for entry in out["units"]:
-                if entry.get("svc") == sid and not entry["problem"]:
+                if not entry["problem"] and any(r["rec"]["_svc"]["id"] == sid for r in entry.get("_u", {}).get("refs", [])):
                     entry["problem"] = why
-                    out["total"] -= entry.get("size", 0)
+                    out["total"] -= entry["size"]
         elif not info["root_exists"]:
             out["warnings"].append(f"{svc.get('name')} sieht das Ziel als {info['path']} – dieser Stammordner wird dort angelegt")
     if out["free"] is not None and out["total"] > out["free"] - SPACE_RESERVE:
         out["problems"].append(f"Zu wenig Platz auf dem Ziel: {_gb(out['total'])} nötig, {_gb(out['free'])} frei")
     return _done(out)
+
+
+def check(paths: list[str], target: str, locate: bool = True) -> dict:
+    """_plan() without the internal parts (they hold the Sonarr/Radarr records with their API keys)."""
+    out = _plan(paths, target, locate)
+    out["units"] = [{k: v for k, v in u.items() if not k.startswith("_")} for u in out["units"]]
+    return out
 
 
 def _done(out: dict) -> dict:
@@ -351,11 +528,12 @@ def cancel() -> None:
             _job["cancel"] = True
 
 
-def start(ids: list[int], target: str) -> dict:
+
+def start(paths: list[str], target: str) -> dict:
     with _lock:
         if _job.get("running"):
             raise RuntimeError("Es läuft schon ein Verschieben")
-    chk = check(ids, target)
+    chk = _plan(paths, target)
     if chk["problems"]:
         raise RuntimeError(" · ".join(chk["problems"]))
     todo = [u for u in chk["units"] if not u["problem"]]
@@ -363,7 +541,7 @@ def start(ids: list[int], target: str) -> dict:
         raise RuntimeError("Nichts zu verschieben: " + " · ".join(f"{u['title']}: {u['problem']}" for u in chk["units"]))
     with _lock:
         _job.clear()
-        _job.update(running=True, cancel=False, target=chk["target"], total=sum(u.get("size", 0) for u in todo), copied=0,
+        _job.update(running=True, cancel=False, target=chk["target"], total=sum(u["size"] for u in todo), copied=0,
                     current=None, done=[], errors=[{"title": u["title"], "error": u["problem"]} for u in chk["units"] if u["problem"]],
                     count=len(todo), started=time.time(), finished=None)
     threading.Thread(target=_run, args=(todo, chk), daemon=True, name="mover").start()
@@ -371,7 +549,7 @@ def start(ids: list[int], target: str) -> dict:
 
 
 def _run(todo: list[dict], chk: dict) -> None:
-    arr_paths = {a["id"]: a for a in chk["arr"]}
+    arr_paths = {a["id"]: a.get("path") for a in chk["arr"]}
     try:
         for a in chk["arr"]:  # Stammordner anlegen, wo Sonarr/Radarr das Ziel sehen, aber noch keinen haben
             if a["path"] and not a["root_exists"]:
@@ -381,27 +559,21 @@ def _run(todo: list[dict], chk: dict) -> None:
                     log.info("%s: Stammordner %s angelegt", svc.get("name"), a["path"])
                 except RuntimeError as e:
                     log.warning("%s: Stammordner %s nicht angelegt: %s", svc.get("name"), a["path"], e)
-        roots, maps = _roots(), _arr_maps()
         for entry in todo:
             if _job.get("cancel"):
                 break
-            item = db.q1("SELECT id, library_id, type, title, year, path, folder FROM items WHERE id = ?", (entry["id"],))
-            u = _unit(item, roots, maps) if item else None
             with _lock:
                 _job["current"] = entry["title"]
             try:
-                if not u:
-                    raise RuntimeError("nicht mehr gefunden")
-                arr_target = (arr_paths.get(u["arr"][1]["_svc"]["id"]) or {}).get("path") if u["arr"] else None
-                move_unit(item, u, chk["target"], arr_target)
+                move_unit(entry["_u"], chk["target"], arr_paths)
                 with _lock:
-                    _job["done"].append({"title": entry["title"], "dest": os.path.join(chk["target"], u["rel"])})
+                    _job["done"].append({"title": entry["title"], "dest": entry["dest"]})
             except _Cancelled:
                 with _lock:
                     _job["errors"].append({"title": entry["title"], "error": "abgebrochen – Original unverändert"})
                 break
             except Exception as e:  # noqa: BLE001
-                log.exception("Verschieben von %s fehlgeschlagen", entry["title"])
+                log.exception("Verschieben von %s fehlgeschlagen", entry["src"])
                 with _lock:
                     _job["errors"].append({"title": entry["title"], "error": str(e)})
         arr.invalidate()
@@ -436,52 +608,74 @@ def _copy_file(src: str, dst: str) -> None:
         raise RuntimeError(f"Kopie von {os.path.basename(src)} unvollständig")
 
 
-def move_unit(item: dict, u: dict, target: str, arr_target: str | None) -> None:
+
+def move_unit(u: dict, target: str, arr_paths: dict) -> None:
     """Copy, check, tell Sonarr/Radarr, switch over, delete the original - see the module text."""
     from . import scanner  # noqa: PLC0415  (scanner imports a lot)
-    dest = os.path.join(target, u["rel"])
-    parent = os.path.dirname(dest)
-    os.makedirs(parent, exist_ok=True)
-    tmp = os.path.join(parent, f".laterna-move-{secrets.token_hex(4)}")
+    os.makedirs(target, exist_ok=True)
+    tmp = os.path.join(target, f".laterna-move-{secrets.token_hex(4)}")
     if u["mode"] == "dir":
         pairs = []
         for dp, _dn, fn in os.walk(u["src"]):
             for f in fn:
                 s = os.path.join(dp, f)
                 pairs.append((s, os.path.join(tmp, os.path.relpath(s, u["src"]))))
-        os.makedirs(tmp)
     else:
         pairs = [(f, os.path.join(tmp, os.path.basename(f))) for f in u["files"]]
-        os.makedirs(tmp)
-    arr_old = None
+    os.makedirs(tmp)
+    if u["mode"] == "dir":
+        for dp, dn, _fn in os.walk(u["src"]):  # empty folders (e.g. "Extras") too
+            for d in dn:
+                os.makedirs(os.path.join(tmp, os.path.relpath(os.path.join(dp, d), u["src"])), exist_ok=True)
+    changed: list[tuple[dict, str]] = []  # Sonarr/Radarr entries already pointed to the target, with their old path
+    moved: list[tuple[str, str]] = []  # (original, copy at the target) already switched over in Laterna
     try:
         for s, d in pairs:
             _copy_file(s, d)
-        if u["arr"] and arr_target:
-            arr_old = _arr_set_path(u["arr"], arr_target.rstrip("/") + "/" + u["rel"].replace(os.sep, "/"))
-        elif u["arr"]:
-            raise RuntimeError("Sonarr/Radarr sieht das Ziel nicht")
+        for r in u["refs"]:
+            arr_target = arr_paths.get(r["rec"]["_svc"]["id"])
+            if not arr_target:
+                raise RuntimeError(f"{r['rec']['_svc'].get('name')} sieht das Ziel nicht")
+            new = arr_target.rstrip("/") + "/" + os.path.relpath(r["new"], target).replace(os.sep, "/")
+            changed.append((r, _arr_set_path((r["kind"], r["rec"]), new)))
         if not scanner._scan_lock.acquire(timeout=1800):
             raise RuntimeError("Suchlauf läuft zu lange – später erneut versuchen")
         try:
             if u["mode"] == "dir":
-                os.rename(tmp, dest)
-                _repath(u["src"], dest)
+                os.rename(tmp, u["dest"])
+                moved.append((u["src"], u["dest"]))
+                _repath(u["src"], u["dest"])
             else:
                 for f in u["files"]:
-                    os.rename(os.path.join(tmp, os.path.basename(f)), os.path.join(parent, os.path.basename(f)))
-                    _repath(f, os.path.join(parent, os.path.basename(f)))
+                    nf = os.path.join(target, os.path.basename(f))
+                    os.rename(os.path.join(tmp, os.path.basename(f)), nf)
+                    moved.append((f, nf))
+                    _repath(f, nf)
                 os.rmdir(tmp)
-            _ensure_library_folder(item["library_id"], target)
+            roots = _roots()
+            for lib_id in u["libs"]:
+                _ensure_library_folder(lib_id, _library_target(u["src"], target, lib_id, roots))
         finally:
             scanner._scan_lock.release()
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
-        if arr_old:
+        for orig, copy in reversed(moved):  # the original is still complete: Laterna points back to it, the copy goes
             try:
-                _arr_set_path(u["arr"], arr_old)
+                _repath(copy, orig)
             except Exception:  # noqa: BLE001
-                log.exception("Pfad in %s nicht zurückgesetzt", u["arr"][1]["_svc"].get("name"))
+                log.exception("Pfade von %s nicht zurückgesetzt", copy)
+            if os.path.isdir(copy):
+                shutil.rmtree(copy, ignore_errors=True)
+            elif os.path.exists(copy):
+                try:
+                    os.unlink(copy)
+                except OSError:
+                    pass
+        for r, old in changed:
+            try:
+                _arr_set_path((r["kind"], r["rec"]), old)
+            except Exception:  # noqa: BLE001
+                log.exception("Pfad in %s nicht zurückgesetzt", r["rec"]["_svc"].get("name"))
         raise
     # switched over: now the original can go
     try:
@@ -491,10 +685,10 @@ def move_unit(item: dict, u: dict, target: str, arr_target: str | None) -> None:
             for f in u["files"]:
                 os.unlink(f)
     except OSError as e:
-        log.warning("%s: Original nicht vollständig gelöscht: %s", item["title"], e)
-    if u["arr"]:
-        _arr_rescan(u["arr"])
-    log.info("%s verschoben: %s -> %s", item["title"], u["src"], dest)
+        log.warning("%s: Original nicht vollständig gelöscht: %s", u["src"], e)
+    for r in u["refs"]:
+        _arr_rescan((r["kind"], r["rec"]))
+    log.info("Verschoben: %s -> %s", u["src"], u["dest"])
 
 
 def _arr_set_path(arr_ref: tuple, new_path: str) -> str:

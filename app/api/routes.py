@@ -591,29 +591,54 @@ def api_browse(path: str = "/", user: dict = Depends(auth.admin_user)):
 # ---------------------------------------------------------------- network browser (hosts -> shares -> folders)
 
 class MoveMediaBody(BaseModel):
-    ids: list[int]
+    paths: list[str]
     target: str
 
 
-@router.get("/move/candidates")
-def api_move_candidates(kind: str = "movie", user: dict = Depends(auth.admin_user)):
-    """Films or shows that can be moved to another NAS (with their current folder, size, Sonarr/Radarr) and the targets."""
+class MoveMkdirBody(BaseModel):
+    path: str
+    name: str
+
+
+@router.get("/move/places")
+def api_move_places(library_id: int | None = None, user: dict = Depends(auth.admin_user)):
+    """The libraries and, for one of them, the places the two panes offer (its folders, mounted shares, other libraries)."""
     from .. import mover  # noqa: PLC0415
-    return mover.candidates(kind)
+    return mover.places(library_id)
+
+
+@router.get("/move/browse")
+def api_move_browse(path: str, quick: bool = False, user: dict = Depends(auth.admin_user)):
+    """One pane: folders and files in path, with what Laterna knows about them (title, size, Sonarr/Radarr).
+    quick: only from Laterna's database, without asking the NAS (shown at once, then completed)."""
+    from .. import mover  # noqa: PLC0415
+    try:
+        return mover.browse(path, quick)
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/move/mkdir")
+def api_move_mkdir(body: MoveMkdirBody, user: dict = Depends(auth.admin_user)):
+    from .. import mover  # noqa: PLC0415
+    try:
+        return {"path": mover.mkdir(body.path, body.name)}
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 @router.post("/move/check")
 def api_move_check(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
-    """Dry run: what would stop moving these titles to target (space, write access, Sonarr/Radarr see the target?)."""
+    """Dry run: what would stop moving these folders/files into target (space, write access, Sonarr/Radarr see it?)."""
     from .. import mover  # noqa: PLC0415
-    return mover.check(body.ids, body.target)
+    return mover.check(body.paths, body.target)
 
 
 @router.post("/move/start")
 def api_move_start(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
     from .. import mover  # noqa: PLC0415
     try:
-        return mover.start(body.ids, body.target)
+        return mover.start(body.paths, body.target)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
 
@@ -798,6 +823,7 @@ class ShareBody(BaseModel):
     domain: str | None = None
     read_only: bool = True
     options: str | None = None
+    mount_name: str | None = None  # folder under the mount root; empty = from the name
 
 
 class ShareUpdateBody(BaseModel):
@@ -810,6 +836,7 @@ class ShareUpdateBody(BaseModel):
     domain: str | None = None
     read_only: bool | None = None
     options: str | None = None
+    mount_name: str | None = None  # changed: mounted there instead, the paths of its libraries and titles follow
 
 
 def _share_or_404(share_id: int) -> dict:
@@ -844,16 +871,69 @@ def api_add_share(body: ShareBody, user: dict = Depends(auth.admin_user)):
 
 @router.put("/shares/{share_id}")
 def api_update_share(share_id: int, body: ShareUpdateBody, user: dict = Depends(auth.admin_user)):
+    """Save a share and mount it again. The share is unmounted meanwhile: a running scan would take everything on it
+    for missing, so it is stopped first (and started again afterwards). A new mount folder moves Laterna's paths of
+    the libraries and titles on it along. Each step is reported under GET /shares/{id}/progress."""
     s = _share_or_404(share_id)
     if body.type is not None and body.type not in ("smb", "nfs"):
         raise HTTPException(400, "type muss smb oder nfs sein")
+    new_name = (body.mount_name or "").strip()
+    rename = bool(new_name) and new_name != s["slug"]
+    if rename:
+        try:
+            new_name = shares.check_mount_name(new_name, share_id)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    steps = ["Suchlauf anhalten", "Freigabe trennen", "Einbinden"] + (["Pfade der Mediatheken und Titel umschreiben"] if rename else [])
+    op = _share_ops[share_id] = {"steps": steps, "step": 0, "detail": "", "done": False, "error": None}
+    from .. import scanner  # noqa: PLC0415
+    rescan = scanner.cancel_scan()
+    op["detail"] = "Der laufende Suchlauf wird abgebrochen und danach neu gestartet" if rescan else ""
+    if not scanner._scan_lock.acquire(timeout=300):
+        op.update(done=True, error="Der Suchlauf hält nicht an")
+        raise HTTPException(409, "Der Suchlauf hält nicht an – bitte unter „Scannen & Aktualisieren“ abbrechen und erneut speichern")
+    moved = None
     try:
-        shares.unmount(s)
-    except RuntimeError as e:
-        raise HTTPException(409, str(e))
-    s = shares.update(s, body.model_dump(exclude_unset=True))
-    err = shares.try_mount(s)
-    return {"mounted": err is None, "error": err, "share": _share_view(share_id)}
+        old_mp = shares.mount_point(s)
+        op.update(step=1, detail=str(old_mp))
+        try:
+            shares.unmount(s)
+        except RuntimeError as e:
+            op.update(done=True, error=str(e))
+            raise HTTPException(409, str(e))
+        s = shares.update(s, body.model_dump(exclude_unset=True))
+        if rename:
+            db.ex("UPDATE shares SET slug = ? WHERE id = ?", (new_name, share_id))
+            s = shares.get(share_id)
+        op.update(step=2, detail=str(shares.mount_point(s)))
+        err = shares.try_mount(s)
+        if err and rename:  # back to the old folder: Laterna's paths stay valid
+            db.ex("UPDATE shares SET slug = ? WHERE id = ?", (old_mp.name, share_id))
+            shares.try_mount(shares.get(share_id))
+            msg = f"Unter dem neuen Einbindeordner nicht einbindbar, es bleibt bei {old_mp}: {err}"
+            op.update(done=True, error=msg)
+            raise HTTPException(400, msg)
+        if rename:
+            op.update(step=3, detail=f"{old_mp} → {shares.mount_point(s)}")
+            moved = shares.repath_prefix(str(old_mp), str(shares.mount_point(s)))
+            try:
+                old_mp.rmdir()
+            except OSError:
+                pass
+    finally:
+        scanner._scan_lock.release()
+    if rescan:
+        scanner.scan_async()
+    op.update(step=len(steps), done=True, error=err, detail="")
+    return {"mounted": err is None, "error": err, "moved": moved, "rescan": rescan, "share": _share_view(share_id)}
+
+
+_share_ops: dict[int, dict] = {}  # share id -> the steps of the last save (for the progress window)
+
+
+@router.get("/shares/{share_id}/progress")
+def api_share_progress(share_id: int, user: dict = Depends(auth.admin_user)):
+    return _share_ops.get(share_id) or {"steps": [], "step": 0, "detail": "", "done": True, "error": None}
 
 
 @router.post("/shares/{share_id}/mount")

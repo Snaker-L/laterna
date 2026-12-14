@@ -1214,11 +1214,22 @@
 
   // "Medien verschieben": films / shows with checkboxes -> another NAS, same folder structure (app/mover.py)
   async function moveMediaDialog(onDone) {
-    const m = modal(`<h2>Medien verschieben</h2><div id="mvbody"><p class="muted">Lade…</p></div>`, "mvmodal");
+    // Two panes like Total Commander: on each side a place (library folder, mounted share, any folder) and a folder in
+    // it; what is marked on the active side moves into the folder shown on the other side (F6), F7 = new folder.
+    const m = modal(`<h2>Medien verschieben</h2><div id="mvbody"><p class="muted">Lade…</p><div class="row"><button id="mvclose">Schließen</button></div></div>`, "mvmodal");
     const body = $("#mvbody", m);
-    const st = {kind: "movie", data: null, sel: new Set(), src: "", q: "", target: "", extra: [], check: null};
-    const close = () => { m.remove(); if (onDone) onDone(); };
+    const keys = e => {
+      if (!document.body.contains(m)) return document.removeEventListener("keydown", keys);
+      if (e.key === "F6") { e.preventDefault(); go(); } else if (e.key === "F7") { e.preventDefault(); newFolder(); }
+    };
+    document.addEventListener("keydown", keys);
+    const close = () => { m.remove(); document.removeEventListener("keydown", keys); if (onDone) onDone(); };
+    $("#mvclose", body).onclick = close;
     const gb = n => fmtBytes(n || 0) || "0 B";
+    const pane = () => ({place: "", path: "", data: null, sel: new Set(), q: "", err: "", note: "", loading: false});
+    const st = {lib: +localStorage.getItem("mvlib") || null, libs: [], places: [], extra: [], sync: localStorage.getItem("mvsync") !== "0", active: 0,
+                check: null, busy: false, panes: [pane(), pane()]};
+    const other = i => st.panes[1 - i];
 
     const progress = async () => {
       const s = await api("/move/status");
@@ -1227,59 +1238,162 @@
         <div class="mvbar"><i style="width:${pct.toFixed(1)}%"></i></div><p class="hint">${gb(s.copied)} von ${gb(s.total)}</p>
         ${s.errors.length ? `<div class="bad">${s.errors.map(e => `${esc(e.title)}: ${esc(e.error)}`).join("<br>")}</div>` : ""}
         ${s.done.length ? `<details><summary>${s.done.length} verschoben</summary><p class="hint">${s.done.map(d => esc(d.title)).join("<br>")}</p></details>` : ""}
-        <div class="row" style="margin-top:1em">${s.running ? `<button id="mvcancel">Abbrechen</button>` : `<button class="primary" id="mvagain">Weitere verschieben</button><button id="mvclose">Schließen</button>`}</div>
-        ${s.running ? `<p class="hint">Der Titel, der gerade kopiert wird, bleibt beim Abbrechen am alten Ort. Das Fenster darf geschlossen werden – das Verschieben läuft weiter.</p>` : ""}`;
+        <div class="row" style="margin-top:1em">${s.running ? `<button id="mvcancel">Abbrechen</button>` : `<button class="primary" id="mvagain">Weiter verschieben</button><button id="mvclose">Schließen</button>`}</div>
+        ${s.running ? `<p class="hint">Der Eintrag, der gerade kopiert wird, bleibt beim Abbrechen am alten Ort. Das Fenster darf geschlossen werden – das Verschieben läuft weiter.</p>` : ""}`;
       if (s.running) {
         $("#mvcancel", body).onclick = async () => { await api("/move/cancel", {method: "POST"}); };
         if (document.body.contains(m)) setTimeout(progress, 1000);
       } else {
-        $("#mvagain", body).onclick = () => { st.data = null; st.sel.clear(); st.check = null; load(); };
+        $("#mvagain", body).onclick = () => { st.check = null; if (!st.libs.length) return loadPlaces(); st.panes.forEach(p => p.sel.clear()); layout(); st.panes.forEach((p, i) => p.path && open(i, p.path)); };
         $("#mvclose", body).onclick = close;
       }
     };
 
-    const load = async () => {
-      body.innerHTML = `<p class='muted'>Lade ${st.kind === "show" ? "Serien" : "Filme"}…</p><p class="hint" id="mvslow" hidden>Dauert länger als üblich – Laterna wartet auf die Freigaben bzw. auf Sonarr/Radarr.</p><div class="row"><button id="mvclose">Schließen</button></div>`;
+    // ---- places of the selected library (drop-downs), remembered per library
+    const loadPlaces = async () => {
+      body.innerHTML = `<p class="muted">Lade…</p><p class="hint" id="mvslow" hidden>Dauert länger als üblich – Laterna wartet auf die Freigaben.</p><div class="row"><button id="mvclose">Schließen</button></div>`;
       $("#mvclose", body).onclick = close;
       const slow = setTimeout(() => { const h = $("#mvslow", body); if (h) h.hidden = false; }, 6000);
-      try { st.data = await api(`/move/candidates?kind=${st.kind}`); }
+      let d;
+      try { d = await api(`/move/places${st.lib ? `?library_id=${st.lib}` : ""}`); }
       catch (e) {
-        body.innerHTML = `<p class="bad">Liste konnte nicht geladen werden: ${esc(e.message)}</p><div class="row"><button class="primary" id="mvretry">Erneut versuchen</button><button id="mvclose">Schließen</button></div>`;
-        $("#mvretry", body).onclick = load; $("#mvclose", body).onclick = close;
+        body.innerHTML = `<p class="bad">Konnte nicht laden: ${esc(e.message)}</p><div class="row"><button class="primary" id="mvretry">Erneut versuchen</button><button id="mvclose">Schließen</button></div>`;
+        $("#mvretry", body).onclick = loadPlaces; $("#mvclose", body).onclick = close;
         return;
       } finally { clearTimeout(slow); }
-      if (!st.target) { const t = st.data.targets.find(x => x.writable); st.target = t ? t.path : ""; }
-      render();
+      st.libs = d.libraries; st.lib = d.library; st.places = d.places; st.check = null;
+      localStorage.setItem("mvlib", st.lib || "");
+      let saved = [];
+      try { saved = JSON.parse(localStorage.getItem("mvplaces:" + st.lib) || "[]"); } catch (e) { saved = []; }
+      const all = allPlaces();
+      const left = all.find(p => p.path === saved[0]) || all[0];
+      const right = all.find(p => p.path === saved[1] && (!left || p.path !== left.path)) || all.find(p => left && p.path !== left.path && p.writable) || all.find(p => !left || p.path !== left.path);
+      st.panes = [pane(), pane()];
+      layout();
+      if (left) open(0, left.path, left.path);
+      if (right) open(1, right.path, right.path);
+    };
+    const allPlaces = () => [...st.places, ...st.extra.filter(p => !st.places.some(q => q.path === p.path))];
+    const remember = () => localStorage.setItem("mvplaces:" + st.lib, JSON.stringify(st.panes.map(p => p.place)));
+
+    // ---- the whole dialog; the panes are drawn on their own (the filter field keeps its focus)
+    const layout = () => {
+      const libName = l => `${l.name}`;
+      body.innerHTML = `<div class="mvtop"><label for="mvlib">Mediathek</label><select id="mvlib">${st.libs.map(l => `<option value="${l.id}" ${l.id === st.lib ? "selected" : ""}>${esc(libName(l))}</option>`).join("")}</select>
+          <label class="mvsync" title="Öffnest du links einen Ordner, öffnet sich rechts der gleichnamige (und umgekehrt) – so bleibt die Ordnerstruktur gleich"><input type="checkbox" id="mvsync" ${st.sync ? "checked" : ""}> Ordner gleichzeitig wechseln</label></div>
+        <div class="mvpanes"><div class="mvpane" data-p="0"></div><div class="mvpane" data-p="1"></div></div>
+        <div class="mvfoot"><span id="mvsum" class="muted"></span><span class="mvbtns"><button id="mvnew" title="Neuer Ordner auf der aktiven Seite">Neuer Ordner <kbd>F7</kbd></button><button class="primary" id="mvgo"></button><button id="mvclose">Schließen</button></span></div>
+        <div id="mvcheck"></div>`;
+      $("#mvlib", body).onchange = e => { st.lib = +e.target.value; st.extra = []; loadPlaces(); };
+      $("#mvsync", body).onchange = e => { st.sync = e.target.checked; localStorage.setItem("mvsync", st.sync ? "1" : "0"); };
+      $("#mvnew", body).onclick = newFolder;
+      $("#mvgo", body).onclick = go;
+      $("#mvclose", body).onclick = close;
+      [0, 1].forEach(drawPane);
+      foot();
     };
 
-    const visible = () => st.data.items.filter(i => (!st.src || i.root === st.src) && (!st.q || i.title.toLowerCase().includes(st.q.toLowerCase())));
+    const drawPane = i => {
+      const p = st.panes[i], el = body.querySelector(`.mvpane[data-p="${i}"]`);
+      if (!el) return;
+      el.classList.toggle("on", st.active === i);
+      const groups = {};
+      allPlaces().forEach(x => (groups[x.group] = groups[x.group] || []).push(x));
+      const d = p.data, q = p.q.toLowerCase();
+      const vis = d ? d.entries.filter(e => !q || e.name.toLowerCase().includes(q) || (e.title || "").toLowerCase().includes(q)) : [];
+      const atRoot = !d || !p.place || d.path === p.place;
+      el.innerHTML = `<div class="mvphead"><select class="mvplace">${Object.entries(groups).map(([g, xs]) => `<optgroup label="${esc(g)}">${xs.map(x =>
+          `<option value="${esc(x.path)}" ${x.path === p.place ? "selected" : ""}>${esc(x.label)}${x.free != null ? " · " + gb(x.free) + " frei" : ""}${x.error ? " · " + esc(x.error) : x.writable ? "" : " · nur lesen"}</option>`).join("")}</optgroup>`).join("")}
+          <option value="__other">Anderer Ordner…</option></select></div>
+        <div class="mvpath"><button class="mvup" title="Eine Ebene höher" ${atRoot ? "disabled" : ""}>↑</button><code title="${esc(p.path)}">${esc(p.path || "–")}</code>${d && d.writable === false ? `<span class="mvro">nur lesen</span>` : ""}</div>
+        <input class="mvq" placeholder="Filter…" value="${esc(p.q)}">
+        ${p.note ? `<p class="hint mvnote">${esc(p.note)}</p>` : ""}<div class="mvlist">${p.loading && !d ? `<p class="muted mvmsg">Lade…</p>` : p.err ? `<p class="bad mvmsg">${esc(p.err)}</p>`
+          : vis.map(e => `<div class="mvrow ${p.sel.has(e.path) ? "sel" : ""}" data-path="${esc(e.path)}" data-dir="${e.dir ? 1 : ""}" title="${esc(e.path)}">
+            <input type="checkbox" ${p.sel.has(e.path) ? "checked" : ""}><span class="mvico">${e.dir ? "📁" : "🎞"}</span>
+            <span class="mvt"><span class="mvtl">${e.dir ? `<b>${esc(e.name)}</b>` : esc(e.name)}${e.managed ? ` <span class="mvbadge">${esc(e.managed)}</span>` : ""}</span>
+              ${e.title || e.titles > 1 ? `<small class="muted">${e.title ? esc(e.title) + (e.year ? ` (${e.year})` : "") : `${e.titles} Titel`}</small>` : ""}</span>
+            <span class="mvsize">${e.size ? gb(e.size) : ""}</span></div>`).join("") || `<p class="muted mvmsg">${q ? "Nichts gefunden." : "Leer."}</p>`}</div>
+        <div class="mvpfoot muted">${d ? `${p.sel.size ? `${p.sel.size} markiert · ` : ""}${d.entries.length} Einträge${d.free != null ? ` · ${gb(d.free)} frei` : ""}` : ""}</div>`;
+      el.onpointerdown = () => { if (st.active !== i) { st.active = i; st.check = null; [0, 1].forEach(j => body.querySelector(`.mvpane[data-p="${j}"]`).classList.toggle("on", st.active === j)); foot(); } };
+      $(".mvplace", el).onchange = e => {
+        const v = e.target.value;
+        if (v === "__other") {
+          e.target.value = p.place;
+          browseDialog(null, {title: "Ordner wählen", onPick: path => { st.extra.push({path, label: path, group: "Andere Ordner", writable: true}); open(i, path, path); }});
+          return;
+        }
+        open(i, v, v);
+      };
+      $(".mvup", el).onclick = () => up(i);
+      const qi = $(".mvq", el);
+      qi.oninput = () => { p.q = qi.value; const pos = qi.selectionStart; drawPane(i); const n = $(".mvq", el); n.focus(); n.setSelectionRange(pos, pos); };
+      el.querySelectorAll(".mvrow").forEach(r => {
+        const cb = $("input", r);
+        cb.onclick = ev => { ev.stopPropagation(); toggle(i, r.dataset.path, cb.checked); };
+        r.onclick = () => r.dataset.dir ? enter(i, r.dataset.path) : toggle(i, r.dataset.path, !p.sel.has(r.dataset.path));
+      });
+    };
 
-    const render = () => {
-      const d = st.data, vis = visible();
-      const targets = [...d.targets, ...st.extra.filter(p => !d.targets.some(t => t.path === p)).map(p => ({path: p, library: "anderer Ordner", writable: true}))];
-      const selSize = d.items.filter(i => st.sel.has(i.id)).reduce((a, i) => a + i.size, 0);
-      body.innerHTML = `<div class="mvtabs"><button data-k="movie" class="${st.kind === "movie" ? "on" : ""}">Filme</button><button data-k="show" class="${st.kind === "show" ? "on" : ""}">Serien</button></div>
-        <div class="row"><select id="mvsrc" style="flex:1"><option value="">Alle Quellen (${d.items.length})</option>${d.roots.map(r => `<option value="${esc(r)}" ${st.src === r ? "selected" : ""}>${esc(r)} (${d.items.filter(i => i.root === r).length})</option>`).join("")}</select>
-          <input id="mvq" placeholder="Titel suchen…" value="${esc(st.q)}" style="flex:1"></div>
-        <label class="mvall"><input type="checkbox" id="mvall" ${vis.length && vis.every(i => st.sel.has(i.id)) ? "checked" : ""}> Alle angezeigten auswählen (${vis.length})</label>
-        <div class="mvlist">${vis.map(i => `<label class="mvrow"><input type="checkbox" data-id="${i.id}" ${st.sel.has(i.id) ? "checked" : ""}>
-          <span class="mvt"><span class="mvtl"><b>${esc(i.title)}</b>${i.year ? ` <span class="muted">(${i.year})</span>` : ""}${i.managed ? ` <span class="mvbadge">${esc(i.managed)}</span>` : ""}</span><small class="muted">${esc(i.root)}/${esc(i.rel)}</small></span>
-          <span class="mvsize">${gb(i.size)}</span></label>`).join("") || "<p class='muted'>Nichts gefunden.</p>"}</div>
-        <label>Verschieben nach</label>
-        <div class="row"><select id="mvtarget" style="flex:1">${targets.map(t => `<option value="${esc(t.path)}" ${st.target === t.path ? "selected" : ""} ${t.writable ? "" : "disabled"}>${esc(t.path)} · ${esc(t.library)}${t.free != null ? " · " + gb(t.free) + " frei" : ""}${t.error ? " · " + esc(t.error) : t.writable ? "" : " · nur lesen"}</option>`).join("")}</select>
-          <button id="mvbrowse">Anderer Ordner…</button></div>
-        <p class="hint">Die Ordnerstruktur bleibt: <code>…/Filme/A/Titel (Jahr)</code> landet unter <code>Ziel/A/Titel (Jahr)</code>. Erst wird kopiert und geprüft, dann Sonarr/Radarr umgestellt, zuletzt das Original gelöscht.</p>
-        <div id="mvcheck">${checkHtml()}</div>
-        <div class="row" style="margin-top:1em"><button class="primary" id="mvgo" ${st.sel.size && st.target ? "" : "disabled"}>${st.check && st.check.ok ? `${st.check.units.filter(u => !u.problem).length} Titel verschieben (${gb(st.check.total)})` : `Prüfen (${st.sel.size} ausgewählt${st.sel.size ? ", " + gb(selSize) : ""})`}</button><button id="mvclose">Schließen</button></div>`;
-      body.querySelectorAll(".mvtabs button").forEach(b => b.onclick = () => { if (b.dataset.k === st.kind) return; st.kind = b.dataset.k; st.sel.clear(); st.src = ""; st.check = null; st.target = ""; load(); });
-      $("#mvsrc", body).onchange = e => { st.src = e.target.value; render(); };
-      const q = $("#mvq", body); q.oninput = () => { st.q = q.value; const pos = q.selectionStart; render(); const n = $("#mvq", body); n.focus(); n.setSelectionRange(pos, pos); };
-      $("#mvall", body).onchange = e => { vis.forEach(i => e.target.checked ? st.sel.add(i.id) : st.sel.delete(i.id)); st.check = null; render(); };
-      body.querySelectorAll(".mvrow input").forEach(c => c.onchange = () => { c.checked ? st.sel.add(+c.dataset.id) : st.sel.delete(+c.dataset.id); st.check = null; render(); });
-      $("#mvtarget", body).onchange = e => { st.target = e.target.value; st.check = null; render(); };
-      $("#mvbrowse", body).onclick = () => browseDialog(null, {title: "Zielordner wählen", onPick: p => { st.extra.push(p); st.target = p; st.check = null; render(); }});
-      $("#mvclose", body).onclick = close;
-      $("#mvgo", body).onclick = go;
+    const toggle = (i, path, on) => {
+      const p = st.panes[i];
+      on ? p.sel.add(path) : p.sel.delete(path);
+      st.active = i; st.check = null;
+      drawPane(i); drawPane(1 - i); foot();
+    };
+
+    // First what Laterna knows lies there (instant, from its database), then the real folder from the NAS - a slow
+    // NAS can take long for a big folder; until then (or if it doesn't answer) the pane works with the first list.
+    const open = async (i, path, place) => {
+      const p = st.panes[i];
+      if (place !== undefined) { p.place = place; remember(); }
+      p.path = path; p.loading = true; p.err = ""; p.note = ""; p.data = null; p.sel.clear(); p.q = ""; st.check = null;
+      drawPane(i); foot();
+      const q = encodeURIComponent(path);
+      api(`/move/browse?path=${q}&quick=1`).then(d => {
+        if (p.path !== path || !p.loading) return;
+        if (d.entries.length) { p.data = d; p.note = "Lese den Ordner vom NAS…"; drawPane(i); foot(); }
+      }).catch(() => {});
+      let full = null, err = null;
+      try { full = await api(`/move/browse?path=${q}`); } catch (e) { err = e.message; }
+      if (p.path !== path) return;  // navigated on meanwhile
+      p.loading = false;
+      if (full) { p.data = full; p.note = ""; [...p.sel].forEach(s => { if (!full.entries.some(e => e.path === s)) p.sel.delete(s); }); }
+      else if (p.data) p.note = `NAS antwortet langsam – angezeigt wird, was Laterna dort kennt (${err})`;
+      else p.err = err;
+      drawPane(i); foot();
+    };
+    const enter = (i, path) => {
+      open(i, path);
+      const name = path.split("/").pop(), o = other(i);
+      if (st.sync && o.data && o.data.entries.some(e => e.dir && e.name === name)) open(1 - i, o.data.path.replace(/\/$/, "") + "/" + name);
+    };
+    const up = i => {
+      const p = st.panes[i];
+      if (!p.data || !p.data.parent || p.data.path === p.place) return;
+      open(i, p.data.parent);
+      const o = other(i);
+      if (st.sync && o.data && o.data.parent && o.data.path !== o.place && o.data.path.split("/").pop() === p.data.path.split("/").pop()) open(1 - i, o.data.parent);
+    };
+
+    const newFolder = async () => {
+      const p = st.panes[st.active];
+      if (!p.data) return;
+      const name = prompt(`Neuer Ordner in ${p.data.path}:`);
+      if (!name) return;
+      try { await api("/move/mkdir", {method: "POST", body: {path: p.data.path, name}}); open(st.active, p.data.path); } catch (e) { alert(e.message); }
+    };
+
+    const foot = () => {
+      const p = st.panes[st.active], o = other(st.active), b = $("#mvgo", body), sum = $("#mvsum", body), chk = $("#mvcheck", body);
+      if (!b) return;
+      const arrow = st.active === 0 ? "→" : "←";
+      const size = p.data ? p.data.entries.filter(e => p.sel.has(e.path)).reduce((a, e) => a + (e.size || 0), 0) : 0;
+      sum.textContent = p.sel.size ? `${p.sel.size} markiert${size ? " · ca. " + gb(size) : ""} → ${o.path || "?"}` : "Links oder rechts Ordner bzw. Dateien markieren – sie wandern in den Ordner der anderen Seite.";
+      const ok = st.check && st.check.ok;
+      b.innerHTML = st.busy ? "Prüfe… (Sonarr/Radarr werden gefragt)" : ok ? `${st.check.units.filter(u => !u.problem).length} verschieben ${arrow} (${gb(st.check.total)})`
+        : st.active === 0 ? `Verschieben → <kbd>F6</kbd>` : `<kbd>F6</kbd> ← Verschieben`;
+      b.disabled = st.busy || !p.sel.size || !o.data;
+      chk.innerHTML = checkHtml();
     };
 
     const checkHtml = () => {
@@ -1290,25 +1404,28 @@
         ${c.arr.map(a => `<p class="${a.path ? "ok" : "bad"}">${a.path ? "✓" : "✕"} ${esc(a.name)}: ${a.path ? `sieht das Ziel als <code>${esc(a.path)}</code>${a.root_exists ? "" : " – Stammordner wird angelegt"}` : esc(a.error || "sieht das Ziel nicht")}</p>`).join("")}
         ${c.warnings.map(w => `<p class="hint">⚠ ${esc(w)}</p>`).join("")}
         ${bad.length ? `<p class="bad">Wird übersprungen:</p><p class="hint">${bad.map(u => `${esc(u.title)}: ${esc(u.problem)}`).join("<br>")}</p>` : ""}
-        ${c.ok ? `<p class="ok">✓ Bereit: ${c.units.length - bad.length} Titel, ${gb(c.total)}${c.free != null ? `, ${gb(c.free)} frei auf dem Ziel` : ""}</p>` : ""}</div>`;
+        ${c.ok ? `<p class="ok">✓ Bereit: ${c.units.length - bad.length} Einträge, ${gb(c.total)} nach <code>${esc(c.target)}</code>${c.free != null ? `, ${gb(c.free)} frei` : ""}</p>` : ""}</div>`;
     };
 
     const go = async () => {
-      const ids = [...st.sel];
-      const b = $("#mvgo", body);
+      const p = st.panes[st.active], o = other(st.active);
+      if (st.busy || !p.sel.size || !o.data) return;
+      const paths = [...p.sel], target = o.data.path;
       if (!st.check || !st.check.ok) {
-        b.disabled = true; b.textContent = "Prüfe… (Sonarr/Radarr werden gefragt)";
-        try { st.check = await api("/move/check", {method: "POST", body: {ids, target: st.target}}); } catch (e) { alert(e.message); }
-        return render();
+        st.busy = true; foot();
+        try { st.check = await api("/move/check", {method: "POST", body: {paths, target}}); } catch (e) { alert(e.message); }
+        st.busy = false; foot();
+        return;
       }
-      if (!confirm(`${st.check.units.filter(u => !u.problem).length} Titel nach ${st.target} verschieben? Die Originale werden nach dem Kopieren gelöscht.`)) return;
-      try { await api("/move/start", {method: "POST", body: {ids, target: st.target}}); progress(); } catch (e) { alert(e.message); st.check = null; render(); }
+      const n = st.check.units.filter(u => !u.problem).length;
+      if (!confirm(`${n} Einträge nach ${target} verschieben? Die Originale werden nach dem Kopieren gelöscht.`)) return;
+      try { await api("/move/start", {method: "POST", body: {paths, target}}); progress(); } catch (e) { alert(e.message); st.check = null; foot(); }
     };
 
     let s = {};
-    try { s = await api("/move/status"); } catch (e) { /* the list shows the error */ }
+    try { s = await api("/move/status"); } catch (e) { /* loadPlaces shows the error */ }
     if (s.running) return progress();  // a move still running (dialog was closed): show its progress
-    load();
+    loadPlaces();
   }
 
   SECTIONS.netzwerk = async el => {
