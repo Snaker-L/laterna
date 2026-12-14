@@ -329,6 +329,51 @@ def mount(share: dict) -> None:
     log.info("Freigabe %s eingebunden: %s -> %s", share["name"], source(share), mp)
 
 
+MOUNT_FIELDS = ("type", "host", "share", "username", "password", "domain", "options")  # a change means mounting anew
+
+
+def needs_remount_only(share: dict, data: dict) -> bool:
+    """True if saving `data` changes nothing about how the share is reached - only its name or "nur lesen"; the
+    mount can then stay (an empty password keeps the stored one)."""
+    for k in MOUNT_FIELDS:
+        v = data.get(k)
+        if k == "password" and not v:
+            continue
+        if v is not None and (v or None) != (share.get(k) or None):
+            return False
+    return True
+
+
+def _wants_ro(share: dict) -> bool:
+    keys = {o.strip().split("=")[0] for o in (share.get("options") or "").split(",")}
+    return "ro" in keys or (bool(share.get("read_only", 1)) and "rw" not in keys)
+
+
+def set_read_only(share: dict) -> None:
+    """Switch a mounted share between read-only and writable in place (mount -o remount,ro|rw): stays mounted, the
+    files never disappear. RuntimeError if the kernel refuses - then it has to be mounted anew."""
+    mp = mount_point(share)
+    want = "ro" if _wants_ro(share) else "rw"
+    rc, out = _run(_sudo() + ["mount", "-o", f"remount,{want}", str(mp)])
+    if rc != 0:
+        raise RuntimeError(f"remount fehlgeschlagen (rc={rc}): {out or 'keine Ausgabe'}")
+    if mounted_read_only(mp) is not None and mounted_read_only(mp) != (want == "ro"):
+        raise RuntimeError("remount hat den Schreibschutz nicht geändert")
+    log.info("Freigabe %s: jetzt %s", share["name"], "nur lesen" if want == "ro" else "beschreibbar")
+
+
+def mounted_read_only(path: Path) -> bool | None:
+    """Whether the mount at `path` is read-only ("ro" in /proc/mounts), None if not mounted."""
+    try:
+        for line in Path("/proc/mounts").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[1].replace("\\040", " ").replace("\\011", "\t") == str(path):
+                return "ro" in parts[3].split(",")
+    except OSError:
+        pass
+    return None
+
+
 def unmount(share: dict, lazy: bool = True) -> None:
     mp = mount_point(share)
     if not is_mounted(mp):

@@ -884,6 +884,23 @@ def api_update_share(share_id: int, body: ShareUpdateBody, user: dict = Depends(
             new_name = shares.check_mount_name(new_name, share_id)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    data = body.model_dump(exclude_unset=True)
+    mp = shares.mount_point(s)
+    if not rename and shares.is_mounted(mp) and shares.needs_remount_only(s, data):
+        # only the name or "nur lesen" changed: the share stays mounted (remount), the files never disappear - a
+        # running scan can go on
+        s = shares.update(s, data)
+        flip = shares.mounted_read_only(mp) not in (None, shares._wants_ro(s))
+        op = _share_ops[share_id] = {"steps": ["Schreibschutz umschalten" if flip else "Speichern"], "step": 0,
+                                     "detail": str(mp), "done": False, "error": None}
+        try:
+            if flip:
+                shares.set_read_only(s)
+            op.update(step=1, done=True, detail="")
+            shares._set_error(share_id, None)
+            return {"mounted": True, "error": None, "moved": None, "rescan": False, "remounted": flip, "share": _share_view(share_id)}
+        except RuntimeError as e:  # the kernel won't switch it in place: mount anew below
+            log.warning("Freigabe %s: %s – binde neu ein", s["name"], e)
     steps = ["Suchlauf anhalten", "Freigabe trennen", "Einbinden"] + (["Pfade der Mediatheken und Titel umschreiben"] if rename else [])
     op = _share_ops[share_id] = {"steps": steps, "step": 0, "detail": "", "done": False, "error": None}
     from .. import scanner  # noqa: PLC0415

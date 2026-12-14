@@ -869,6 +869,7 @@ async function shareDialog(s, onSaved) {
       const r = await api(`/shares/${s.id}`, {method: "PUT", body});
       try { show(await api(`/shares/${s.id}/progress`), !r.error); } catch (e) { /* keep the last view */ }
       done(r.error ? `<p class="bad">Gespeichert, aber Einbinden fehlgeschlagen: ${esc(r.error)}</p>`
+        : r.remounted ? `<p class="ok">✓ Jetzt ${r.share.read_only ? "nur lesen" : "beschreibbar"} – die Freigabe blieb eingebunden, ein Suchlauf läuft weiter.</p>`
         : `<p class="ok">✓ Eingebunden unter <code>${esc(r.share.mount_point)}</code>${r.moved != null ? ` – ${r.moved} Titel-Pfade angepasst` : ""}${r.rescan ? ". Der Suchlauf startet neu." : ""}</p>`);
     } catch (e) {
       try { show(await api(`/shares/${s.id}/progress`)); } catch (e2) { /* keep the last view */ }

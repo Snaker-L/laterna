@@ -190,3 +190,30 @@ def test_repath_prefix_moves_libraries_and_titles_only_below_the_old_folder():
     assert db.q1("SELECT folder FROM items WHERE id = ?", (s,))["folder"] == "/mnt/shares/nas/Serien/Bluey"
     assert db.q1("SELECT path FROM libraries WHERE id = ?", (lib,))["path"] == "/mnt/shares/nas/Filme"
     assert sorted(r["path"] for r in db.q("SELECT path FROM library_folders WHERE library_id = ?", (lib,))) == ["/mnt/shares/alt_xy/Filme", "/mnt/shares/nas/Filme"]
+
+
+def test_only_name_or_read_only_changed_keeps_the_mount():
+    s = {"type": "smb", "host": "192.168.1.10", "share": "Media", "username": "u", "password": "pw", "domain": None,
+         "options": None, "read_only": 1, "name": "NAS"}
+    form = {"type": "smb", "host": "192.168.1.10", "share": "Media", "username": "u", "password": None, "domain": "",
+            "options": "", "read_only": False, "name": "NAS neu"}
+    assert shares.needs_remount_only(s, form)
+    assert not shares.needs_remount_only(s, {**form, "host": "192.168.1.11"})
+    assert not shares.needs_remount_only(s, {**form, "password": "anders"})
+    assert not shares.needs_remount_only(s, {**form, "options": "vers=2.1"})
+
+
+def test_read_only_switched_with_remount(monkeypatch, tmp_path):
+    import pytest
+    calls = []
+    monkeypatch.setattr(shares, "mount_point", lambda s: tmp_path / "nas")
+    monkeypatch.setattr(shares, "_sudo", lambda: [])
+    monkeypatch.setattr(shares, "mounted_read_only", lambda p: calls[-1].endswith(",ro") if calls else None)
+    monkeypatch.setattr(shares, "_run", lambda cmd, timeout=60: (calls.append(cmd[2]), (0, ""))[1])
+    shares.set_read_only({"name": "NAS", "read_only": 0, "options": None})
+    shares.set_read_only({"name": "NAS", "read_only": 1, "options": None})
+    shares.set_read_only({"name": "NAS", "read_only": 1, "options": "rw"})
+    assert calls == ["remount,rw", "remount,ro", "remount,rw"]
+    monkeypatch.setattr(shares, "_run", lambda cmd, timeout=60: (32, "mount: permission denied"))
+    with pytest.raises(RuntimeError):
+        shares.set_read_only({"name": "NAS", "read_only": 0, "options": None})
