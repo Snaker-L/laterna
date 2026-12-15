@@ -224,3 +224,35 @@ def test_mixed_season_by_number_and_logged(monkeypatch, caplog):
     assert plan["by_runtime"] == 0
     assert got[2][0] == 2  # by number, not renamed into a pair
     assert any("Laufzeit-Regel" in r.getMessage() for r in caplog.records)
+
+
+def test_sonarr_fallback_prefers_local_tvdb_title_without_number(monkeypatch):
+    """TMDB lacks episodes 2 and 3: TheTVDB's data via Sonarr (English, "Trip (#12)"), the German title from TheTVDB's
+    web site where it has one, always without the appended "(#nr)"."""
+    from app import tvdbweb
+    files = ["Kinderstunde - S01E01 - Anfang WEBDL-720p.mkv", "Kinderstunde - S01E02 - Trip (#12) WEBDL-720p.mkv",
+             "Kinderstunde - S01E03 - Rain (#13) WEBDL-720p.mkv"]
+    sonarr = {(1, 2): {"id": "sonarr:2", "title": "Trip (#12)", "overview": "en text", "air_date": None, "still_url": None},
+              (1, 3): {"id": "sonarr:3", "title": "Rain (#13)", "overview": None, "air_date": None, "still_url": None}}
+    web = {2: {"title": "Der Ausflug (#12)", "overview": "de Text", "still_url": "https://img.example/2.jpg"},
+           3: {"title": "(#13)", "overview": None, "still_url": None}}  # no German title at TheTVDB
+    asked = []
+
+    def fake_episode(tvdb_id, season, number, language):
+        asked.append((tvdb_id, season, number))
+        return web.get(number)
+    monkeypatch.setattr(arr, "_maps", lambda: {"series": {arr._norm("Kinderstunde"): {"tvdbId": 4711}}})
+    monkeypatch.setattr(tvdbweb, "episode", fake_episode)
+    got, plan = _setup_show(monkeypatch, "Kinderstunde", files, [600] * 3, {1: "Anfang"}, {1: "Beginning"}, 10, sonarr_eps=sonarr)
+    assert got[2] == ("sonarr:2", "Der Ausflug") and got[3] == ("sonarr:3", "Rain"), got
+    e2 = next(e for ep, e, name in plan["episodes"] if ep["episode_number"] == 2)
+    assert e2["overview"] == "de Text" and e2["still_url"] == "https://img.example/2.jpg"
+    assert (4711, 1, 2) in asked
+
+
+def test_clean_title_only_trailing_number():
+    from app import tvdbweb
+    assert tvdbweb.clean_title("Der Ausflug (#12)") == "Der Ausflug"
+    assert tvdbweb.clean_title("Im Zoo (#1234) ") == "Im Zoo"
+    assert tvdbweb.clean_title("Der #1 Hit (Teil 2)") == "Der #1 Hit (Teil 2)"
+    assert tvdbweb.clean_title("Wir sind #1") == "Wir sind #1"

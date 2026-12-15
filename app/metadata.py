@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, db
+from . import config, db, tvdbweb
 
 log = logging.getLogger("laterna.metadata")
 TMDB = "https://api.themoviedb.org/3"
@@ -1201,6 +1201,22 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     except Exception:  # noqa: BLE001
         log.exception("Sonarr-Folgen für %s nicht abrufbar", show.get("title"))
         tvdb = {}
+    tvdb_id: int | None = None
+
+    def tvdb_local(season: int, number: int) -> dict | None:
+        """The episode from TheTVDB's web site in the library's language (no key needed), or None."""
+        nonlocal tvdb_id
+        if tvdb_id is None:
+            try:
+                rec = arr._maps()["series"].get(arr._norm(arr.folder_of(show) or "")) or {}
+                tvdb_id = int(rec.get("tvdbId") or 0)
+            except Exception:  # noqa: BLE001
+                tvdb_id = 0
+        try:
+            return tvdbweb.episode(tvdb_id, season, number, language()) if tvdb_id else None
+        except Exception:  # noqa: BLE001
+            log.exception("TheTVDB-Webseite: %s S%02dE%02d", show.get("title"), season or 0, number or 0)
+            return None
     originals: dict[str, str] | None = None
 
     def original_of(row: dict) -> str | None:
@@ -1320,9 +1336,15 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                         # mostly English, but it belongs to this file
                         if not e or e.get("id") != sv["id"]:
                             ep["_remap"] = True
-                        e = {"id": sv["id"], "name": sv["title"], "overview": sv["overview"], "air_date": sv["air_date"],
-                             "still_url": sv["still_url"], "vote_average": None}
-                        name = sv["title"]
+                        # Sonarr has TheTVDB's texts only in English: the site has them in the library's language
+                        local = tvdb_local(num, ep["episode_number"])
+                        title = tvdbweb.clean_title((local or {}).get("title"))
+                        if not title or title.startswith("(#"):  # TheTVDB has only "(#300)" there: no title of its own
+                            title = tvdbweb.clean_title(sv["title"])
+                        e = {"id": sv["id"], "name": title, "overview": (local or {}).get("overview") or sv["overview"],
+                             "air_date": sv["air_date"], "still_url": sv["still_url"] or (local or {}).get("still_url"),
+                             "vote_average": None}
+                        name = title
                         out["sonarr"] += 1
                         out["ok"] += 1
             if e:
@@ -1330,7 +1352,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 if _generic_name(name):  # German name is only "Folge 42": English name, else TheTVDB's
                     name = readable(e, name) or name
                 if name == ep["title"]:  # fell back to the file name's title: "A + B" shown as "A / B" like everywhere else
-                    name = PLUS_SPLIT_RE.sub(" / ", name)
+                    name = tvdbweb.clean_title(PLUS_SPLIT_RE.sub(" / ", name))  # Sonarr names files "Trip (#12)"
                 out["episodes"].append((ep, e, name, sv))
     # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TMDB's English text,
     # else TheTVDB's via Sonarr (keyed by the file's own numbers, so it always belongs to this file) - better than none
