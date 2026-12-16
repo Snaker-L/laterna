@@ -593,6 +593,8 @@ def api_browse(path: str = "/", user: dict = Depends(auth.admin_user)):
 class MoveMediaBody(BaseModel):
     paths: list[str]
     target: str
+    arr: dict | None = None  # per Sonarr/Radarr id: {"mode": "path", "path": "…"} or {"mode": "skip"}
+    check_id: str | None = None  # the dialog asks for the steps of the running check under this id
 
 
 class MoveMkdirBody(BaseModel):
@@ -631,14 +633,21 @@ def api_move_mkdir(body: MoveMkdirBody, user: dict = Depends(auth.admin_user)):
 def api_move_check(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
     """Dry run: what would stop moving these folders/files into target (space, write access, Sonarr/Radarr see it?)."""
     from .. import mover  # noqa: PLC0415
-    return mover.check(body.paths, body.target)
+    return mover.check(body.paths, body.target, choices=body.arr, check_id=body.check_id)
+
+
+@router.get("/move/check/progress")
+def api_move_check_progress(id: str, user: dict = Depends(auth.admin_user)):
+    """The steps of a running check (target, entries, Sonarr/Radarr login and where they see the target)."""
+    from .. import mover  # noqa: PLC0415
+    return mover.check_progress(id)
 
 
 @router.post("/move/start")
 def api_move_start(body: MoveMediaBody, user: dict = Depends(auth.admin_user)):
     from .. import mover  # noqa: PLC0415
     try:
-        return mover.start(body.paths, body.target)
+        return mover.start(body.paths, body.target, body.arr)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
 
@@ -3602,6 +3611,17 @@ def api_service_delete(sid: str, user: dict = Depends(auth.admin_user)):
 @router.post("/services/test")
 def api_service_test(body: ServiceBody, user: dict = Depends(auth.admin_user)):
     return services.test(body.model_dump())
+
+
+@router.get("/services/discover")
+async def api_service_discover(request: Request, type: str | None = None, subnet: str | None = None,
+                               user: dict = Depends(auth.admin_user)):
+    """Search the LAN for Sonarr, Radarr & co. (given subnet, or the networks of shares, browser and known services)."""
+    if type and type not in services.TYPES:
+        raise HTTPException(400, "Unbekannter Dienst-Typ")
+    subnets = [subnet] if subnet else services.scan_subnets(request.client.host if request.client else None)
+    found = await services.discover(subnets, type) if subnets else []
+    return {"subnets": subnets, "found": found}
 
 
 # ---------------------------------------------------------------- setup wizard

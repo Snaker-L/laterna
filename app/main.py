@@ -93,6 +93,8 @@ async def lifespan(app: FastAPI):
     scanner.ensure_initial_libraries()
     shares.probe_sweep(all_=True)  # leftovers of the share browser from a previous run
     shares.mount_all()  # before the first scan, so share-based libraries are reachable
+    from . import mover  # copies of a move cut off by a restart go (the originals were never touched)
+    threading.Thread(target=mover.cleanup_leftovers, daemon=True, name="laterna-move-cleanup").start()
     from . import hls
     hls.reset()
     threading.Thread(target=ffmpeg.detect_hardware, daemon=True, name="laterna-hwdetect").start()

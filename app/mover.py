@@ -10,8 +10,10 @@ Ablauf pro markiertem Eintrag (Ordner, bzw. Datei samt gleichnamiger Begleitdate
      der ID und bleiben; liegt das Ziel in keinem Ordner der Mediathek, wird es einer
   4. erst dann das Original löschen; Sonarr/Radarr lesen die Titel neu ein
 Vorher prüft check(): Ziel beschreibbar, Platz, Original löschbar, und ob Sonarr/Radarr das Ziel sehen (Markerdatei im
-Ziel, gesucht über ihre Dateisystem-API, denn deren Pfade unterscheiden sich von Laternas). Sehen sie es, fehlt aber
-der Stammordner, wird er dort angelegt; sehen sie es nicht, bleibt der Eintrag gesperrt."""
+Ziel, gesucht über ihre Dateisystem-API, denn deren Pfade unterscheiden sich von Laternas). Ist das Ziel dort kein
+Stammverzeichnis, sagt der Dialog, dass es dort angelegt gehört (Laterna legt keines an); sehen sie es nicht, fragt der Dialog: Pfad selbst angeben oder nicht eintragen
+(der Titel wird dort dann nicht mehr überwacht). Ein fehlender Zielordner wird angelegt. Den Fortschritt meldet status()
+je Eintrag in Schritten (Kopieren mit Bytes, Pfad eintragen, umschalten, Original löschen, neu einlesen)."""
 import logging
 import os
 import secrets
@@ -38,6 +40,87 @@ BROWSE_WAIT = 45  # seconds a folder listing may take before the NAS counts as n
 
 _lock = threading.Lock()
 _job: dict = {"running": False}
+ARR_TTL = 600  # seconds the answer of Sonarr/Radarr (login, where they see a folder) is reused
+_arr_cache: dict[tuple, tuple[float, object]] = {}
+_checks: dict[str, dict] = {}  # progress of running checks, by the id the dialog sends along
+
+
+def _cached(key: tuple, fn):
+    """(value, from_cache): Sonarr/Radarr are asked once, not at every check of the dialog."""
+    hit = _arr_cache.get(key)
+    if hit and time.time() - hit[0] < ARR_TTL:
+        return hit[1], True
+    v = fn()
+    _arr_cache[key] = (time.time(), v)
+    return v, False
+
+
+_tmp_lock = threading.Lock()
+
+
+def _tmp_list_file() -> Path:
+    from . import config  # noqa: PLC0415
+    return Path(config.CONFIG_DIR) / "move-temp.json"
+
+
+def _tmp_note(path: str, add: bool) -> None:
+    """Remembers the hidden copy folders (.laterna-move-…) on disk, so that what a restart or a failed clean-up
+    leaves behind is removed at the next start (cleanup_leftovers)."""
+    import json  # noqa: PLC0415
+    with _tmp_lock:
+        f = _tmp_list_file()
+        try:
+            items = json.loads(f.read_text()) if f.exists() else []
+        except (OSError, ValueError):
+            items = []
+        items = [x for x in items if x != path] + ([path] if add else [])
+        try:
+            f.write_text(json.dumps(items))
+        except OSError as e:
+            log.warning("Liste der Kopie-Ordner nicht gespeichert: %s", e)
+
+
+def cleanup_leftovers() -> None:
+    """At the start: copies of a move that was cut off (server restart) are deleted - the originals are untouched."""
+    import json  # noqa: PLC0415
+    try:
+        items = json.loads(_tmp_list_file().read_text())
+    except (OSError, ValueError):
+        return
+    for p in items:
+        if os.path.basename(p).startswith(".laterna-move-"):
+            shutil.rmtree(p, ignore_errors=True)
+            if os.path.exists(p):
+                log.warning("Liegengebliebene Kopie %s nicht gelöscht (NAS nicht erreichbar?)", p)
+                continue
+            log.info("Liegengebliebene Kopie eines abgebrochenen Verschiebens gelöscht: %s", p)
+        _tmp_note(p, False)
+
+
+def check_progress(cid: str) -> dict:
+    with _lock:
+        c = _checks.get(cid)
+        return {"steps": [dict(x) for x in c["steps"]]} if c else {"steps": []}
+
+
+def _reporter(cid: str | None):
+    """report(key, label, state, detail=None) for the waiting window of the dialog (check_progress)."""
+    if not cid:
+        return lambda *a, **k: None
+    with _lock:
+        for k in [k for k, v in _checks.items() if time.time() - v["at"] > 600]:
+            del _checks[k]
+        _checks[cid] = {"at": time.time(), "steps": []}
+
+    def report(key: str, label: str, state: str, detail: str | None = None) -> None:
+        with _lock:
+            steps = _checks[cid]["steps"]
+            x = next((s for s in steps if s["key"] == key), None)
+            if x is None:
+                steps.append({"key": key, "label": label, "state": state, "detail": detail})
+            else:
+                x.update(label=label, state=state, detail=detail)
+    return report
 
 
 def _within(fn, default, seconds: float, reraise: bool = False):
@@ -297,13 +380,31 @@ def _unit(src: str, target: str, maps: dict) -> dict:
         for m in movies:
             per_dir[os.path.dirname(m["path"])] = per_dir.get(os.path.dirname(m["path"]), 0) + 1
         for d, n in per_dir.items():  # a film's own folder is what Radarr knows as its path
-            rec = (maps.get("movies") or {}).get(_norm(os.path.basename(d))) if n == 1 else None
-            if rec:
-                refs.append({"kind": "radarr", "rec": rec, "old": d})
+            if n != 1:
+                continue
+            for kind, m in (("radarr", "movies"), ("whisparr", "whisparr")):
+                rec = (maps.get(m) or {}).get(_norm(os.path.basename(d)))
+                if rec:
+                    refs.append({"kind": kind, "rec": rec, "old": d})
+                    break
         for s in shows:
             rec = (maps.get("series") or {}).get(_norm(os.path.basename(s["folder"].rstrip("/"))))
             if rec:
                 refs.append({"kind": "sonarr", "rec": rec, "old": s["folder"].rstrip("/")})
+        tracks = db.q("SELECT path FROM items WHERE type = 'track' AND missing = 0 AND path LIKE ? ESCAPE '\\'", (like,))
+        seen: set[str] = set()
+        for t in tracks:  # music: the artist's folder (at or below the marked one) is what Lidarr knows as its path
+            d = os.path.dirname(t["path"])
+            while _under(d, src) and d not in seen:
+                seen.add(d)
+                rec = (maps.get("artists") or {}).get(_norm(os.path.basename(d)))
+                if rec:
+                    refs.append({"kind": "lidarr", "rec": rec, "old": d})
+                    break
+                if d == src:
+                    break
+                d = os.path.dirname(d)
+        kinds = ({"movie"} if movies else set()) | ({"show"} if shows else set()) | ({"music"} if tracks else set())
     else:
         d, stem = os.path.dirname(src), Path(src).stem
         try:
@@ -311,11 +412,13 @@ def _unit(src: str, target: str, maps: dict) -> dict:
         except OSError:
             files = [src]
         u = {"mode": "files", "src": src, "files": files or [src], "dest": os.path.join(target, os.path.basename(src))}
-        libs = {r["library_id"] for r in db.q(f"SELECT DISTINCT library_id FROM items WHERE path IN ({','.join('?' * len(u['files']))})", tuple(u["files"]))}
+        rows = db.q(f"SELECT DISTINCT library_id, type FROM items WHERE path IN ({','.join('?' * len(u['files']))})", tuple(u["files"]))
+        libs = {r["library_id"] for r in rows}
+        kinds = {"movie" if r["type"] == "movie" else "show" for r in rows if r["type"] in ("movie", "episode")}
         refs = []
     for r in refs:  # where the title's folder lies after the move, seen from Laterna
         r["new"] = os.path.join(target, os.path.relpath(r["old"], os.path.dirname(src)))
-    u["refs"], u["libs"] = refs, sorted(libs)
+    u["refs"], u["libs"], u["kinds"] = refs, sorted(libs), sorted(kinds)
     return u
 
 
@@ -331,15 +434,21 @@ def _library_target(src: str, target: str, library_id: int, roots: list[dict]) -
 
 # ---------------------------------------------------------------- Sonarr/Radarr: where do they see the target?
 
+def _marker_name() -> str:
+    """Name of the probe file. No leading dot: Lidarr's file system API leaves hidden files out (Radarr does not),
+    so a hidden marker would never be found there."""
+    return f"laterna-probe-{secrets.token_hex(6)}.txt"
+
+
 def arr_locate(svc: dict, target: str) -> str | None:
     """Path under which a Sonarr/Radarr instance sees Laterna's folder `target` (their containers mount the NAS
     elsewhere: Laterna /mnt/shares/archiv/Filme, Radarr maybe /archiv/Filme). A marker file is put into the target and
     searched for through the service's file system API: its root folders and their parents first, then from "/".
     None = the service does not see the target at all."""
-    marker = Path(target) / f".laterna-probe-{secrets.token_hex(6)}"
+    marker = Path(target) / _marker_name()
     marker.write_text("Laterna: Prüfung, ob Sonarr/Radarr diesen Ordner sehen - wird gleich wieder gelöscht\n")
     try:
-        roots = [r.get("path", "").rstrip("/") for r in services.get_json(svc, "/api/v3/rootfolder") or [] if r.get("path")]
+        roots = [r.get("path", "").rstrip("/") for r in services.get_json(svc, f"{_api(svc)}/rootfolder") or [] if r.get("path")]
         queue: list[tuple[str, int]] = []
         for r in roots:
             parts = [p for p in r.split("/") if p]
@@ -357,7 +466,7 @@ def arr_locate(svc: dict, target: str) -> str | None:
             listings += 1
             q = urllib.parse.quote(p if p.endswith("/") else p + "/")
             try:
-                lst = services.get_json(svc, f"/api/v3/filesystem?path={q}&includeFiles=true&allowFoldersWithoutTrailingSlashes=true")
+                lst = services.get_json(svc, f"{_api(svc)}/filesystem?path={q}&includeFiles=true&allowFoldersWithoutTrailingSlashes=true")
             except Exception:  # noqa: BLE001
                 continue
             if any(f.get("name") == marker.name for f in lst.get("files") or []):
@@ -378,8 +487,52 @@ def arr_locate(svc: dict, target: str) -> str | None:
             pass
 
 
+def arr_sees(svc: dict, target: str, arr_path: str) -> bool:
+    """Does the service see Laterna's folder `target` as `arr_path` (the path the user typed)? Marker file, as above."""
+    marker = Path(target) / _marker_name()
+    marker.write_text("Laterna: Prüfung, ob Sonarr/Radarr diesen Ordner sehen - wird gleich wieder gelöscht\n")
+    try:
+        q = urllib.parse.quote(arr_path.rstrip("/") + "/")
+        try:
+            lst = services.get_json(svc, f"{_api(svc)}/filesystem?path={q}&includeFiles=true&allowFoldersWithoutTrailingSlashes=true")
+        except Exception:  # noqa: BLE001
+            return False
+        return any(f.get("name") == marker.name for f in (lst or {}).get("files") or [])
+    finally:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+
+
+def _arr_suggest(refs: list[dict], target: str) -> str | None:
+    """Where the service probably sees `target`: from a title it manages, the prefix its paths differ from Laterna's
+    (Radarr /data/nas/Filme/X = Laterna /mnt/shares/nas/Filme/X -> /mnt/shares = /data), applied to the target."""
+    for r in refs:
+        a = [p for p in (r["rec"].get("path") or "").split("/") if p]
+        b = [p for p in (r.get("old") or "").split("/") if p]
+        while a and b and a[-1] == b[-1]:
+            a.pop()
+            b.pop()
+        lat, svc = "/" + "/".join(b), "/" + "/".join(a)
+        if _under(target, lat):
+            return (svc.rstrip("/") + "/" + target[len(lat):].lstrip("/")).rstrip("/") or "/"
+    return None
+
+
+def _is_key_problem(e: Exception) -> bool:
+    return getattr(e, "code", None) in (401, 403) or "401" in str(e) or "Unauthorized" in str(e)
+
+
+def _arr_error(svc: dict, e: Exception) -> str:
+    name = svc.get("name")
+    if _is_key_problem(e):
+        return f"{name} lehnt den API-Key ab – unten den richtigen eintragen"
+    return f"{name} antwortet nicht: {e}"
+
+
 def _arr_root_exists(svc: dict, arr_path: str) -> bool:
-    for r in services.get_json(svc, "/api/v3/rootfolder") or []:
+    for r in services.get_json(svc, f"{_api(svc)}/rootfolder") or []:
         rp = (r.get("path") or "").rstrip("/")
         if rp and (arr_path == rp or arr_path.startswith(rp + "/")):
             return True
@@ -389,24 +542,88 @@ def _arr_root_exists(svc: dict, arr_path: str) -> bool:
 
 # ---------------------------------------------------------------- check
 
-def _plan(paths: list[str], target: str, locate: bool = True) -> dict:
+def _share_roots() -> list[str]:
+    """Mount points of the network shares Laterna knows."""
+    from . import shares  # noqa: PLC0415
+    try:
+        return [str(shares.mount_point(s)).rstrip("/") for s in db.q("SELECT * FROM shares")]
+    except Exception:  # noqa: BLE001
+        log.exception("Freigaben nicht lesbar")
+        return []
+
+
+def _layout_hint(srcs: list[str], target: str) -> dict | None:
+    """Moving from one share to another: the folder below the share that keeps the source's layout, e.g. from
+    <nas>/Filme/X into <archiv> -> <archiv>/Filme (created if missing). None if there is nothing to suggest (target is
+    already that folder, a folder elsewhere, the same share, or the sources lie in different folders)."""
+    roots = _share_roots()
+
+    def root_of(p: str) -> str | None:
+        hits = [r for r in roots if _under(p, r)]
+        return max(hits, key=len) if hits else None
+    troot = root_of(target)
+    if not troot or not srcs:
+        return None
+    rels = set()
+    for s in srcs:
+        r = root_of(os.path.dirname(s))
+        if not r or r == troot:
+            return None
+        rels.add(os.path.relpath(os.path.dirname(s), r))
+    if len(rels) != 1:
+        return None
+    rel = rels.pop()
+    trel = os.path.relpath(target, troot)
+    if rel == "." or trel == rel or (trel != "." and not rel.startswith(trel + "/")):
+        return None
+    sug = os.path.join(troot, rel)
+    return {"target": sug, "exists": os.path.isdir(sug), "rel": rel}
+
+
+def _existing_base(target: str) -> str | None:
+    """The nearest folder at or above `target` that exists (None: not even "/")."""
+    p = target
+    while p and not os.path.isdir(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+    return p or None
+
+
+def _plan(paths: list[str], target: str, locate: bool = True, choices: dict | None = None, report=None) -> dict:
     """Everything that would stop the move, before anything is touched. Per entry ok or the reason; overall problems
-    (target not writable, too little space) block all. Entries keep their internal plan under "_u"."""
+    (target not writable, too little space) block all. Entries keep their internal plan under "_u".
+    A target folder that does not exist yet is created at the start (if the folder above it is writable).
+    choices: what to do with a Sonarr/Radarr instance that does not see the target on its own, per service id:
+    {"mode": "path", "path": "/data/archiv"} = the user says where it sees the target; {"mode": "skip"} = leave its
+    path as it is (the title is no longer monitored there, so it does not download it again)."""
+    choices = choices or {}
+    rep = report or (lambda *a, **k: None)
     target = (target or "").rstrip("/")
-    out: dict = {"target": target, "problems": [], "warnings": [], "units": [], "arr": [], "total": 0, "free": None}
+    out: dict = {"target": target, "problems": [], "warnings": [], "units": [], "arr": [], "arr_missing": [], "total": 0,
+                 "free": None, "create_target": False, "layout": None}
     try:
         target = _norm_path(target)
     except ValueError:
         out["problems"].append("Kein Zielordner gewählt")
         return _done(out)
-    out["target"], out["free"] = target, _free(target)
-    if not os.path.isdir(target):
+    rep("target", "Zielordner, freien Platz und Schreibrechte prüfen", "run")
+    base = target if os.path.isdir(target) else _existing_base(target)
+    out["target"], out["free"] = target, _free(base) if base else None
+    if not base or base in ("/", os.path.sep):
         out["problems"].append(f"Zielordner {target} gibt es nicht (Freigabe eingebunden?)")
+        rep("target", "Zielordner, freien Platz und Schreibrechte prüfen", "err", "Zielordner fehlt")
         return _done(out)
-    if not _writable(target) or not _probe_write(target):
-        out["problems"].append(f"In {target} kann Laterna nicht schreiben – die Freigabe ist wohl „nur lesen“ eingebunden "
+    if not _writable(base) or not _probe_write(base):
+        out["problems"].append(f"In {base} kann Laterna nicht schreiben – die Freigabe ist wohl „nur lesen“ eingebunden "
                                "(Quellen verwalten › Bearbeiten › Haken bei „nur lesen“ entfernen)")
+        rep("target", "Zielordner, freien Platz und Schreibrechte prüfen", "err", "nicht beschreibbar")
         return _done(out)
+    rep("target", "Zielordner, freien Platz und Schreibrechte prüfen", "ok", f"{_gb(out['free'])} frei" if out["free"] is not None else None)
+    if base != target:
+        out["create_target"] = True
+        out["warnings"].append(f"Den Ordner {target} gibt es noch nicht – er wird angelegt")
     roots = _roots()
     maps = _arr_maps()
     srcs: list[str] = []
@@ -418,8 +635,11 @@ def _plan(paths: list[str], target: str, locate: bool = True) -> dict:
         if p not in srcs:
             srcs.append(p)
     srcs = [p for p in srcs if not any(q != p and _under(p, q) for q in srcs)]  # inside another marked folder: moves with it
+    out["layout"] = _layout_hint(srcs, target)
     need_svc: dict[str, dict] = {}
     taken: set[str] = set()
+    units_label = f"{len(srcs)} {'Eintrag' if len(srcs) == 1 else 'Einträge'} prüfen (Größe, Titel, wer sie verwaltet)"
+    rep("units", units_label, "run")
     for src in srcs:
         entry = {"src": src, "title": os.path.basename(src), "dest": os.path.join(target, os.path.basename(src)), "problem": None,
                  "managed": [], "size": 0}
@@ -467,31 +687,85 @@ def _plan(paths: list[str], target: str, locate: bool = True) -> dict:
             need_svc.setdefault(svc["id"], svc)
             if svc.get("name") not in entry["managed"]:
                 entry["managed"].append(svc.get("name"))
+    rep("units", units_label, "ok", _gb(out["total"]))
+    kinds = {k for u in out["units"] for k in (u.get("_u") or {}).get("kinds", ())}
+    for kind, t in (("movie", "radarr"), ("show", "sonarr"), ("music", "lidarr")):  # titles that Sonarr/Radarr/Lidarr might manage, but none is set up
+        if kind in kinds and not services.of_type(t):
+            out["arr_missing"].append(t)
     for sid, svc in need_svc.items():
-        info = {"id": sid, "name": svc.get("name"), "path": None, "root_exists": False, "error": None}
-        if locate:
+        ch = choices.get(sid) or {}
+        mode = ch.get("mode") if ch.get("mode") in ("path", "skip") else "auto"
+        info = {"id": sid, "name": svc.get("name"), "type": svc.get("type"), "mode": mode, "path": None, "root_exists": False,
+                "error": None, "verified": False, "ask": False, "key_problem": False, "login": None}
+        name = svc.get("name")
+        if locate and mode != "skip":
+            rep(f"login:{sid}", f"{name}: Anmeldung", "run")
             try:
-                info["path"] = arr_locate(svc, target)
-                info["root_exists"] = bool(info["path"]) and _arr_root_exists(svc, info["path"])
+                ver, again = _cached(("login", sid), lambda: (services.get_json(svc, f"{_api(svc)}/system/status") or {}).get("version"))
+                info["login"] = True
+                rep(f"login:{sid}", f"{name}: Anmeldung", "ok", "ok" + (f" (Version {ver})" if ver else "") + (" · von vorhin" if again else ""))
             except Exception as e:  # noqa: BLE001
-                info["error"] = str(e)
+                info["login"], info["error"], info["key_problem"] = False, _arr_error(svc, e), _is_key_problem(e)
+                rep(f"login:{sid}", f"{name}: Anmeldung", "err", info["error"])
+        if mode == "skip":
+            rep(f"loc:{sid}", f"{name}: Pfad wird nicht eingetragen", "ok")
+            out["warnings"].append(f"{svc.get('name')}: Pfad wird nicht eingetragen – die Titel bleiben dort mit dem alten Pfad "
+                                   f"und werden nicht mehr überwacht (sonst lädt {svc.get('name')} sie neu)")
+        elif mode == "path":
+            p = "/" + (ch.get("path") or "").strip().strip("/")
+            info["path"] = p.rstrip("/") or "/"
+            if locate and base == target and info["login"]:
+                rep(f"loc:{sid}", f"{name}: Pfad {info['path']} prüfen", "run")
+                try:
+                    info["verified"], again = _cached(("sees", sid, target, info["path"]), lambda: arr_sees(svc, target, info["path"]))
+                    info["root_exists"] = _arr_root_exists(svc, info["path"])
+                    rep(f"loc:{sid}", f"{name}: Pfad {info['path']} prüfen", "ok",
+                        ("sichtbar" if info["verified"] else "derzeit nicht sichtbar") + (" · von vorhin" if again else ""))
+                except Exception as e:  # noqa: BLE001
+                    info["error"] = str(e)
+                    rep(f"loc:{sid}", f"{name}: Pfad {info['path']} prüfen", "err", str(e))
+            if not info["verified"]:
+                out["warnings"].append(f"{svc.get('name')} sieht {info['path']} derzeit nicht – der Pfad wird trotzdem eingetragen; "
+                                       f"{svc.get('name')} findet die Titel erst, wenn das NAS dort in seinem Container eingebunden ist")
+        elif locate and info["login"]:
+            label = f"{name}: Wo sieht {name} das Ziel? (sucht im Container, kann bis zu einer Minute dauern)"
+            rep(f"loc:{sid}", label, "run")
+            try:
+                found, again = _cached(("loc", sid, base), lambda: arr_locate(svc, base))
+                if found and base != target:
+                    found = found.rstrip("/") + "/" + os.path.relpath(target, base).replace(os.sep, "/")
+                info["path"], info["verified"] = found, bool(found)
+                info["root_exists"] = bool(found) and _arr_root_exists(svc, found)
+                rep(f"loc:{sid}", f"{name}: Wo sieht {name} das Ziel?", "ok",
+                    (f"als {found}" if found else "gar nicht – im Container nicht eingebunden") + (" · von vorhin" if again else ""))
+            except Exception as e:  # noqa: BLE001
+                info["error"] = _arr_error(svc, e)
+                info["key_problem"] = _is_key_problem(e)
+                rep(f"loc:{sid}", label, "err", info["error"])
         out["arr"].append(info)
-        if not info["path"]:
-            why = info["error"] or f"{svc.get('name')} sieht {target} nicht – das NAS muss auch im {svc.get('name')}-Container eingebunden sein"
+        if mode == "auto" and not info["path"]:
+            svc_refs = [r for e in out["units"] for r in (e.get("_u") or {}).get("refs", []) if r["rec"]["_svc"]["id"] == sid]
+            info["suggest"] = _arr_suggest(svc_refs, target)
+            info["titles"] = sorted({os.path.basename(r["old"]) for r in svc_refs})[:20]
+            info["ask"] = True
+            why = info["error"] or f"{svc.get('name')} sieht {target} nicht – Entscheidung offen"
             for entry in out["units"]:
                 if not entry["problem"] and any(r["rec"]["_svc"]["id"] == sid for r in entry.get("_u", {}).get("refs", [])):
-                    entry["problem"] = why
+                    entry["problem"], entry["pending"] = why, sid
                     out["total"] -= entry["size"]
-        elif not info["root_exists"]:
-            out["warnings"].append(f"{svc.get('name')} sieht das Ziel als {info['path']} – dieser Stammordner wird dort angelegt")
+        elif mode != "skip" and info["path"] and not info["root_exists"]:
+            # no root folder there: Laterna does not add one (the service refuses folders it cannot see, and which folders
+            # it gets is the user's call) - the dialog says that it belongs there, otherwise the service warns
+            info["root_hint"] = True
     if out["free"] is not None and out["total"] > out["free"] - SPACE_RESERVE:
         out["problems"].append(f"Zu wenig Platz auf dem Ziel: {_gb(out['total'])} nötig, {_gb(out['free'])} frei")
     return _done(out)
 
 
-def check(paths: list[str], target: str, locate: bool = True) -> dict:
-    """_plan() without the internal parts (they hold the Sonarr/Radarr records with their API keys)."""
-    out = _plan(paths, target, locate)
+def check(paths: list[str], target: str, locate: bool = True, choices: dict | None = None, check_id: str | None = None) -> dict:
+    """_plan() without the internal parts (they hold the Sonarr/Radarr records with their API keys).
+    check_id: the steps are reported under it while the check runs (check_progress)."""
+    out = _plan(paths, target, locate, choices, _reporter(check_id))
     out["units"] = [{k: v for k, v in u.items() if not k.startswith("_")} for u in out["units"]]
     return out
 
@@ -512,15 +786,11 @@ def _probe_write(target: str) -> bool:
 
 
 def _gb(n: int | None) -> str:
-    return f"{(n or 0) / 1024 ** 3:.1f} GB"
+    n = n or 0
+    return f"{n / 1024 ** 4:.1f} TB" if n >= 1024 ** 4 else f"{n / 1024 ** 3:.1f} GB"
 
 
 # ---------------------------------------------------------------- the job
-
-def status() -> dict:
-    with _lock:
-        return {k: (list(v) if isinstance(v, list) else v) for k, v in _job.items()}
-
 
 def cancel() -> None:
     with _lock:
@@ -529,57 +799,134 @@ def cancel() -> None:
 
 
 
-def start(paths: list[str], target: str) -> dict:
+def _svc_names(u: dict) -> list[tuple[str, str]]:
+    """(id, name) of the Sonarr/Radarr instances that manage titles in a unit, each once."""
+    out: list[tuple[str, str]] = []
+    for r in u["refs"]:
+        s = r["rec"]["_svc"]
+        if (s["id"], s.get("name")) not in out:
+            out.append((s["id"], s.get("name")))
+    return out
+
+
+def _unit_steps(u: dict, skip: set, verify: set | None = None) -> list[dict]:
+    """The steps of one entry, as the progress window lists them. verify: services that must find the files at the
+    new place before the original is deleted (those that see the target)."""
+    verify = verify or set()
+    svcs = _svc_names(u)
+    steps = [{"key": "copy", "label": "Kopieren und Größe prüfen"}]
+    steps += [{"key": f"set:{sid}", "label": f"{name}: neuen Pfad eintragen"} for sid, name in svcs if sid not in skip]
+    steps.append({"key": "switch", "label": "In Laterna umschalten (Gesehen-Status, Bewertungen bleiben)"})
+    steps += [{"key": f"verify:{sid}", "label": f"{name}: findet die Dateien am neuen Ort?"} for sid, name in svcs if sid in verify]
+    steps += [{"key": f"unmon:{sid}", "label": f"{name}: nicht mehr überwachen (Pfad bleibt alt)"} for sid, name in svcs if sid in skip]
+    steps.append({"key": "delete", "label": "Original löschen"})
+    steps += [{"key": f"rescan:{sid}", "label": f"{name}: neu einlesen (nicht prüfbar – sieht den Ordner derzeit nicht)"}
+              for sid, name in svcs if sid not in skip and sid not in verify]
+    for s in steps:
+        s.update(state="todo", error=None, detail=None)
+    return steps
+
+
+def start(paths: list[str], target: str, choices: dict | None = None) -> dict:
     with _lock:
         if _job.get("running"):
             raise RuntimeError("Es läuft schon ein Verschieben")
-    chk = _plan(paths, target)
+    chk = _plan(paths, target, choices=choices)
     if chk["problems"]:
         raise RuntimeError(" · ".join(chk["problems"]))
     todo = [u for u in chk["units"] if not u["problem"]]
     if not todo:
         raise RuntimeError("Nichts zu verschieben: " + " · ".join(f"{u['title']}: {u['problem']}" for u in chk["units"]))
+    skip = {a["id"] for a in chk["arr"] if a["mode"] == "skip"}
+    verify = {a["id"] for a in chk["arr"] if a["mode"] != "skip" and a.get("verified")}
+    pre = []
+    if chk["create_target"]:
+        pre.append({"key": "mkdir", "label": f"Zielordner {chk['target']} anlegen"})
+    for s in pre:
+        s.update(state="todo", error=None, detail=None)
+    items = [{"title": u["title"], "dest": u["dest"], "size": u["size"], "copied": 0, "state": "wait", "error": None,
+              "steps": _unit_steps(u["_u"], skip, verify)} for u in todo]
     with _lock:
         _job.clear()
         _job.update(running=True, cancel=False, target=chk["target"], total=sum(u["size"] for u in todo), copied=0,
-                    current=None, done=[], errors=[{"title": u["title"], "error": u["problem"]} for u in chk["units"] if u["problem"]],
+                    current=None, index=None, pre=pre, items=items, done=[],
+                    errors=[{"title": u["title"], "error": u["problem"]} for u in chk["units"] if u["problem"]],
                     count=len(todo), started=time.time(), finished=None)
-    threading.Thread(target=_run, args=(todo, chk), daemon=True, name="mover").start()
+    threading.Thread(target=_run, args=(todo, chk, skip, verify), daemon=True, name="mover").start()
     return status()
 
 
-def _run(todo: list[dict], chk: dict) -> None:
-    arr_paths = {a["id"]: a.get("path") for a in chk["arr"]}
+def status() -> dict:
+    with _lock:
+        out = {k: (list(v) if isinstance(v, list) else v) for k, v in _job.items()}
+        for k in ("items", "pre"):
+            if k in out:
+                out[k] = [{**x, "steps": [dict(s) for s in x["steps"]]} if "steps" in x else dict(x) for x in out[k]]
+        return out
+
+
+def _mark(steps: list[dict], key: str, state: str, error: str | None = None, detail: str | None = None) -> None:
+    with _lock:
+        for s in steps:
+            if s["key"] == key:
+                s["state"], s["error"], s["detail"] = state, error, detail
+
+
+def _run(todo: list[dict], chk: dict, skip: set | None = None, verify: set | None = None) -> None:
+    skip, verify = skip or set(), verify or set()
+    arr_paths = {a["id"]: a.get("path") for a in chk["arr"] if a["id"] not in skip}
+    pre = _job.get("pre") or []
     try:
-        for a in chk["arr"]:  # Stammordner anlegen, wo Sonarr/Radarr das Ziel sehen, aber noch keinen haben
-            if a["path"] and not a["root_exists"]:
-                svc = next(s for s in services.all_() if s["id"] == a["id"])
-                try:
-                    services.send_json(svc, "POST", "/api/v3/rootfolder", {"path": a["path"]})
-                    log.info("%s: Stammordner %s angelegt", svc.get("name"), a["path"])
-                except RuntimeError as e:
-                    log.warning("%s: Stammordner %s nicht angelegt: %s", svc.get("name"), a["path"], e)
-        for entry in todo:
-            if _job.get("cancel"):
-                break
-            with _lock:
-                _job["current"] = entry["title"]
+        if chk.get("create_target"):
+            _mark(pre, "mkdir", "run")
             try:
-                move_unit(entry["_u"], chk["target"], arr_paths)
+                os.makedirs(chk["target"], exist_ok=True)
+                _mark(pre, "mkdir", "ok")
+            except OSError as e:
+                _mark(pre, "mkdir", "err", str(e))
                 with _lock:
+                    _job["errors"] += [{"title": entry["title"], "error": f"Zielordner nicht angelegt: {e}"} for entry in todo]
+                return
+        for i, entry in enumerate(todo):
+            item = _job["items"][i]
+            if _job.get("cancel"):
+                with _lock:
+                    item["state"] = "skip"
+                continue
+            with _lock:
+                _job["current"], _job["index"], item["state"] = entry["title"], i, "run"
+            step = lambda key, state, error=None, detail=None, it=item: _mark(it["steps"], key, state, error, detail)  # noqa: E731
+            try:
+                move_unit(entry["_u"], chk["target"], arr_paths, skip, step, verify)
+                with _lock:
+                    item["state"] = "ok"
                     _job["done"].append({"title": entry["title"], "dest": entry["dest"]})
             except _Cancelled:
                 with _lock:
+                    item.update(state="err", error="abgebrochen – Original unverändert")
                     _job["errors"].append({"title": entry["title"], "error": "abgebrochen – Original unverändert"})
-                break
+                _fail_running(item)
             except Exception as e:  # noqa: BLE001
                 log.exception("Verschieben von %s fehlgeschlagen", entry["src"])
                 with _lock:
+                    item.update(state="err", error=str(e))
                     _job["errors"].append({"title": entry["title"], "error": str(e)})
+                _fail_running(item)
         arr.invalidate()
     finally:
         with _lock:
             _job.update(running=False, current=None, finished=time.time())
+            rescan = _job.pop("rescan", False)
+        if rescan:  # the scan stopped for switching over starts again
+            from . import scanner  # noqa: PLC0415
+            scanner.scan_async()
+
+
+def _fail_running(item: dict) -> None:
+    with _lock:
+        for s in item["steps"]:
+            if s["state"] == "run":
+                s["state"] = "err"
 
 
 class _Cancelled(Exception):
@@ -589,6 +936,9 @@ class _Cancelled(Exception):
 def _progress(n: int) -> None:
     with _lock:
         _job["copied"] = _job.get("copied", 0) + n
+        i = _job.get("index")
+        if i is not None and _job.get("items"):
+            _job["items"][i]["copied"] += n
         cancelled = _job.get("cancel")
     if cancelled:
         raise _Cancelled()
@@ -608,10 +958,16 @@ def _copy_file(src: str, dst: str) -> None:
         raise RuntimeError(f"Kopie von {os.path.basename(src)} unvollständig")
 
 
+def _no_step(key: str, state: str, error: str | None = None, detail: str | None = None) -> None:
+    pass
 
-def move_unit(u: dict, target: str, arr_paths: dict) -> None:
-    """Copy, check, tell Sonarr/Radarr, switch over, delete the original - see the module text."""
+
+def move_unit(u: dict, target: str, arr_paths: dict, skip: set | None = None, step=_no_step, verify: set | None = None) -> None:
+    """Copy, check, tell Sonarr/Radarr, switch over, delete the original - see the module text.
+    skip: Sonarr/Radarr instances whose path is not to be changed (their titles are no longer monitored instead).
+    step(key, state[, error]): reports the steps of _unit_steps() as they run."""
     from . import scanner  # noqa: PLC0415  (scanner imports a lot)
+    skip, verify = skip or set(), verify or set()
     os.makedirs(target, exist_ok=True)
     tmp = os.path.join(target, f".laterna-move-{secrets.token_hex(4)}")
     if u["mode"] == "dir":
@@ -623,23 +979,38 @@ def move_unit(u: dict, target: str, arr_paths: dict) -> None:
     else:
         pairs = [(f, os.path.join(tmp, os.path.basename(f))) for f in u["files"]]
     os.makedirs(tmp)
+    _tmp_note(tmp, True)
     if u["mode"] == "dir":
         for dp, dn, _fn in os.walk(u["src"]):  # empty folders (e.g. "Extras") too
             for d in dn:
                 os.makedirs(os.path.join(tmp, os.path.relpath(os.path.join(dp, d), u["src"])), exist_ok=True)
     changed: list[tuple[dict, str]] = []  # Sonarr/Radarr entries already pointed to the target, with their old path
     moved: list[tuple[str, str]] = []  # (original, copy at the target) already switched over in Laterna
+    refs = [r for r in u["refs"] if r["rec"]["_svc"]["id"] not in skip]
     try:
+        step("copy", "run")
         for s, d in pairs:
             _copy_file(s, d)
-        for r in u["refs"]:
-            arr_target = arr_paths.get(r["rec"]["_svc"]["id"])
+        step("copy", "ok")
+        for r in refs:
+            sid = r["rec"]["_svc"]["id"]
+            step(f"set:{sid}", "run")
+            arr_target = arr_paths.get(sid)
             if not arr_target:
                 raise RuntimeError(f"{r['rec']['_svc'].get('name')} sieht das Ziel nicht")
             new = arr_target.rstrip("/") + "/" + os.path.relpath(r["new"], target).replace(os.sep, "/")
             changed.append((r, _arr_set_path((r["kind"], r["rec"]), new)))
-        if not scanner._scan_lock.acquire(timeout=1800):
-            raise RuntimeError("Suchlauf läuft zu lange – später erneut versuchen")
+        for sid, _name in _svc_names({"refs": refs}):
+            step(f"set:{sid}", "ok")
+        step("switch", "run")
+        if not scanner._scan_lock.acquire(timeout=3):  # a scan is running: stop it briefly instead of waiting for its end
+            if scanner.cancel_scan():
+                with _lock:
+                    _job["rescan"] = True
+            step("switch", "run", None, "ein Suchlauf läuft – er wird kurz angehalten und danach neu gestartet")
+            if not scanner._scan_lock.acquire(timeout=300):
+                raise RuntimeError("Der Suchlauf hält nicht an – unter „Scannen & Aktualisieren“ abbrechen und erneut verschieben")
+            step("switch", "run")
         try:
             if u["mode"] == "dir":
                 os.rename(tmp, u["dest"])
@@ -657,8 +1028,25 @@ def move_unit(u: dict, target: str, arr_paths: dict) -> None:
                 _ensure_library_folder(lib_id, _library_target(u["src"], target, lib_id, roots))
         finally:
             scanner._scan_lock.release()
+        _tmp_note(tmp, False)
+        step("switch", "ok")
+        # Sonarr/Radarr/… that see the target must find the files there before the original goes - else all back
+        for sid, name in _svc_names({"refs": refs}):
+            if sid not in verify:
+                continue
+            step(f"verify:{sid}", "run")
+            for r in [r for r in refs if r["rec"]["_svc"]["id"] == sid]:
+                new = arr_paths[sid].rstrip("/") + "/" + os.path.relpath(r["new"], target).replace(os.sep, "/")
+                ok, why = _arr_confirm(r["kind"], r["rec"], new)
+                if not ok:
+                    step(f"verify:{sid}", "err", why)
+                    raise RuntimeError(f"{name} {why} – alles zurückgesetzt, das Original bleibt")
+                step(f"verify:{sid}", "run", None, why)
+            step(f"verify:{sid}", "ok", None, why)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
+        if not os.path.exists(tmp):
+            _tmp_note(tmp, False)
         for orig, copy in reversed(moved):  # the original is still complete: Laterna points back to it, the copy goes
             try:
                 _repath(copy, orig)
@@ -674,42 +1062,126 @@ def move_unit(u: dict, target: str, arr_paths: dict) -> None:
         for r, old in changed:
             try:
                 _arr_set_path((r["kind"], r["rec"]), old)
+                _arr_rescan((r["kind"], r["rec"]))  # finds the files at the old place again
             except Exception:  # noqa: BLE001
                 log.exception("Pfad in %s nicht zurückgesetzt", r["rec"]["_svc"].get("name"))
         raise
-    # switched over: now the original can go
+    # switched over: Sonarr/Radarr that keep the old path must not download the titles again
+    for r in u["refs"]:
+        sid = r["rec"]["_svc"]["id"]
+        if sid in skip:
+            step(f"unmon:{sid}", "run")
+            try:
+                _arr_unmonitor((r["kind"], r["rec"]))
+                step(f"unmon:{sid}", "ok")
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s: Überwachung nicht beendet: %s", r["rec"]["_svc"].get("name"), e)
+                step(f"unmon:{sid}", "err", str(e))
+    # now the original can go
+    step("delete", "run")
     try:
         if u["mode"] == "dir":
             shutil.rmtree(u["src"])
         else:
             for f in u["files"]:
                 os.unlink(f)
+        step("delete", "ok")
     except OSError as e:
         log.warning("%s: Original nicht vollständig gelöscht: %s", u["src"], e)
-    for r in u["refs"]:
+        step("delete", "err", f"nicht vollständig gelöscht: {e}")
+    unchecked = [r for r in refs if r["rec"]["_svc"]["id"] not in verify]  # those that could not check: read in anyway
+    for sid, _name in _svc_names({"refs": unchecked}):
+        step(f"rescan:{sid}", "run")
+    for r in unchecked:
         _arr_rescan((r["kind"], r["rec"]))
+    for sid, _name in _svc_names({"refs": unchecked}):
+        step(f"rescan:{sid}", "ok")
     log.info("Verschoben: %s -> %s", u["src"], u["dest"])
 
 
-def _arr_set_path(arr_ref: tuple, new_path: str) -> str:
-    """Set a series'/movie's path in Sonarr/Radarr without letting them move files; returns the old path."""
-    kind, rec = arr_ref
+# what each kind of service calls its titles, how it reads one in again, and what it counts of the files
+ARR_KINDS = {
+    "radarr": {"ep": "movie", "cmd": ("RescanMovie", "movieId"), "count": None},
+    "whisparr": {"ep": "movie", "cmd": ("RescanMovie", "movieId"), "count": None},
+    "sonarr": {"ep": "series", "cmd": ("RescanSeries", "seriesId"), "count": "episodeFileCount"},
+    "lidarr": {"ep": "artist", "cmd": ("RefreshArtist", "artistId"), "count": "trackFileCount"},
+}
+ARR_CONFIRM_WAIT = 180  # seconds a service may take to read a title in again
+
+
+def _api(svc: dict) -> str:
+    return "/api/v1" if svc.get("type") == "lidarr" else "/api/v3"
+
+
+def _arr_record(kind: str, rec: dict) -> tuple[dict, str]:
     svc = rec["_svc"]
-    ep = "series" if kind == "sonarr" else "movie"
-    full = services.get_json(svc, f"/api/v3/{ep}/{rec['id']}")
+    url = f"{_api(svc)}/{ARR_KINDS[kind]['ep']}/{rec['id']}"
+    return services.get_json(svc, url), url
+
+
+def _arr_unmonitor(arr_ref: tuple) -> None:
+    """The title stays in the service with its old path, but is no longer monitored (it would be missing there)."""
+    kind, rec = arr_ref
+    full, url = _arr_record(kind, rec)
+    full["monitored"] = False
+    services.send_json(rec["_svc"], "PUT", f"{url}?moveFiles=false", full)
+
+
+def _arr_set_path(arr_ref: tuple, new_path: str) -> str:
+    """Set a title's path in Sonarr/Radarr/Whisparr/Lidarr without letting them move files; returns the old path."""
+    kind, rec = arr_ref
+    full, url = _arr_record(kind, rec)
     old = full.get("path")
     full["path"] = new_path
-    services.send_json(svc, "PUT", f"/api/v3/{ep}/{rec['id']}?moveFiles=false", full)
+    services.send_json(rec["_svc"], "PUT", f"{url}?moveFiles=false", full)
     return old
+
+
+def _arr_command(kind: str, rec: dict) -> dict | None:
+    name, field = ARR_KINDS[kind]["cmd"]
+    return services.send_json(rec["_svc"], "POST", f"{_api(rec['_svc'])}/command", {"name": name, field: rec["id"]})
 
 
 def _arr_rescan(arr_ref: tuple) -> None:
     kind, rec = arr_ref
-    body = {"name": "RescanSeries", "seriesId": rec["id"]} if kind == "sonarr" else {"name": "RescanMovie", "movieId": rec["id"]}
     try:
-        services.send_json(rec["_svc"], "POST", "/api/v3/command", body)
+        _arr_command(kind, rec)
     except RuntimeError as e:
         log.warning("Neu einlesen in %s nicht angestoßen: %s", rec["_svc"].get("name"), e)
+
+
+def _arr_confirm(kind: str, rec: dict, new_path: str) -> tuple[bool, str]:
+    """Has the service read the title in at its new path and found its files there? (ok, what it found / why not)"""
+    svc = rec["_svc"]
+    try:
+        cmd = _arr_command(kind, rec) or {}
+        end = time.time() + ARR_CONFIRM_WAIT
+        while cmd.get("id") and time.time() < end:
+            st = services.get_json(svc, f"{_api(svc)}/command/{cmd['id']}") or {}
+            if st.get("status") in ("completed", "failed", "aborted", "cancelled", "orphaned"):
+                break
+            time.sleep(2)
+        else:
+            if cmd.get("id"):
+                return False, "liest den Titel nicht rechtzeitig neu ein"
+        full, _url = _arr_record(kind, rec)
+    except Exception as e:  # noqa: BLE001
+        return False, f"antwortet nicht ({e})"
+    if (full.get("path") or "").rstrip("/") != new_path.rstrip("/"):
+        return False, f"führt den Titel unter {full.get('path')} statt {new_path}"
+    key = ARR_KINDS[kind]["count"]
+    if key is None:  # a film: its one file
+        if not full.get("hasFile"):
+            return False, "findet die Datei am neuen Ort nicht"
+        p = (full.get("movieFile") or {}).get("path")
+        if p and not p.startswith(new_path.rstrip("/") + "/"):
+            return False, f"führt die Datei noch unter {p}"
+        return True, "Datei gefunden"
+    before = (rec.get("statistics") or {}).get(key) or 0
+    now = (full.get("statistics") or {}).get(key) or 0
+    if now < before:
+        return False, f"findet am neuen Ort nur {now} von {before} Dateien"
+    return True, f"{now} Dateien gefunden"
 
 
 def _repath(old: str, new: str) -> None:

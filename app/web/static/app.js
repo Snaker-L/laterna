@@ -2056,6 +2056,7 @@ function initTopbar() {
   };
   document.addEventListener("keydown", e => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.querySelector(".modal")) return;  // a window is open: letters belong to it, they must not leave the page (e = Einstellungen)
     if (e.key === "/" || e.key === "s") { const q = $(".searchform input"); if (q) { e.preventDefault(); q.focus(); } }
     else if (e.key === "?") showShortcuts();
     else if (e.key === "h") location.href = "/";
@@ -2780,6 +2781,6 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
   if (!window.LaternaScreensaver || window.top !== window || /^\/play\//.test(location.pathname) || !window.LATERNA || !LATERNA.user) return;
   LaternaScreensaver.init({
     fetchMinutes: cb => api("/screensaver").then(r => cb(r.minutes)).catch(() => {}),
-    busy: () => !!document.querySelector(".playerframe") || [...document.querySelectorAll("video,audio")].some(m => !m.paused && !m.ended),
+    busy: () => !!document.querySelector(".playerframe, .mvprogmodal, .mvwait") || [...document.querySelectorAll("video,audio")].some(m => !m.paused && !m.ended),
   });
 })();

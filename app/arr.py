@@ -70,6 +70,7 @@ def _maps() -> dict:
             _cache["movie_col_tmdb"] = {int(r["tmdbId"]): r["collection"] for r in movies.values()
                                         if r.get("tmdbId") and (r.get("collection") or {}).get("tmdbId")}
             _cache["whisparr"] = _by_folder("whisparr", "/api/v3/movie")
+            _cache["artists"] = _by_folder("lidarr", "/api/v1/artist")  # for moving music (mover.py)
             _cache["at"] = time.time()
         return _cache
 

@@ -1119,6 +1119,38 @@
     await SECTIONS.dienste(el, st);
   };
 
+  // ---- search the LAN for Sonarr & co. and list what answers; pick(f) takes one ({type, label, title, url})
+  //      known(f): already entered (also those saved since the search)
+  const discoverServices = (el, {type, pick, known = f => f.known, label = "Dienste", close = null}) => {
+    let res = null, busy = false;
+    const draw = () => {
+      if (busy) { el.innerHTML = `<p class="hint"><span class="spin"></span> Suche im Netzwerk nach ${esc(label)}… (dauert bis zu einer halben Minute)</p>`; return; }
+      if (!res) { el.innerHTML = ""; return; }
+      const rows = res.found.map((f, i) => `<tr><td><b>${esc(f.title)}</b>${f.title !== f.label ? `<br><span class="muted">${esc(f.label)}</span>` : ""}</td>
+          <td class="muted" style="word-break:break-all">${esc(f.url)}</td>
+          <td style="text-align:right;white-space:nowrap">${known(f) ? `<span class="ok">✓ eingetragen${f.known_name ? ` als ${esc(f.known_name)}` : ""}</span>` : `<button type="button" class="primary dsc_pick" data-i="${i}">Hinzufügen…</button>`}</td></tr>`).join("");
+      el.innerHTML = `<div class="svcfound">
+        ${res.found.length ? `<table class="svctable">${rows}</table>` : `<p class="hint">Im Netzwerk ${res.subnets.length ? "" : "(kein Heimnetz bekannt) "}nichts gefunden${type ? "" : " – Sonarr, Radarr, Lidarr, Whisparr und Listenarr werden an ihren üblichen Ports gesucht"}.</p>`}
+        <p class="hint dsc_nets">${res.subnets.length ? `Durchsucht: ${res.subnets.map(esc).join(", ")}` : ""}${res.error ? ` <span class="bad">${esc(res.error)}</span>` : ""}</p>
+        <div class="row dsc_row"><input class="dsc_net" placeholder="anderes Netz, z. B. 192.168.1.0/24" spellcheck="false"><button type="button" class="dsc_go">Suchen</button>
+          <button type="button" class="dsc_close">Schließen</button></div></div>`;
+      el.querySelectorAll(".dsc_pick").forEach(b => b.onclick = () => pick(res.found[+b.dataset.i]));
+      el.querySelector(".dsc_go").onclick = () => run(el.querySelector(".dsc_net").value.trim());
+      el.querySelector(".dsc_net").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); run(e.target.value.trim()); } };
+      el.querySelector(".dsc_close").onclick = () => { if (close) close(); else { res = null; draw(); } };
+    };
+    const run = async subnet => {
+      busy = true; draw();
+      const q = new URLSearchParams();
+      if (type) q.set("type", type);
+      if (subnet) q.set("subnet", subnet);
+      try { res = await api(`/services/discover?${q}`); } catch (e) { res = {found: [], subnets: subnet ? [subnet] : [], error: e.message}; }
+      busy = false; draw();
+    };
+    run();
+    return {redraw: draw};
+  };
+
   // ---- Dienste: beliebig viele, auch mehrere vom selben Typ (Teil von „Metadaten & Dienste“, auch im Einrichtungs-Assistenten)
   SECTIONS.dienste = async (el, st) => {
     st = st || await api("/settings");
@@ -1128,7 +1160,8 @@
       <p class="hint">Optional: Programme, die deine Medien verwalten. Laterna fragt sie per API ab – Adresse mit Port und den API-Key aus dem Dienst (meist <i>Settings › General › API Key</i>). Mehrere vom selben Typ sind möglich (z. B. ein zweites Sonarr für Anime).</p>
       <div class="svclist"></div>
       <div class="svcedit" hidden></div>
-      <p><button type="button" class="svcadd">+ Dienst hinzufügen</button></p>`;
+      <p class="row"><button type="button" class="svcadd">+ Manuell hinzufügen</button><button type="button" class="svcscan">🔍 Automatisch suchen</button></p>
+`;
     el.appendChild(box);
     const list = $(".svclist", box), edit = $(".svcedit", box);
     const draw = () => {
@@ -1141,7 +1174,7 @@
       list.querySelectorAll("tr[data-id]").forEach(tr => {
         const s = svcs.find(x => x.id === tr.dataset.id), icon = tr.querySelector(".svcicon");
         tr.querySelector(".svctest").onclick = () => runTest({id: s.id, type: s.type}, icon);
-        tr.querySelector(".svcedt").onclick = () => openEdit(s);
+        tr.querySelector(".svcedt").onclick = () => editPopup(s);
         tr.querySelector(".svcdel").onclick = async () => {
           if (!confirm(`${s.name} entfernen?`)) return;
           await api(`/services/${encodeURIComponent(s.id)}`, {method: "DELETE"});
@@ -1157,11 +1190,11 @@
       else { icon.textContent = "✗"; icon.style.color = "var(--danger)"; icon.title = r.error; }
       return r;
     };
-    const openEdit = s => {
-      const isNew = !s;
+    const openEdit = (s, isNew = !s, host = edit, done = null, cancel = null) => {
+      // isNew: also for one found in the network (type, name, address given)
       s = s || {type: "sonarr", name: "", url: ""};
-      edit.hidden = false;
-      edit.innerHTML = `<div style="border:1px solid var(--line,#444);border-radius:8px;padding:.8em 1em;margin:.6em 0">
+      host.hidden = false;
+      host.innerHTML = `<div style="border:1px solid var(--line,#444);border-radius:8px;padding:.8em 1em;margin:.6em 0">
         <h3 class="fhead" style="margin-top:0">${isNew ? "Dienst hinzufügen" : "Dienst bearbeiten"}</h3>
         <div style="display:flex;flex-wrap:wrap;gap:.5em 1em;align-items:flex-end">
           <div class="frow" style="flex:0 1 10em;margin:0"><label for="sv_type">Typ</label><select id="sv_type">${Object.entries(types).map(([k, t]) => `<option value="${k}" ${k === s.type ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
@@ -1172,25 +1205,46 @@
         <p class="hint sv_use" style="margin:.5em 0"></p>
         <p style="display:flex;gap:.5em;align-items:center;margin:.4em 0 0"><button type="button" class="primary sv_save">Speichern</button><button type="button" class="sv_test">Verbindung testen</button><button type="button" class="sv_cancel">Abbrechen</button>
           <span class="sv_icon" style="font-size:1.4em;cursor:default"></span><span class="hint sv_msg"></span></p></div>`;
-      const typeSel = $("#sv_type", edit), urlIn = $("#sv_url", edit), use = $(".sv_use", edit);
+      const typeSel = $("#sv_type", host), urlIn = $("#sv_url", host), use = $(".sv_use", host);
       const syncType = () => { const t = types[typeSel.value] || {}; urlIn.placeholder = `z. B. http://192.168.1.10:${t.port || ""}`; use.textContent = "Laterna nutzt: " + (SERVICE_USE[typeSel.value] || ""); };
       typeSel.onchange = syncType; syncType();
-      const body = () => ({id: isNew ? null : s.id, type: typeSel.value, name: $("#sv_name", edit).value, url: urlIn.value, api_key: $("#sv_key", edit).value});
-      $(".sv_cancel", edit).onclick = () => { edit.hidden = true; edit.innerHTML = ""; };
-      $(".sv_test", edit).onclick = async () => { const r = await runTest(body(), $(".sv_icon", edit)); $(".sv_msg", edit).textContent = r.ok ? "" : r.error; };
-      $(".sv_save", edit).onclick = async () => {
-        const msg = $(".sv_msg", edit);
+      const body = () => ({id: isNew ? null : s.id, type: typeSel.value, name: $("#sv_name", host).value, url: urlIn.value, api_key: $("#sv_key", host).value});
+      $(".sv_cancel", host).onclick = () => { host.hidden = true; host.innerHTML = ""; if (cancel) cancel(); };
+      $(".sv_test", host).onclick = async () => { const r = await runTest(body(), $(".sv_icon", host)); $(".sv_msg", host).textContent = r.ok ? "" : r.error; };
+      $(".sv_save", host).onclick = async () => {
+        const msg = $(".sv_msg", host);
         try {
           const saved = await api("/services", {method: "POST", body: body()});
           const row = {...saved, key_set: true, label: (types[saved.type] || {}).label || saved.type};
           const i = svcs.findIndex(x => x.id === saved.id);
           if (i >= 0) svcs[i] = row; else svcs.push(row);
-          edit.hidden = true; edit.innerHTML = ""; draw();
+          host.hidden = true; host.innerHTML = ""; draw();
+          if (done) done(row);
         } catch (e) { msg.textContent = e.message; msg.className = "hint sv_msg bad"; }
       };
-      edit.scrollIntoView({block: "nearest"});
+      host.scrollIntoView({block: "nearest"});
+      if (isNew && s.url) $("#sv_key", host).focus();  // found in the network: only the API key is missing
     };
-    $(".svcadd", box).onclick = () => openEdit(null);
+    // add by hand / edit: a window of its own as well
+    const editPopup = (s, isNew = !s) => {
+      const w = modal(`<div class="svcedit" hidden></div>`, "mvarrmodal svcmodal");
+      w.onclick = null;
+      openEdit(s, isNew, $(".svcedit", w), () => w.remove(), () => w.remove());
+      const t = $("#sv_name", w); if (t && !s) t.focus();
+    };
+    $(".svcadd", box).onclick = () => editPopup(null);
+    const norm = u => (u || "").replace(/\/+$/, "").toLowerCase();
+    // automatic search: a window of its own; "Hinzufügen…" opens the form right there (only the API key is missing)
+    $(".svcscan", box).onclick = () => {
+      const w = modal(`<h2>Dienste im Netzwerk suchen</h2><div class="svcdisc"></div><div class="svcedit" hidden></div>`, "mvarrmodal svcmodal");
+      w.onclick = null;
+      const form = $(".svcedit", w);
+      const disc = discoverServices($(".svcdisc", w), {
+        known: f => f.known || svcs.some(s => norm(s.url) === norm(f.url)),
+        pick: f => openEdit({type: f.type, name: f.title, url: f.url}, true, form, () => disc.redraw()),
+        close: () => w.remove(),
+      });
+    };
     draw();
   };
 
@@ -1220,6 +1274,7 @@
     const body = $("#mvbody", m);
     const keys = e => {
       if (!document.body.contains(m)) return document.removeEventListener("keydown", keys);
+      if (document.querySelector(".mvarrmodal, .mvprogmodal")) return;  // a window above the dialog has the keys
       if (e.key === "F6") { e.preventDefault(); go(); } else if (e.key === "F7") { e.preventDefault(); newFolder(); }
     };
     document.addEventListener("keydown", keys);
@@ -1228,24 +1283,70 @@
     const gb = n => fmtBytes(n || 0) || "0 B";
     const pane = () => ({place: "", path: "", data: null, sel: new Set(), q: "", err: "", note: "", loading: false});
     const st = {lib: +localStorage.getItem("mvlib") || null, libs: [], places: [], extra: [], sync: localStorage.getItem("mvsync") !== "0", active: 0,
-                check: null, busy: false, panes: [pane(), pane()]};
+                check: null, busy: false, arr: {}, layout: {}, panes: [pane(), pane()]};
     const other = i => st.panes[1 - i];
+    // Escape in a window above the dialog closes only that window (modal() would close the dialog below too)
+    const escOnlyTop = w => {
+      const h = e => {
+        if (!document.body.contains(w)) return document.removeEventListener("keydown", h, true);
+        if (e.key === "Escape") { e.stopImmediatePropagation(); w.remove(); document.removeEventListener("keydown", h, true); }
+      };
+      document.addEventListener("keydown", h, true);
+    };
 
+    // ---- progress: a window of its own above the dialog - per entry the steps (copy with %, Sonarr/Radarr, switch over, delete)
+    let progM = null, progDone = false;
+    const stepLi = (x, extra = "") => {
+      const cls = {ok: "ok", run: "now", err: "bad"}[x.state] || "todo";
+      const ico = {ok: "✓", run: `<span class="spin"></span>`, err: "✕"}[x.state] || "○";
+      return `<li class="${cls}">${ico} <span>${esc(x.label)}${extra}${x.detail && !x.error ? ` <span class="muted">– ${esc(x.detail)}</span>` : ""}${x.error ? ` <span class="bad">– ${esc(x.error)}</span>` : ""}</span></li>`;
+    };
     const progress = async () => {
-      const s = await api("/move/status");
-      const pct = s.total ? Math.min(100, s.copied / s.total * 100) : 0;
-      body.innerHTML = `<p>${s.running ? `Verschiebe ${s.done.length + 1} von ${s.count}${s.current ? `: <b>${esc(s.current)}</b>` : ""}` : `Fertig: ${s.done.length} von ${s.count} verschoben`} nach <code>${esc(s.target)}</code></p>
-        <div class="mvbar"><i style="width:${pct.toFixed(1)}%"></i></div><p class="hint">${gb(s.copied)} von ${gb(s.total)}</p>
-        ${s.errors.length ? `<div class="bad">${s.errors.map(e => `${esc(e.title)}: ${esc(e.error)}`).join("<br>")}</div>` : ""}
-        ${s.done.length ? `<details><summary>${s.done.length} verschoben</summary><p class="hint">${s.done.map(d => esc(d.title)).join("<br>")}</p></details>` : ""}
-        <div class="row" style="margin-top:1em">${s.running ? `<button id="mvcancel">Abbrechen</button>` : `<button class="primary" id="mvagain">Weiter verschieben</button><button id="mvclose">Schließen</button>`}</div>
+      if (!progM || !document.body.contains(progM)) {
+        progDone = false;
+        progM = modal(`<h2>Medien verschieben</h2><div id="mvprog"><p class="muted"><span class="spin"></span> Wird gestartet…</p></div>`, "mvprogmodal");
+        progM.onclick = null;  // a click beside it must not close it by accident
+        escOnlyTop(progM);
+      }
+      let s;
+      try { s = await api("/move/status"); } catch (e) { if (document.body.contains(progM)) setTimeout(progress, 2000); return; }
+      const box = $("#mvprog", progM);
+      if (!box || !s.items) return;
+      const pct = s.total ? Math.min(100, s.copied / s.total * 100) : (s.running ? 0 : 100);
+      const okN = s.items.filter(x => x.state === "ok").length;
+      const head = s.running ? `${s.index != null ? `Eintrag ${s.index + 1} von ${s.count}` : "Vorbereiten"} nach <code>${esc(s.target)}</code>`
+        : `Fertig: ${okN} von ${s.count} verschoben nach <code>${esc(s.target)}</code>`;
+      const itemHtml = x => {
+        const ip = x.size ? Math.min(100, x.copied / x.size * 100) : (x.state === "ok" ? 100 : 0);
+        const ico = {ok: "✓", run: `<span class="spin"></span>`, err: "✕", skip: "–"}[x.state] || "○";
+        const expand = x.state === "run" || x.state === "err";
+        return `<details class="mvitem ${x.state}" ${expand ? "open" : ""}><summary><span class="mvico">${ico}</span><b>${esc(x.title)}</b><span class="muted">${x.state === "skip" ? "nicht verschoben" : `${ip.toFixed(0)} % · ${gb(x.size)}`}</span></summary>
+          ${x.state === "run" ? `<div class="mvbar small"><i style="width:${ip.toFixed(1)}%"></i></div>` : ""}
+          <ol class="opsteps">${x.steps.map(t => stepLi(t, t.key === "copy" && t.state === "run" ? ` – ${ip.toFixed(0)} % (${gb(x.copied)} von ${gb(x.size)})` : "")).join("")}</ol>
+          ${x.error ? `<p class="bad">${esc(x.error)}</p>` : ""}</details>`;
+      };
+      const skipped = s.errors.filter(e => !s.items.some(x => x.title === e.title));
+      box.innerHTML = `<p>${head}</p>
+        <div class="mvbar"><i style="width:${pct.toFixed(1)}%"></i></div><p class="hint">${pct.toFixed(0)} % · ${gb(s.copied)} von ${gb(s.total)}</p>
+        ${s.pre && s.pre.length ? `<ol class="opsteps">${s.pre.map(x => stepLi(x)).join("")}</ol>` : ""}
+        <div class="mvitems">${s.items.map(itemHtml).join("")}</div>
+        ${skipped.length ? `<p class="bad">Übersprungen:</p><p class="hint">${skipped.map(e => `${esc(e.title)}: ${esc(e.error)}`).join("<br>")}</p>` : ""}
+        <div class="row" style="margin-top:1em">${s.running ? `<button id="mvcancel">Abbrechen</button><button id="mvhide">Im Hintergrund weiter</button>` : `<button class="primary" id="mvpok">Fertig</button><button id="mvmore" title="Schließt nur dieses Fenster – im Dialog kannst du gleich den nächsten Ordner verschieben">Weitere verschieben</button>`}</div>
         ${s.running ? `<p class="hint">Der Eintrag, der gerade kopiert wird, bleibt beim Abbrechen am alten Ort. Das Fenster darf geschlossen werden – das Verschieben läuft weiter.</p>` : ""}`;
       if (s.running) {
-        $("#mvcancel", body).onclick = async () => { await api("/move/cancel", {method: "POST"}); };
-        if (document.body.contains(m)) setTimeout(progress, 1000);
+        $("#mvcancel", box).onclick = async e => { e.target.disabled = true; e.target.textContent = "Wird abgebrochen…"; await api("/move/cancel", {method: "POST"}); };
+        $("#mvhide", box).onclick = () => progM.remove();
+        setTimeout(() => { if (document.body.contains(progM)) progress(); }, 800);
       } else {
-        $("#mvagain", body).onclick = () => { st.check = null; if (!st.libs.length) return loadPlaces(); st.panes.forEach(p => p.sel.clear()); layout(); st.panes.forEach((p, i) => p.path && open(i, p.path)); };
-        $("#mvclose", body).onclick = close;
+        localStorage.setItem("mvseen", String(s.finished));  // shown once when the dialog opens again
+        $("#mvpok", box).onclick = () => { progM.remove(); close(); };  // done: the move dialog closes as well
+        $("#mvmore", box).onclick = () => progM.remove();
+        if (!progDone) {  // the panes show the new state
+          progDone = true;
+          st.check = null;
+          if (!st.libs.length) loadPlaces();
+          else { st.panes.forEach(p => p.sel.clear()); st.panes.forEach((p, i) => p.path && open(i, p.path)); foot(); }
+        }
       }
     };
 
@@ -1390,44 +1491,265 @@
       if (!b) return;
       const arrow = st.active === 0 ? "→" : "←";
       const size = p.data ? p.data.entries.filter(e => p.sel.has(e.path)).reduce((a, e) => a + (e.size || 0), 0) : 0;
-      sum.textContent = p.sel.size ? `${p.sel.size} markiert${size ? " · ca. " + gb(size) : ""} → ${o.path || "?"}` : "Links oder rechts Ordner bzw. Dateien markieren – sie wandern in den Ordner der anderen Seite.";
-      const ok = st.check && st.check.ok;
-      b.innerHTML = st.busy ? "Prüfe… (Sonarr/Radarr werden gefragt)" : ok ? `${st.check.units.filter(u => !u.problem).length} verschieben ${arrow} (${gb(st.check.total)})`
+      sum.textContent = p.sel.size ? `${p.sel.size} markiert${size ? " · ca. " + gb(size) : ""} → ${o.data ? tgtOf(o) : o.path || "?"}${st.check && st.check.create_target ? " (Ordner wird angelegt)" : ""}` : "Links oder rechts Ordner bzw. Dateien markieren – sie wandern in den Ordner der anderen Seite.";
+      const ok = st.check && st.check.ok && !layoutPending();
+      b.innerHTML = st.busy ? "Prüfe…" : ok ? `${st.check.units.filter(u => !u.problem).length} verschieben ${arrow} (${gb(st.check.total)})`
         : st.active === 0 ? `Verschieben → <kbd>F6</kbd>` : `<kbd>F6</kbd> ← Verschieben`;
       b.disabled = st.busy || !p.sel.size || !o.data;
-      chk.innerHTML = checkHtml();
+      if (chk) chk.innerHTML = "";  // the result of the check is shown in a window of its own (confirmDialog)
     };
 
-    const checkHtml = () => {
+    // ---- Sonarr/Radarr: what happens with them is asked in a window of its own (opens by itself when a decision is due)
+    const TYPE_LABEL = {radarr: "Radarr", sonarr: "Sonarr", lidarr: "Lidarr", whisparr: "Whisparr"};
+    const TYPE_PORT = {radarr: 7878, sonarr: 8989, lidarr: 8686, whisparr: 6969};
+    const TYPE_WHAT = {radarr: "Filme", sonarr: "Serien", lidarr: "Künstler", whisparr: "Titel"};
+    const arrLine = a => a.mode === "skip" ? `<p class="hint">${esc(a.name)}: Pfad wird nicht eingetragen (Titel dort nicht mehr überwacht)</p>`
+      : a.mode === "path" ? `<p class="${a.verified ? "ok" : "hint"}">${a.verified ? "✓" : "⚠"} ${esc(a.name)}: <code>${esc(a.path)}</code> wird eingetragen${a.verified ? "" : ` – ${esc(a.name)} sieht den Ordner derzeit nicht`}</p>`
+      : a.path ? `<p class="ok">✓ ${esc(a.name)} sieht das Ziel als <code>${esc(a.path)}</code> – Pfad wird eingetragen</p>`
+      : `<p class="bad">✕ ${esc(a.error || `${a.name} sieht das Ziel nicht`)}</p>`;
+    const arrBlock = a => {
+      const what = {sonarr: "Serien", lidarr: "Künstler"}[a.type] || "Filme", one = {sonarr: "die Serie", lidarr: "den Künstler"}[a.type] || "den Film";
+      const name = esc(a.name), radio = (v, on) => `<input type="radio" name="mvarr_${esc(a.id)}" value="${v}" ${on ? "checked" : ""}>`;
+      const skipCard = on => `<label class="mvcard">${radio("skip", on)}<span><b>Nicht eintragen</b>
+          <small>${name} behält den alten Pfad. Damit ${name} ${a.titles && a.titles.length === 1 ? one : `die ${what}`} nicht neu herunterlädt, wird ${a.titles && a.titles.length === 1 && a.type !== "sonarr" ? "er" : "sie"} dort nicht mehr überwacht.</small></span></label>`;
+      if (a.mode === "auto" && a.path) {
+        return `<div class="mvask" data-svc="${esc(a.id)}" data-type="${esc(a.type || "")}">
+          <label class="mvcard">${radio("auto", true)}<span><b>Neuen Pfad in ${name} eintragen</b>
+            <small>${name} sieht das Ziel als <code>${esc(a.path)}</code>.</small></span></label>
+          ${skipCard(false)}</div>`;
+      }
+      const cur = st.arr[a.id] || {};
+      const pathVal = cur.path || (a.mode === "path" ? a.path : "") || a.suggest || "";
+      const titles = (a.titles || []).length ? `<p class="mvtitles">${a.titles.length === 1 ? "Betrifft" : `Betrifft ${a.titles.length} ${what}`}: ${a.titles.map(t => `<b>${esc(t)}</b>`).join(", ")}</p>` : "";
+      const why = a.mode !== "auto" ? "" : a.key_problem ? `<p class="mvwhy bad">${esc(a.error)}</p>`
+        : a.error ? `<p class="mvwhy bad">${esc(a.error)}</p>`
+        : `<p class="mvwhy">${name} kann den Zielordner nicht sehen – er ist im ${name}-Container nicht eingebunden. Darum findet Laterna den Pfad dort nicht selbst.</p>`;
+      return `<div class="mvask" data-svc="${esc(a.id)}" data-type="${esc(a.type || "")}">${titles}${why}
+        <label class="mvcard">${radio("path", a.mode !== "skip")}<span><b>Pfad in ${name} eintragen</b>
+          <small>So heißt der Zielordner im ${name}-Container${a.suggest && pathVal === a.suggest ? ` – Vorschlag, abgeleitet von den Pfaden, die ${name} schon kennt` : ""}:</small>
+          <input class="mvarrpath" value="${esc(pathVal)}" placeholder="z. B. /data/archiv/Filme" spellcheck="false">
+          ${a.mode === "path" && !a.verified ? `<small class="warn">⚠ ${name} sieht diesen Ordner derzeit nicht. Der Pfad wird trotzdem eingetragen – ${name} findet die ${what}, sobald das NAS dort eingebunden ist.</small>` : ""}</span></label>
+        ${skipCard(a.mode === "skip")}
+        ${a.mode === "auto" && !a.key_problem && !a.error ? `<details class="mvtip"><summary>Besser: Ziel in ${name} einbinden</summary><p class="hint">Im ${name}-Container das NAS als weiteres Volume einbinden (z. B. <code>${esc(pathVal || "/data/archiv")}</code>) und ${name} neu starten. Dann findet Laterna den Pfad beim nächsten Prüfen selbst.</p></details>` : ""}
+        ${a.key_problem || a.error ? `<div class="row"><button class="mvsvckey">${a.key_problem ? "API-Key eintragen…" : "Adresse/API-Key ändern…"}</button>${a.key_problem ? "" : `<button class="mvsvcscan">🔍 Im Netzwerk suchen</button>`}</div><div class="mvsvcdisc"></div>` : ""}
+        <div class="mvsvcform"></div></div>`;
+    };
+    const missingBlock = t => `<div class="mvask" data-add="${t}"><p>${TYPE_LABEL[t]} ist in Laterna nicht eingetragen. Verwaltet ${TYPE_LABEL[t]} diese ${TYPE_WHAT[t]}, kann Laterna dort den neuen Pfad nicht eintragen. Laterna sucht ${TYPE_LABEL[t]} im Netzwerk:</p><div class="mvsvcdisc"></div>
+      <div class="row"><button class="mvsvcadd">Adresse von Hand eintragen…</button></div><div class="mvsvcform"></div></div>`;
+
+    // ---- the target is not a root folder in Sonarr/Radarr/Lidarr: Laterna does not add one, it says that it belongs there
+    const rootBlock = a => {
+      const name = esc(a.name), where = "Settings › Media Management › Root Folders";
+      const mount = a.verified ? "" : ` ${name} sieht den Ordner derzeit nicht – dafür zuerst das NAS im ${name}-Container als Volume einbinden (Container neu erstellen), sonst nimmt ${name} ihn nicht an.`;
+      return `<p class="mvroothint">ℹ <code>${esc(a.path)}</code> ist in ${name} kein Stammverzeichnis. Lege es dort an (${where}), sonst warnt ${name} bei diesen Titeln.${mount}</p>`;
+    };
+
+    const recheck = () => { st.check = null; go(); };
+
+    // ---- the check: a waiting window (Sonarr/Radarr may take up to a minute) with a bar and "Abbrechen"
+    const runCheck = (paths, target) => new Promise(resolve => {
+      const ctl = new AbortController(), t0 = Date.now(), cid = Math.random().toString(36).slice(2);
+      let w = null, done = false, poll = null, tick = null;
+      const draw = steps => {
+        if (!w) return;
+        const li = x => {
+          const cls = {ok: "ok", run: "now", err: "bad"}[x.state] || "todo", ico = {ok: "✓", run: `<span class="spin"></span>`, err: "✕"}[x.state] || "○";
+          return `<li class="${cls}">${ico} <span>${esc(x.label)}${x.detail ? ` <span class="${x.state === "err" ? "bad" : "muted"}">– ${esc(x.detail)}</span>` : ""}</span></li>`;
+        };
+        $("#mvwsteps", w).innerHTML = steps.length ? steps.map(li).join("") : `<li class="now"><span class="spin"></span> Wird gestartet…</li>`;
+      };
+      const open = () => {
+        if (done) return;
+        w = modal(`<h2>Wird geprüft…</h2><ol class="opsteps" id="mvwsteps"></ol>
+          <div class="mvbar mvbusy"><i></i></div><p class="hint" id="mvwt"></p>
+          <div class="row mvarrbtns"><button id="mvwx">Abbrechen</button></div>`, "mvarrmodal mvwait");
+        w.onclick = null; escOnlyTop(w);
+        draw([]);
+        $("#mvwx", w).onclick = () => { ctl.abort(); finish(null); };
+        new MutationObserver((_, ob) => { if (!document.body.contains(w)) { ob.disconnect(); if (!done) { ctl.abort(); finish(null); } } }).observe(document.body, {childList: true});
+        tick = setInterval(() => { const el = w && $("#mvwt", w); if (el) el.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+        const step = async () => {
+          if (done) return;
+          try { draw((await api(`/move/check/progress?id=${cid}`)).steps); } catch (e) { /* next round */ }
+          if (!done) poll = setTimeout(step, 500);
+        };
+        step();
+      };
+      const finish = v => { if (done) return; done = true; clearInterval(tick); clearTimeout(poll); clearTimeout(later); if (w) w.remove(); resolve(v); };
+      const later = setTimeout(open, 350);  // a quick check (answers known from before) needs no window
+      api("/move/check", {method: "POST", body: {paths, target, arr: st.arr, check_id: cid}, signal: ctl.signal})
+        .then(finish, e => { if (!done) { finish(null); if (e.name !== "AbortError") alert(e.message); } });
+    });
+
+    // ---- the result: a window of its own - what happens, what is skipped, and the button that starts it
+    const confirmDialog = (paths, target) => {
       const c = st.check;
-      if (!c) return "";
-      const bad = c.units.filter(u => u.problem);
-      return `<div class="mvcheck">${c.problems.map(p => `<p class="bad">✕ ${esc(p)}</p>`).join("")}
-        ${c.arr.map(a => `<p class="${a.path ? "ok" : "bad"}">${a.path ? "✓" : "✕"} ${esc(a.name)}: ${a.path ? `sieht das Ziel als <code>${esc(a.path)}</code>${a.root_exists ? "" : " – Stammordner wird angelegt"}` : esc(a.error || "sieht das Ziel nicht")}</p>`).join("")}
-        ${c.warnings.map(w => `<p class="hint">⚠ ${esc(w)}</p>`).join("")}
-        ${bad.length ? `<p class="bad">Wird übersprungen:</p><p class="hint">${bad.map(u => `${esc(u.title)}: ${esc(u.problem)}`).join("<br>")}</p>` : ""}
-        ${c.ok ? `<p class="ok">✓ Bereit: ${c.units.length - bad.length} Einträge, ${gb(c.total)} nach <code>${esc(c.target)}</code>${c.free != null ? `, ${gb(c.free)} frei` : ""}</p>` : ""}</div>`;
+      const bad = c.units.filter(u => u.problem), n = c.units.length - bad.length;
+      const asks = c.arr.length;  // not connected ones have their own button ("… suchen & verbinden")
+      const d = modal(`<h2>${c.ok ? "Verschieben?" : "Verschieben nicht möglich"}</h2>
+        ${c.ok ? `<p class="mvsum1"><b>${n} ${n === 1 ? "Eintrag" : "Einträge"}</b> · ${gb(c.total)} → <code>${esc(c.target)}</code>${c.free != null ? ` <span class="muted">(${gb(c.free)} frei)</span>` : ""}</p>` : ""}
+        ${c.problems.map(p => `<p class="bad">✕ ${esc(p)}</p>`).join("")}
+        <div class="mvconf">
+          ${c.create_target ? `<p>📁 Der Ordner <code>${esc(c.target)}</code> wird angelegt</p>` : ""}
+          ${c.arr.map(arrLine).join("")}
+          ${c.arr.filter(a => a.root_hint).map(rootBlock).join("")}
+          ${(c.arr_missing || []).map(t => `<p class="mvmiss"><span class="hint">ℹ ${TYPE_LABEL[t]} ist nicht verbunden – Pfade dort werden nicht nachgezogen</span> <button class="cfmiss">🔍 ${TYPE_LABEL[t]} suchen &amp; verbinden…</button></p>`).join("")}
+          ${c.warnings.filter(w => !c.arr.some(a => w.startsWith(a.name)) && !w.startsWith("Den Ordner ")).map(w => `<p class="hint">⚠ ${esc(w)}</p>`).join("")}
+          ${bad.length ? `<p class="bad">Wird übersprungen:</p><p class="hint">${bad.map(u => `${esc(u.title)}: ${esc(u.problem)}`).join("<br>")}</p>` : ""}
+        </div>
+        ${c.ok ? `<p class="hint">Die Originale werden erst gelöscht, wenn die Kopie vollständig ist.</p>` : ""}
+        <div class="row mvarrbtns">${asks ? `<button id="cfarr" style="margin-right:auto">${esc(c.arr.map(a => a.name).join(" / "))} ändern…</button>` : ""}
+          ${c.ok ? `<button class="primary" id="cfok">${n} verschieben (${gb(c.total)})</button><button id="cfx">Abbrechen</button>` : `<button class="primary" id="cfx">Schließen</button>`}</div>`, "mvarrmodal");
+      d.onclick = null; escOnlyTop(d);
+      $("#cfx", d).onclick = () => d.remove();
+      const ar = $("#cfarr", d); if (ar) ar.onclick = () => { d.remove(); arrDialog(); };
+      d.querySelectorAll(".cfmiss").forEach(b => b.onclick = () => { d.remove(); arrDialog(); });
+      const ok = $("#cfok", d);
+      if (ok) {
+        ok.focus();
+        ok.onclick = async () => {
+          // the progress window comes at once; until the server has started, it shows a running bar
+          d.remove();
+          progDone = false;
+          progM = modal(`<h2>Medien verschieben</h2><div id="mvprog"><ol class="opsteps"><li class="now"><span class="spin"></span> Wird gestartet…</li></ol>
+            <div class="mvbar mvbusy"><i></i></div></div>`, "mvprogmodal");
+          progM.onclick = null; escOnlyTop(progM);
+          try { await api("/move/start", {method: "POST", body: {paths, target, arr: st.arr}}); progress(); }
+          catch (e) { progM.remove(); alert(e.message); st.check = null; foot(); }
+        };
+      }
     };
 
+    const arrDialog = () => {
+      const c = st.check;
+      if (!c) return;
+      const names = [...c.arr.map(a => a.name), ...(c.arr_missing || []).map(t => TYPE_LABEL[t])];
+      const d = modal(`<h2>${esc(names.join(" / ") || "Dienste")}: neuen Pfad eintragen?</h2>
+        <p class="mvdest">Laterna verschiebt nach <code>${esc(c.target)}</code></p>
+        ${c.arr.map(arrBlock).join("")}${(c.arr_missing || []).map(missingBlock).join("")}
+        <div class="row mvarrbtns"><button class="primary" id="arrok">Weiter</button><button id="arrx">Abbrechen</button></div>`, "mvarrmodal");
+      d.onclick = null; escOnlyTop(d);
+      d.querySelectorAll(".mvask[data-svc]").forEach(box => {
+        const pin = box.querySelector(".mvarrpath");
+        if (pin) {
+          pin.onfocus = () => { const r = box.querySelector('input[value="path"]'); if (r) r.checked = true; };
+          pin.onkeydown = e => { if (e.key === "Enter") $("#arrok", d).click(); };
+        }
+        const key = box.querySelector(".mvsvckey");
+        if (key) key.onclick = () => svcForm(box.querySelector(".mvsvcform"), {id: box.dataset.svc, type: box.dataset.type}, d);
+        const scan = box.querySelector(".mvsvcscan");
+        if (scan) scan.onclick = () => discoverServices(box.querySelector(".mvsvcdisc"), {type: box.dataset.type, label: TYPE_LABEL[box.dataset.type] || "Dienst",
+          pick: f => svcForm(box.querySelector(".mvsvcform"), {id: box.dataset.svc, type: f.type, url: f.url}, d)});
+      });
+      d.querySelectorAll(".mvask[data-add]").forEach(box => {
+        box.querySelector(".mvsvcadd").onclick = () => svcForm(box.querySelector(".mvsvcform"), {type: box.dataset.add}, d);
+        discoverServices(box.querySelector(".mvsvcdisc"), {type: box.dataset.add, label: TYPE_LABEL[box.dataset.add],
+          pick: f => svcForm(box.querySelector(".mvsvcform"), {type: f.type, url: f.url, name: f.title}, d)});
+      });
+      $("#arrx", d).onclick = () => d.remove();
+      $("#arrok", d).onclick = () => {
+        const next = {...st.arr};
+        for (const box of d.querySelectorAll(".mvask[data-svc]")) {
+          const id = box.dataset.svc;
+          const mode = (box.querySelector(`input[name="mvarr_${CSS.escape(id)}"]:checked`) || {}).value;
+          if (mode === "path") {
+            const pin = box.querySelector(".mvarrpath"), path = pin.value.trim();
+            if (!path) { pin.focus(); pin.classList.add("bad"); return; }
+            next[id] = {mode, path};
+          } else if (mode === "skip") next[id] = {mode};
+          else delete next[id];
+        }
+        st.arr = next; d.remove(); recheck();
+      };
+      const first = d.querySelector(".mvarrpath");
+      if (first && !first.value) first.focus();
+    };
+
+    // Sonarr/Radarr right here: address + API key, saved like under Einstellungen › Dienste (and listed there)
+    const svcForm = async (el, {id, type, url, name}, dlg) => {
+      let cur = null;
+      if (id) { try { cur = ((await api("/services")).services || []).find(x => x.id === id) || null; } catch (e) { /* new entry then */ } }
+      const label = TYPE_LABEL[type] || type;
+      const port = TYPE_PORT[type] || 8989;
+      el.innerHTML = `<div class="mvsvc"><div class="frow"><label>Adresse von ${esc(label)}</label><input class="sv_url" value="${esc(url || (cur ? cur.url : ""))}" placeholder="z. B. http://192.168.1.10:${port}" spellcheck="false"></div>
+        <div class="frow"><label>API-Key</label><input class="sv_key secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="${cur && cur.key_set ? "gespeichert – leer lassen = unverändert" : `aus ${esc(label)}: Settings › General › API Key`}"></div>
+        <div class="row"><button class="primary sv_save">Speichern &amp; erneut prüfen</button><button class="sv_test">Verbindung testen</button><button class="sv_cancel">Abbrechen</button><span class="hint sv_msg"></span></div>
+        <p class="hint">Wird unter Einstellungen › Metadaten &amp; Dienste › Dienste gespeichert und ist dort sichtbar.</p></div>`;
+      const msg = $(".sv_msg", el);
+      const data = () => ({id: cur ? cur.id : null, type, name: cur ? cur.name : (name || label), url: $(".sv_url", el).value.trim(), api_key: $(".sv_key", el).value.trim()});
+      $(".sv_cancel", el).onclick = () => { el.innerHTML = ""; };
+      $(".sv_test", el).onclick = async () => {
+        msg.className = "hint sv_msg"; msg.textContent = "prüfe…";
+        let r; try { r = await api("/services/test", {method: "POST", body: data()}); } catch (e) { r = {ok: false, error: e.message}; }
+        msg.className = "sv_msg " + (r.ok ? "ok" : "bad");
+        msg.textContent = r.ok ? `✓ Verbindung klappt${r.version ? ` (Version ${r.version})` : ""}` : `✕ ${r.error}`;
+      };
+      $(".sv_save", el).onclick = async () => {
+        try { await api("/services", {method: "POST", body: data()}); }
+        catch (e) { msg.className = "sv_msg bad"; msg.textContent = e.message; return; }
+        if (dlg) dlg.remove();
+        recheck();
+      };
+      $(url ? ".sv_key" : ".sv_url", el).focus();  // found in the network: only the API key is missing
+    };
+
+    // ---- same layout as on the source: from <nas>/Filme/X into <archiv> -> asks whether <archiv>/Filme is meant (created if missing)
+    const tgtOf = o => st.layout[o.data.path] || o.data.path;
+    const layoutPending = () => { const c = st.check, o = other(st.active); return !!(c && c.layout && o.data && !(o.data.path in st.layout)); };
+    const layoutDialog = (hint, from) => {
+      const d = modal(`<h2>Wohin genau?</h2>
+        <p>Auf der Quelle liegen die Einträge im Ordner <code>${esc(hint.rel)}</code>. ${hint.exists ? `Auf dem Ziel gibt es diesen Ordner schon.` : `Auf dem Ziel gibt es diesen Ordner noch nicht.`}</p>
+        <label class="mvchoice"><input type="radio" name="mvlay" value="sug" checked><span>In <code>${esc(hint.target)}</code> verschieben – gleiche Ordnerstruktur${hint.exists ? "" : ` (Ordner „${esc(hint.rel)}“ wird angelegt)`}</span></label>
+        <label class="mvchoice"><input type="radio" name="mvlay" value="here"><span>Direkt in <code>${esc(from)}</code> verschieben</span></label>
+        <label class="mvchoice"><input type="radio" name="mvlay" value="own"><span>Eigenen Ordner anlegen: <code>${esc(from.replace(/\/$/, ""))}/</code><input id="layname" value="${esc(hint.rel)}" spellcheck="false" placeholder="Ordnername, z. B. Filme/Klassiker"></span></label>
+        <p class="bad" id="layerr" hidden></p>
+        <div class="row" style="margin-top:1em"><button class="primary" id="layok">Weiter</button><button id="layx">Abbrechen</button></div>`, "mvarrmodal");
+      d.onclick = null; escOnlyTop(d);
+      const name = $("#layname", d), err = $("#layerr", d);
+      name.onfocus = () => { d.querySelector('input[value="own"]').checked = true; };
+      name.onkeydown = e => { if (e.key === "Enter") $("#layok", d).click(); };
+      $("#layx", d).onclick = () => d.remove();
+      $("#layok", d).onclick = () => {
+        const v = d.querySelector('input[name="mvlay"]:checked').value;
+        let to = v === "sug" ? hint.target : from;
+        if (v === "own") {
+          const parts = name.value.trim().split("/").map(x => x.trim()).filter(Boolean);
+          if (!parts.length || parts.some(x => x === "." || x === ".." || x.startsWith(".") || x.includes("\\"))) {
+            err.textContent = "Bitte einen gültigen Ordnernamen eingeben (ohne „..“, nicht mit Punkt beginnend)."; err.hidden = false; name.focus(); return;
+          }
+          to = from.replace(/\/$/, "") + "/" + parts.join("/");
+        }
+        st.layout[from] = to;
+        d.remove(); recheck();
+      };
+      $("#layok", d).focus();
+    };
+
+    const askedMissing = new Set();  // "not connected" is asked once per dialog, not at every check
     const go = async () => {
       const p = st.panes[st.active], o = other(st.active);
       if (st.busy || !p.sel.size || !o.data) return;
-      const paths = [...p.sel], target = o.data.path;
-      if (!st.check || !st.check.ok) {
-        st.busy = true; foot();
-        try { st.check = await api("/move/check", {method: "POST", body: {paths, target}}); } catch (e) { alert(e.message); }
-        st.busy = false; foot();
-        return;
-      }
-      const n = st.check.units.filter(u => !u.problem).length;
-      if (!confirm(`${n} Einträge nach ${target} verschieben? Die Originale werden nach dem Kopieren gelöscht.`)) return;
-      try { await api("/move/start", {method: "POST", body: {paths, target}}); progress(); } catch (e) { alert(e.message); st.check = null; foot(); }
+      const paths = [...p.sel], target = tgtOf(o);
+      // what was chosen for Sonarr/Radarr/Lidarr (path by hand, skip) belongs to that target only
+      if (st.arrTarget !== target) { st.arr = {}; st.arrTarget = target; }
+      if (st.check && st.check.ok && !layoutPending() && st.check.target === target) return confirmDialog(paths, target);
+      st.busy = true; foot();
+      const c = await runCheck(paths, target);
+      st.busy = false;
+      if (!c) { foot(); return; }  // cancelled
+      st.check = c; foot();
+      const newMissing = (c.arr_missing || []).filter(t => !askedMissing.has(t));
+      newMissing.forEach(t => askedMissing.add(t));
+      if (!c.problems.length && c.layout && !(o.data.path in st.layout)) return layoutDialog(c.layout, o.data.path);
+      if (!c.problems.length && (c.arr.some(a => a.ask) || newMissing.length)) return arrDialog();
+      confirmDialog(paths, target);
     };
 
     let s = {};
     try { s = await api("/move/status"); } catch (e) { /* loadPlaces shows the error */ }
-    if (s.running) return progress();  // a move still running (dialog was closed): show its progress
     loadPlaces();
+    // a move still running (dialog was closed), or one that ended since the window was last open (also with an error): show it
+    if (s.running || (s.finished && s.items && localStorage.getItem("mvseen") !== String(s.finished))) progress();
   }
 
   SECTIONS.netzwerk = async el => {

@@ -10,10 +10,15 @@ Was Laterna je Typ damit macht:
   listenarr  Cover, Autor, Beschreibung von Hörbüchern
 
 Die alten Einzel-Einstellungen (sonarr_url/…_api_key usw.) werden beim ersten Zugriff übernommen."""
+import asyncio
+import ipaddress
 import json
 import logging
+import re
+import socket
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -67,8 +72,9 @@ def _save(items: list[dict]) -> None:
 
 
 def _invalidate() -> None:
-    from . import arr, completeness, lidarr  # noqa: PLC0415
+    from . import arr, completeness, lidarr, mover  # noqa: PLC0415
     arr.invalidate()
+    mover._arr_cache.clear()  # new address or API key: ask again
     completeness.invalidate()
     lidarr._cache["artists"] = None
 
@@ -189,3 +195,135 @@ def test(data: dict) -> dict:
         return {"ok": False, "error": "API-Key falsch" if e.code == 401 else f"HTTP {e.code}"}
     except (urllib.error.URLError, OSError, ValueError) as e:
         return {"ok": False, "error": f"nicht erreichbar ({e})"}
+
+
+# ---------------------------------------------------------------- finding services in the LAN
+
+# besides the default ports: what Docker setups often publish instead (second instance, 4K, Anime)
+EXTRA_PORTS = (8990, 7879, 8687, 6970)
+_APP_RE = re.compile(r"window\.(Sonarr|Radarr|Lidarr|Whisparr|Listenarr)\b|<title>\s*([^<]{1,80}?)\s*</title>", re.IGNORECASE)
+
+
+def _identify(url: str, timeout: float = 4) -> dict | None:
+    """What answers at url? The start/login page of Sonarr & co. names the app (window.Radarr = {…}) and the
+    instance (<title>Radarr 4K</title>). Nothing else is reported - port 5000 is often a NAS web interface."""
+    try:
+        req = urllib.request.Request(url + "/", headers={"User-Agent": "Laterna"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - LAN scan, http only
+            body = r.read(65536).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read(65536).decode("utf-8", "replace")
+        except OSError:
+            return None
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    kind, title = None, ""
+    for m in _APP_RE.finditer(body):
+        if m.group(1) and not kind:
+            kind = m.group(1).lower()
+        elif m.group(2) and not title:
+            title = m.group(2).strip()
+    title = re.sub(r"^(Login|Anmelden|Sign in)\s*[-–|]\s*", "", title, flags=re.IGNORECASE).split(" - ")[0].strip()
+    if not kind:  # no window.X marker: the page title alone must name the app
+        kind = next((t for t in TYPES if t in title.lower()), None)
+    if kind not in TYPES:
+        return None
+    return {"type": kind, "label": TYPES[kind]["label"], "title": title or TYPES[kind]["label"], "url": url}
+
+
+def _hosts_of_services() -> list[str]:
+    out = []
+    for s in all_():
+        h = urllib.parse.urlparse(s.get("url") or "").hostname
+        if h:
+            out.append(h)
+    return out
+
+
+def scan_subnets(client_ip: str | None = None) -> list[str]:
+    """Networks to search: those of the shares and the browser (as the share browser does) and of the
+    services already entered."""
+    from . import shares  # noqa: PLC0415
+    nets = shares.candidate_subnets(client_ip)
+    for h in _hosts_of_services():
+        try:
+            addr = ipaddress.ip_address(socket.gethostbyname(h))
+        except (OSError, ValueError):
+            continue
+        if addr.version == 4 and addr.is_private and not addr.is_loopback:
+            nets.append(str(ipaddress.ip_network(f"{addr}/24", strict=False)))
+    return list(dict.fromkeys(nets))
+
+
+async def discover(subnets: list[str], kind: str | None = None, timeout: float = 0.6) -> list[dict]:
+    """Sonarr, Radarr, Lidarr, Whisparr, Listenarr in the given networks: open default ports (and a few common
+    alternatives, and the ports of the services already entered), then the page that answers there names the app.
+    kind: only that type. Already entered ones carry known=True."""
+    ports = {v["port"] for k, v in TYPES.items() if not kind or k == kind}
+    extra = set(EXTRA_PORTS)  # only on hosts already known (services, shares): a whole network times 9 ports takes long
+    for s in all_():
+        p = urllib.parse.urlparse(s.get("url") or "")
+        if p.port and (not kind or s["type"] == kind):
+            extra.add(p.port)
+    from . import shares  # noqa: PLC0415
+    prio: list[str] = []
+    for h in _hosts_of_services() + shares.known_hosts():
+        try:
+            prio.append(socket.gethostbyname(h))
+        except OSError:
+            pass
+    prio = list(dict.fromkeys(prio))
+    blocks: list[list[str]] = [prio] if prio else []
+    seen = set(prio)
+    for n in subnets:
+        try:
+            net = ipaddress.ip_network(n, strict=False)
+        except ValueError:
+            continue
+        if net.num_addresses > 1024:
+            log.warning("Dienste-Suche: %s zu groß, übersprungen", n)
+            continue
+        # in /24 blocks one after the other: a thousand addresses at once overflow the ARP table of the host,
+        # then even the answers of the hosts that are there get lost
+        for sub in (net.subnets(new_prefix=24) if net.prefixlen < 24 else [net]):
+            hosts = [str(h) for h in sub.hosts() if str(h) not in seen]
+            seen.update(hosts)
+            if hosts:
+                blocks.append(hosts)
+    sem = asyncio.Semaphore(256)
+
+    async def probe(ip: str, port: int, wait: float) -> tuple[str, int] | None:
+        async with sem:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), wait)
+                w.close()
+                return ip, port
+            except (OSError, asyncio.TimeoutError):
+                return None
+    loop = asyncio.get_running_loop()
+    found: list[dict | None] = []
+    for i, hosts in enumerate(blocks):
+        is_prio = bool(prio) and i == 0
+        jobs = [probe(ip, p, 2.0 if is_prio else timeout) for ip in hosts for p in sorted(ports | (extra if is_prio else set()))]
+        open_ = [x for x in await asyncio.gather(*jobs) if x]
+        # ask the pages right away: after the next block the ARP table is full of dead addresses again
+        found += await asyncio.gather(*(loop.run_in_executor(None, _identify, f"http://{ip}:{port}") for ip, port in open_))
+    known: dict[str, dict] = {}
+    for s in all_():  # entered by name or by address: both count as known
+        p = urllib.parse.urlparse(s.get("url") or "")
+        known[(s.get("url") or "").rstrip("/").lower()] = s
+        try:
+            known[f"http://{socket.gethostbyname(p.hostname)}:{p.port or 80}"] = s
+        except (OSError, TypeError, UnicodeError):
+            pass
+    out = []
+    for f in found:
+        if not f or (kind and f["type"] != kind):
+            continue
+        k = known.get(f["url"].lower())
+        f["known"] = bool(k)
+        f["known_name"] = k.get("name") if k else None
+        out.append(f)
+    out.sort(key=lambda f: (list(TYPES).index(f["type"]), f["url"]))
+    return out

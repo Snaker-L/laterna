@@ -1213,7 +1213,53 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .mvfoot{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin-top:.8em}.mvfoot #mvsum{flex:1;min-width:12em;font-size:.9rem}.mvbtns{display:flex;gap:.5em;flex-wrap:wrap}
 .mvfoot kbd{font-size:.7em;padding:.05em .35em;border:1px solid #ffffff40;border-radius:3px;opacity:.8}
 .mvcheck{margin-top:.8em;padding:.6em .9em;border-radius:6px;background:#ffffff08}.mvcheck p{margin:.25em 0}
-.mvbar{height:8px;background:#ffffff14;border-radius:4px;overflow:hidden}.mvbar i{display:block;height:100%;background:var(--accent)}
+.mvbar{height:8px;background:#ffffff14;border-radius:4px;overflow:hidden}.mvbar i{display:block;height:100%;background:var(--accent);transition:width .6s linear}.mvbar.small{height:4px;margin:.3em 0}
+/* Medien verschieben: Rückfrage je Sonarr/Radarr, Dienst verbinden, Fortschrittsfenster */
+.mvask{margin:.5em 0;padding:.5em .7em;border-left:3px solid #ffffff26;background:#ffffff06;border-radius:4px}
+.mvopt{display:flex;gap:.5em;align-items:center;flex-wrap:wrap;margin:.35em 0;color:inherit;font-weight:normal}.mvopt input[type=radio],.mvopt input[type=checkbox]{width:auto;min-width:0}
+.mvarrpath{flex:1;min-width:14em;max-width:28em;font-family:monospace}
+.mvchoice{display:flex;gap:.6em;align-items:flex-start;margin:.5em 0;color:inherit;font-weight:normal;cursor:pointer}.mvchoice>input{width:auto;min-width:0;margin-top:.45em;flex:none}.mvchoice>span{flex:1;line-height:1.6}
+.mvchoice #layname{display:inline-block;width:auto;min-width:12em;max-width:100%;margin:.2em 0 0 .3em;padding:.2em .5em;font-family:monospace}
+.mvsvc{margin-top:.5em;display:grid;gap:.4em;max-width:40em}.mvsvc .frow{margin:0}.mvsvc .row{align-items:center}
+.mvprogmodal .box,.mvarrmodal .box{max-width:min(1100px,94vw);width:94vw}.mvarrmodal .mvarrpath.bad{border-color:var(--danger)}
+.mvitems{max-height:52vh;overflow:auto;margin-top:.6em}
+.mvitem{border-top:1px solid #ffffff12;padding:.35em 0}.mvitem summary{display:flex;gap:.6em;align-items:center;cursor:pointer;list-style:none}.mvitem summary::-webkit-details-marker{display:none}
+.mvitem summary b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mvitem .opsteps{margin-left:1.6em}.mvitem .mvico{width:1.1em;text-align:center}
+.mvitem.ok .mvico{color:#2ecc71}.mvitem.err .mvico{color:var(--danger)}.mvitem.wait,.mvitem.skip{color:var(--muted)}
 @media (max-width:800px){.mvpanes{grid-template-columns:1fr}.mvlist{height:32vh}}
 /* Freigabe speichern: Fortschritt (app.js shareDialog) */
 .opsteps{list-style:none;padding:0;margin:.4em 0}.opsteps li{padding:.3em 0;display:flex;gap:.6em;align-items:center}.opsteps li.todo{color:var(--muted)}.opsteps li.ok{color:inherit}.opsteps li.bad{color:var(--danger)}.opsteps li.now{font-weight:600}
+/* Medien verschieben: Fenster „Radarr: neuen Pfad eintragen?“ */
+.mvarrmodal h2{margin-bottom:.3em}
+.mvarrmodal .mvdest{color:var(--muted);margin:0 0 1em}
+.mvarrmodal .mvask{border:0;background:none;padding:0;margin:0 0 1em}
+.mvtitles{margin:.2em 0 .5em}.mvwhy{margin:.2em 0 .8em;color:var(--muted)}.mvwhy.bad{color:var(--danger)}
+.mvcard{display:flex;gap:.8em;align-items:flex-start;padding:.8em 1em;margin:.5em 0;border:1px solid #ffffff1f;border-radius:10px;cursor:pointer;color:inherit;font-weight:normal;transition:border-color .15s,background .15s}
+.mvcard:hover{border-color:#ffffff40}
+.mvcard:has(input[type=radio]:checked){border-color:var(--accent);background:#ffffff0a}
+.mvcard>input[type=radio]{width:auto;min-width:0;margin-top:.25em;flex:none}
+.mvcard>span{flex:1;display:flex;flex-direction:column;gap:.35em;min-width:0}
+.mvcard small{color:var(--muted);font-size:.88em;line-height:1.45}.mvcard small.warn{color:#e6b450}
+.mvcard .mvarrpath{width:100%;max-width:none;font-family:monospace;margin-top:.15em}
+.mvtip{margin:.6em 0 0}.mvtip summary{cursor:pointer;color:var(--muted);font-size:.9em}.mvtip p{margin:.4em 0 0 1.1em}
+.mvarrbtns{margin-top:1.2em;justify-content:flex-end}
+.mvbar.mvbusy{position:relative}.mvbar.mvbusy i{position:absolute;width:35%;animation:mvbusy 1.3s ease-in-out infinite;transition:none}
+@keyframes mvbusy{0%{left:-35%}100%{left:100%}}
+.mvwait .opsteps{margin-bottom:1em}
+.mvsum1{font-size:1.05em;margin:.2em 0 .8em}
+.mvconf{padding:.6em .9em;border-radius:8px;background:#ffffff08;margin:.6em 0}.mvconf:not(:has(p)){display:none}.mvconf p{margin:.3em 0}
+
+/* Dienste im Netzwerk suchen (Einstellungen › Dienste, Medien verschieben) */
+.svcfound { border: 1px solid var(--line, #444); border-radius: 8px; padding: .6em .9em; margin: .6em 0; }
+.svcfound .svctable { width: 100%; border-collapse: collapse; }
+.svcfound .svctable td { padding: .45em .4em; border-bottom: 1px solid var(--line, #333); vertical-align: middle; }
+.svcfound .svctable tr:last-child td { border-bottom: 0; }
+.svcfound .dsc_row { display: flex; gap: .5em; align-items: center; flex-wrap: wrap; }
+.svcfound .dsc_net { flex: 1 1 14em; min-width: 0; }
+.svcfound .dsc_close { margin-left: auto; }
+.mvsvcdisc:empty { display: none; }
+.svcmodal .svcfound { border: 0; padding: 0; margin: .4em 0 0; }
+.svcmodal .svcedit > div { border: 0 !important; padding: 0 !important; margin: 0 !important; }
+.svcmodal .svcdisc + .svcedit:not([hidden]) { border-top: 1px solid var(--line, #444); margin-top: 1em; padding-top: .8em; }
+.mvmiss { display: flex; align-items: center; gap: .8em; flex-wrap: wrap; } .mvmiss .hint { margin: 0; }
+.mvroothint { color: #f2b134; }
