@@ -883,7 +883,7 @@ async function browseDialog(input, opts = {}) {
   // shareOnly: only add a network share (no folder needed). nameInput: gets the folder name when empty.
   const m = document.createElement("div"); m.className = "modal picker-modal";
   m.innerHTML = `<div class="box picker"><h2>${opts.title || (opts.shareOnly ? "Netzwerkfreigabe hinzufügen" : "Ordner wählen")}</h2>
-    <div class="row pick-head"><button id="bup" title="Eine Ebene höher">▲</button><button id="bhome" title="Zum Anfang">⌂</button><code id="bpath" style="flex:1;min-height:1.4em"></code><button id="bagain" title="Neu laden">⟳</button></div>
+    <div class="row pick-head"><button id="bup" title="Eine Ebene höher">▲</button><button id="bhome" title="Zum Anfang">⌂</button><code id="bpath" style="flex:1;min-height:1.4em"></code><button id="bnew" title="Neuen Ordner hier anlegen (F7)" hidden>📁＋ Neuer Ordner</button><button id="bagain" title="Neu laden">⟳</button></div>
     <div id="bform"></div><div id="blist" class="pick-list"></div>
     <div class="row" style="margin-top:1em"><button class="primary" id="bselect">Auswählen</button><button id="bclose">Abbrechen</button><span id="bhint" class="hint"></span></div></div>`;
   document.body.appendChild(m);
@@ -987,9 +987,28 @@ async function browseDialog(input, opts = {}) {
       };
     },
   };
+  // a folder that does not exist yet: create it right here (in local folders and mounted shares), then open it
+  const newFolder = () => {
+    if (view.kind !== "local" || !view.path) return;
+    const here = view.path;
+    form.innerHTML = `<div class="row pick-new"><input id="bnewname" placeholder="Name des neuen Ordners" style="flex:1;min-width:200px" spellcheck="false">
+      <button class="primary" id="bnewok">Anlegen</button><button id="bnewx">Abbrechen</button></div><div class="bad" id="bnewerr"></div>`;
+    const inp = $("#bnewname", form), err = $("#bnewerr", form);
+    const make = async () => {
+      const name = inp.value.trim();
+      if (!name) { inp.focus(); return; }
+      err.textContent = "";
+      try { const r = await api("/move/mkdir", {method: "POST", body: {path: here, name}}); go({kind: "local", path: r.path}); }
+      catch (e) { err.textContent = e.message; inp.focus(); }
+    };
+    $("#bnewok", form).onclick = make; $("#bnewx", form).onclick = () => { form.innerHTML = ""; };
+    inp.onkeydown = e => { if (e.key === "Enter") make(); else if (e.key === "Escape") { e.stopPropagation(); form.innerHTML = ""; } };
+    inp.focus();
+  };
   const go = async (v) => {
     view = v; form.innerHTML = ""; hint.textContent = "";
-    try { await render[v.kind](v); }
+    $("#bnew", m).hidden = true;
+    try { await render[v.kind](v); $("#bnew", m).hidden = v.kind !== "local"; }
     catch (e) { if (v.initial) return go({kind: "root"}); list.innerHTML = `<p class="bad">${esc(e.message)}</p>`; chosen = null; sel.disabled = true; }
   };
   const up = () => {
@@ -999,6 +1018,8 @@ async function browseDialog(input, opts = {}) {
     if (view.kind === "share") { if (!view.rel) return go({kind: "host", host: view.host, name: view.hostName}); const r = view.rel.includes("/") ? view.rel.slice(0, view.rel.lastIndexOf("/")) : ""; return go({...view, rel: r}); }
   };
   $("#bup", m).onclick = up; $("#bhome", m).onclick = () => go(opts.shareOnly ? {kind: "net"} : {kind: "root"}); $("#bagain", m).onclick = () => go({...view}); $("#bclose", m).onclick = finish;
+  $("#bnew", m).onclick = newFolder;
+  m.addEventListener("keydown", e => { if (e.key === "F7") { e.preventDefault(); newFolder(); } });
   m.onclick = e => { if (e.target === m) finish(); };
   sel.onclick = async () => {
     if (!chosen) return;
@@ -2678,6 +2699,18 @@ async function showInfo() {
   if (u) u.onclick = () => { m.remove(); if (desk) window.laternaDesktop.updateNow(); else window.LaternaAndroid.checkUpdate(); };
 }
 document.addEventListener("click", e => { const l = e.target.closest && e.target.closest("#infolink"); if (l) { e.preventDefault(); showInfo(); } });
+
+// a newer Laterna on GitHub: admins see it at the Info link in the side bar (and once per session as a short notice);
+// the server checks GitHub at most every 6 hours, updating stays manual (docker compose pull)
+(async function updateHint() {
+  if (window.top !== window || !LATERNA.user || !LATERNA.user.is_admin) return;
+  const u = await api("/system/update").catch(() => null);
+  if (!u || !u.newer || !u.latest) return;
+  const l = document.getElementById("infolink");
+  if (l) { l.classList.add("hasupd"); l.title = `Laterna ${u.latest} ist verfügbar (läuft: ${u.current})`; l.insertAdjacentHTML("beforeend", ` <span class="updbadge">⬆ ${esc(u.latest)}</span>`); }
+  try { if (sessionStorage.getItem("laterna.updhint") === u.latest) return; sessionStorage.setItem("laterna.updhint", u.latest); } catch (e) { return; }
+  toast(`Laterna ${u.latest} ist verfügbar – Details unter Info`);
+})();
 
 // Gerät meldet seine echte öffentliche IP (so zeigen auch Geräte hinter einem Proxy ihre externe Adresse)
 (function reportClientIP() {

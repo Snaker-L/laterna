@@ -1263,3 +1263,5 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .svcmodal .svcdisc + .svcedit:not([hidden]) { border-top: 1px solid var(--line, #444); margin-top: 1em; padding-top: .8em; }
 .mvmiss { display: flex; align-items: center; gap: .8em; flex-wrap: wrap; } .mvmiss .hint { margin: 0; }
 .mvroothint { color: #f2b134; }
+/* a newer Laterna on GitHub (side bar, admins) */
+#infolink .updbadge { margin-left: .4em; padding: 0 .45em; border-radius: 1em; background: #f2b134; color: #111; font-size: .78em; font-weight: 600; }
