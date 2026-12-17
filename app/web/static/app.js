@@ -381,7 +381,7 @@ const pages = {
   // (LaternaAndroid.offlineList), posters come from the app too (https://appassets.laterna/dlposter/<id>).
   async downloads(app) {
     if (!canOffline()) {
-      app.innerHTML = `<div class="empty"><b>${ICON.offline}</b>Downloads gibt es in der Laterna-App für Handy und Tablet.</div>`;
+      app.innerHTML = `<div class="empty"><b>${ICON.offline}</b>Downloads gibt es in der Laterna-App für Handy und Tablet.<br><a href="/settings#mobile" style="color:var(--accent)">App installieren</a></div>`;
       return;
     }
     const A = window.LaternaAndroid;
@@ -2107,8 +2107,9 @@ function showInstall() {
   const https = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const m = modal(`<h2>Laterna als App</h2><div style="display:flex;gap:2em;align-items:center;flex-wrap:wrap">${DEVICES_SVG}<div style="flex:1;min-width:240px">
     <p>Laterna läuft in jedem Browser, auf Handy, Tablet, Computer und Smart-TV-Browsern. Als App installiert startet es ohne Adressleiste.</p>
-    <ul class="helplist"><li><b>Chrome / Edge:</b> Symbol „App installieren“ rechts in der Adressleiste.</li><li><b>iPhone / iPad (Safari):</b> Teilen › „Zum Home-Bildschirm“.</li>
-    <li><b>Android:</b> Menü › „App installieren“.</li>
+    <ul class="helplist"><li><b>Android:</b> eigene Laterna-App, mit Downloads zum Offline-Schauen: <a href="/settings#mobile" style="color:var(--accent)">Einstellungen › Handy &amp; Tablet</a>. „App installieren“ im Browser-Menü legt dagegen nur eine Verknüpfung zur Webseite an.</li>
+    <li><b>Windows, macOS, Linux:</b> eigene Desktop-App: <a href="/settings#desktop" style="color:var(--accent)">Einstellungen › Desktop-App</a>. Oder in Chrome / Edge das Symbol „App installieren“ rechts in der Adressleiste.</li>
+    <li><b>iPhone / iPad (Safari):</b> Teilen › „Zum Home-Bildschirm“.</li>
     <li><b>Samsung-Fernseher:</b> eigene Laterna-App mit Fernbedienung, einspielen unter <a href="/settings#samsungtv" style="color:var(--accent)">Einstellungen › Samsung TV</a>.</li></ul>${https ? "" : `<p class="bad">Die Installation geht nur über HTTPS, also über deine öffentliche Adresse.</p>`}</div></div>
     <p><button id="iclose">Schließen</button></p>`);
   $("#iclose", m).onclick = () => m.remove();
@@ -2624,7 +2625,8 @@ async function offlineDialog(it) {
   const m = modal(`<h2>Offline verfügbar: ${esc(it.title)}</h2>
     <p>Laterna bereitet ${["show", "season"].includes(it.type) ? "die Folgen" : "die Datei"} auf dem Server vor (alle Tonspuren, Deutsch zuerst) und lädt sie dann auf dieses Gerät. Danach kannst du ohne Internet schauen – unter <b>Downloads</b>.</p>
     <div class="settings">${seasons.length ? `<label>Was</label><select id="ow" style="width:100%"><option value="${it.id}">Ganze Serie (${seasons.reduce((n, s) => n + (s.episode_count || 0), 0)} Folgen)</option>${seasons.map(s => `<option value="${s.id}">${esc(s.title)} (${s.episode_count || 0} Folgen)</option>`).join("")}</select>` : ""}
-      <label>Qualität</label><select id="oq" style="width:100%"><option value="720" ${q === "720" ? "selected" : ""}>Handy (720p) – ca. 1 GB pro Stunde</option><option value="1080" ${q === "1080" ? "selected" : ""}>Tablet (1080p) – ca. 2–3 GB pro Stunde</option></select></div>
+      <label>Qualität</label><select id="oq" style="width:100%"><option value="720" ${q === "720" ? "selected" : ""}>Handy (720p) – ca. 1 GB pro Stunde</option><option value="1080" ${q === "1080" ? "selected" : ""}>Tablet (1080p) – ca. 2–3 GB pro Stunde</option></select>
+      <p class="hint" style="margin:.5em 0 0">Am Handy reicht 720p – auf dem kleinen Bildschirm sieht man kaum einen Unterschied, und es braucht nur halb so viel Speicher. Auf einem Tablet ist 1080p schärfer, wenn genug Speicher frei ist. Bei Zeichentrick und Kinderserien reicht meist auch dort 720p. Es kommt auf die Bildschirmgröße an, nicht darauf, wie neu das Gerät ist.</p></div>
     <div class="row" style="margin-top:1em"><button class="primary" id="ogo">${ICON.download} Herunterladen</button><button id="olist">Downloads ansehen</button><button id="ox">Abbrechen</button></div>`);
   $("#ox", m).onclick = () => m.remove();
   $("#olist", m).onclick = () => { m.remove(); LaternaAndroid.openDownloads(); };

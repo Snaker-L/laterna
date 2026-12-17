@@ -1007,7 +1007,11 @@
     const title = r => r.type === "episode"
       ? `<a href="/item/${r.item_id}"><b>${esc(r.show_title || "")}</b></a><div class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</div>`
       : `<a href="/item/${r.item_id}"><b>${esc(r.title)}</b></a>${r.year ? `<div class="hint">Film · ${r.year}</div>` : ""}`;
-    const qual = p => ({offline720: "Handy/Tablet 720p", offline1080: "Handy/Tablet 1080p"})[p] || p;
+    // resolution class from the width too: a 1920×800 cinemascope film is 1080p, not 800p
+    const resH = r => !r.width && !r.height ? 0 : (r.width || 0) >= 3200 || (r.height || 0) >= 1800 ? 2160 : (r.width || 0) >= 1800 || (r.height || 0) >= 1000 ? 1080 : (r.width || 0) >= 1200 || (r.height || 0) >= 700 ? 720 : r.height || 480;
+    const resLabel = h => h === 2160 ? "4K" : h ? (h >= 720 ? h + "p" : "SD") : "";
+    const orig = r => resH(r) ? `<span title="${r.width || "?"}×${r.height || "?"}">${resLabel(resH(r))}</span>` : `<span class="hint">unbekannt</span>`;
+    const qual = r => ({offline720: "720p", offline1080: "1080p"})[r.profile] || esc(r.profile);
     const stat = r => ({queued: "wartet", running: `<span class='ok'>wird erstellt · ${Math.round(r.progress)} %</span>`, done: "fertig", error: `<span class='bad' title="${esc(r.error || "")}">Fehler</span>`})[r.status] || r.status;
     const render = async () => {
       const [c, conv] = await Promise.all([api("/offline/copies"), api("/conversions")]);
@@ -1015,14 +1019,14 @@
       const total = c.copies.reduce((n, r) => n + (r.size || 0), 0);
       el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird ${c.keep_hours} Std. nach dem letzten Herunterladen automatisch gelöscht – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht auch unter <a href="#downloads" style="color:var(--accent)">Downloads auf Geräten</a>.</p>
       ${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>
-      <table class="tvtable dltable"><tr><th>Titel</th><th>Qualität</th><th>Angefordert von</th><th>Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
+      <div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>Titel</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th>Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
       ${c.copies.map(r => {
         const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
         const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint">noch auf keinem Gerät</span>`;
         const last = r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
-        return `<tr><td>${title(r)}</td><td>${qual(r.profile)}</td><td>${req}</td><td>${dev}</td><td>${when(last)}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
+        return `<tr><td>${title(r)}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(last)}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
           <td>${r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : ""}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
-      }).join("")}</table>` : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
+      }).join("")}</table></div>` : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
       ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
       el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm("Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
     };
@@ -1861,7 +1865,8 @@
     const card = (title, mine, body) => `<div class="tvcard"><h3 style="margin-top:0">${title}${mine ? ' <span class="ok" style="font-weight:400">· dein Gerät</span>' : ""}</h3>${body}</div>`;
     const androidCard = card("Android (Handy & Tablet)", android, a ? `<div class="qrrow"><img class="qr" src="${apk.svg}" alt="QR-Code"><div>
         <ol class="tvlist"><li>QR-Code mit dem Handy scannen oder im Browser <code>${esc(apk.url)}</code> öffnen.</li>
-        <li>Die Datei <b>${esc(a.name)}</b> öffnen. Android fragt einmal, ob der Browser Apps installieren darf: <i>Einstellungen</i> › <i>Zulassen</i>.</li>
+        <li>Die <b>Laterna-APK</b> öffnen. Android fragt einmal, ob der Browser Apps installieren darf: <i>Einstellungen</i> › <i>Zulassen</i>.</li>
+        <li>Meldet sich beim Installieren <b>Google Play Protect</b> („Schädliche App blockiert“ o. Ä.): den Schalter <i>Trotzdem installieren</i> einschalten, dann <i>OK</i>. Google warnt, weil Laterna nicht aus dem Play Store kommt. Gibt es den Schalter nicht: im Play Store › Profilbild › <i>Play Protect</i> › Zahnrad <i>Apps mit Play Protect scannen</i> kurz ausschalten, installieren und danach wieder einschalten.</li>
         <li>Laterna öffnen und anmelden. Der Server ist schon eingetragen.</li></ol>
         ${android ? `<p><button class="primary" data-dl="${esc(a.url)}">Jetzt herunterladen</button></p>` : ""}
         <p class="hint">Version ${esc(d.android_version)} · ${fmtBytes(a.size)} · ab Android 5. Neue Versionen meldet die App selbst.</p></div></div>`

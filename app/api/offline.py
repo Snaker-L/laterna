@@ -230,7 +230,7 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
     which devices have them, last download and when the server deletes them by itself."""
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
     rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at,
-                          i.title, i.type, i.year, i.season_number, i.episode_number, s.title AS show_title
+                          i.title, i.type, i.year, i.season_number, i.episode_number, i.width, i.height, s.title AS show_title
                    FROM optimized o JOIN items i ON i.id = o.item_id
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
                    LEFT JOIN items s ON s.id = se.parent_id
