@@ -2690,14 +2690,24 @@ async function showInfo() {
   // the app in use right now (and its row below) stands out in the accent colour
   const row = (k, v, on) => `<tr${on ? ` style="color:var(--accent2)"` : ""}><th style="text-align:left;padding:.35em 1.2em .35em 0;font-weight:500;color:${on ? "inherit" : "var(--muted)"}">${k}</th><td>${v}</td></tr>`;
   const m = modal(`<h2 style="margin-top:0">Laterna</h2><table>
-    ${row("Server", `${esc(h.name || LATERNA.server || "Laterna")} · Version ${esc(h.version || "?")}`)}
+    ${row("Server", `${esc(h.name || LATERNA.server || "Laterna")} · Version ${esc(h.version || "?")}<span id="infosrvupd"></span>`)}
     ${row("Diese App", here, true)}
-    ${row("Desktop-App", a.desktop ? "neueste Version " + esc(a.desktop) : "–", !!desk)}
-    ${row("Android-App", a.android ? "neueste Version " + esc(a.android) : "–", !!droid)}
-    ${row("Samsung-TV-App", a.tizen ? "neueste Version " + esc(a.tizen) : "–")}
+    ${row("Desktop-App", (a.desktop ? "neueste Version " + esc(a.desktop) : "–") + `<span data-ghapp="desktop"></span>`, !!desk)}
+    ${row("Android-App", (a.android ? "neueste Version " + esc(a.android) : "–") + `<span data-ghapp="android"></span>`, !!droid)}
+    ${row("Samsung-TV-App", (a.tizen ? "neueste Version " + esc(a.tizen) : "–") + `<span data-ghapp="tizen"></span>`)}
     </table>${updateBox}<p class="hint" style="margin-top:1em">Apps installieren und aktualisieren: Einstellungen › Apps &amp; Fernseher.</p>
     <p style="text-align:right;margin:0"><button class="primary" id="infook">OK</button></p>`);
   m.querySelector("#infook").onclick = () => m.remove();
+  // admins: is there a newer Laterna on GitHub? First the server's stored answer (checked every 6 h), then a fresh look
+  if (LATERNA.user && LATERNA.user.is_admin) {
+    const srv = u => { const el = m.querySelector("#infosrvupd"); if (!el || !u || !u.latest) return;
+      el.innerHTML = u.newer ? ` <span class="warn">· Update auf ${esc(u.latest)} verfügbar</span>${u.url ? ` <a href="${esc(u.url)}" target="_blank" rel="noopener" style="color:var(--accent2)">Änderungen</a>` : ""}<div class="hint">Aktualisieren: <code>docker compose pull &amp;&amp; docker compose up -d</code></div>`
+        : ` <span class="ok">· aktuell</span>`;
+      // the apps come with the server: a newer app on GitHub arrives with the server update
+      m.querySelectorAll("[data-ghapp]").forEach(s => { const gh = u.apps && u.apps[s.dataset.ghapp], have = a[s.dataset.ghapp];
+        s.innerHTML = gh && (!have || newer(gh, have)) ? ` <span class="warn">· auf GitHub ${esc(gh)}</span><div class="hint">kommt mit dem Server-Update</div>` : ""; }); };
+    api("/system/update").then(u => { srv(u); return api("/system/update?force=1"); }).then(srv).catch(() => {});
+  }
   const u = m.querySelector("#infoupd");
   if (u) u.onclick = () => { m.remove(); if (desk) window.laternaDesktop.updateNow(); else window.LaternaAndroid.checkUpdate(); };
 }

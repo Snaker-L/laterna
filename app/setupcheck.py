@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import __version__, config, db, ffmpeg, mail, metadata, serverconf, services
@@ -91,9 +92,35 @@ def _ver(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
 
 
+def _release_apps(rel: dict) -> dict:
+    """App versions in a GitHub release: desktop/android from the release's manifests (latest.json, android.json),
+    the Samsung TV app from TVAPP_VERSION in app/tizen.py at the release's tag. Unknown stays None."""
+    from . import clients  # noqa: PLC0415 (clients imports this module)
+    out = {"desktop": None, "android": None, "tizen": None}
+    assets = {a.get("name"): a.get("url") for a in rel.get("assets") or []}
+    for key, name in (("desktop", "latest.json"), ("android", "android.json")):
+        if assets.get(name):
+            try:
+                with clients._get(assets[name], "application/octet-stream", timeout=10) as r:
+                    out[key] = json.loads(r.read()).get("version")
+            except Exception as e:  # noqa: BLE001
+                log.info("%s im Release nicht lesbar: %s", name, e)
+    tag = rel.get("tag_name")
+    if tag:
+        try:
+            with clients._get(f"https://api.github.com/repos/{UPDATE_REPO}/contents/app/tizen.py?ref={urllib.parse.quote(tag)}",
+                              "application/vnd.github.raw", timeout=10) as r:
+                m = re.search(r'^TVAPP_VERSION\s*=\s*"([^"]+)"', r.read().decode("utf-8", "replace"), re.M)
+            out["tizen"] = m.group(1) if m else None
+        except Exception as e:  # noqa: BLE001
+            log.info("Version der Samsung-TV-App im Release nicht lesbar: %s", e)
+    return out
+
+
 def update_info(force: bool = False) -> dict:
-    """{"current", "latest", "newer", "url", "notes", "repo", "error"}; latest = None without UPDATE_REPO."""
-    base = {"current": __version__, "latest": None, "newer": False, "url": None, "notes": None, "repo": UPDATE_REPO or None, "error": None}
+    """{"current", "latest", "newer", "url", "notes", "repo", "error", "apps"}; latest = None without UPDATE_REPO.
+    apps = versions of the Desktop/Android/Samsung TV apps in the latest release (None if unknown)."""
+    base = {"current": __version__, "latest": None, "newer": False, "url": None, "notes": None, "repo": UPDATE_REPO or None, "error": None, "apps": None}
     if not UPDATE_REPO:
         return base
     with _upd_lock:
@@ -108,7 +135,7 @@ def update_info(force: bool = False) -> dict:
                 rel = json.loads(r.read())
             latest = (rel.get("tag_name") or "").lstrip("v") or None
             data = {**base, "latest": latest, "url": rel.get("html_url"), "notes": (rel.get("body") or "")[:4000],
-                    "newer": bool(latest) and _ver(latest) > _ver(__version__)}
+                    "newer": bool(latest) and _ver(latest) > _ver(__version__), "apps": _release_apps(rel)}
         except urllib.error.HTTPError as e:
             data = {**base, "error": ("Noch keine veröffentlichte Version auf GitHub (bei einem privaten Repository: LATERNA_UPDATE_TOKEN setzen)"
                                       if e.code == 404 else "GitHub lehnt den Token ab (LATERNA_UPDATE_TOKEN prüfen)" if e.code == 401
