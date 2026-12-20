@@ -799,3 +799,16 @@ body.menu-open .skin-prime .page, body.menu-open .skin-joyn .page, body.menu-ope
 h1 .repl{font-size:.38em;vertical-align:.4em}
 .repnote{margin:.1em 0 .8em;color:#d4d4d4;font-size:.95em;line-height:1.4;max-width:46em}
 .dmeta .repnote{font-size:26px}  /* nur TV: so groß wie die Fakten darunter (10-Fuß-Abstand) */
+
+/* "Als Nächstes" card: the same on every TV (2026-12-20). It was laid out with flexbox and "gap" - older Samsung browsers ignore
+   "gap" (and the oldest flexbox entirely), so text and picture sat differently on every set. Now plain blocks with fixed sizes. */
+.pnext .ncbox { display: block; position: relative; width: 500px; min-height: 108px; box-sizing: border-box; padding: 12px 14px 12px 178px; }
+.pnext .ncthumb { display: block; position: absolute; left: 14px; top: 50%; margin-top: -42px; width: 150px; height: 84px; }
+.pnext .ncthumb i { display: block; position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; box-sizing: border-box; line-height: 0; text-align: center; }
+.pnext .ncthumb i svg { display: block; width: 22px; height: 22px; margin: 9px auto 0; }
+.pnext .nctext { display: block; overflow: hidden; }
+.pnext .nctext small, .pnext .nctext span { display: block; }
+.pnext .nctext b { display: -webkit-box; margin: 2px 0; }
+/* "Staffel 2 als gesehen markieren" next to the season chips */
+.chip.seasonw { margin-left: 24px; padding: 8px 24px; background: transparent; border: 2px solid rgba(255,255,255,.35); }
+.chip.seasonw.focus { background: #fff; border-color: #fff; color: #111; }

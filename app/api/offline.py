@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import auth, db, optimize, segments
+from .. import auth, db, optimize, segments, serverconf
 from .routes import _check_access
 
 router = APIRouter(prefix="/api/offline", tags=["offline"])
@@ -254,5 +254,6 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
                     if o not in seen:
                         seen.append(o)
                         r["requests"].append({"user": o, "requested_at": r["created_at"], "downloaded_at": None, "device": d["device"]})
-        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + optimize.OFFLINE_KEEP_HOURS * 3600) if r["status"] in ("done", "error") else None
-    return {"copies": rows, "keep_hours": optimize.OFFLINE_KEEP_HOURS}
+        keep = optimize.offline_keep_seconds()
+        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and r["status"] in ("done", "error") else None
+    return {"copies": rows, "keep_days": serverconf.get("offline_keep_days")}

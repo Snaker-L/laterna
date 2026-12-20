@@ -26,6 +26,8 @@ DEFAULTS = {
     "maint_analyze": True, "maint_auto_optimize": False, "maint_refresh_meta": True,
     # Optimierte Versionen: target folder (e.g. a mounted share) and the free-space brake
     "optimize_dir": str(config.CONFIG_DIR / "optimized"), "optimize_min_free_gb": 10,
+    # Offline copies for the phone/tablet app: days on the server after the last download (0 = keep for good)
+    "offline_keep_days": 1,
     # Anmeldung: login lifetime and HTTPS-only cookies (start values from LATERNA_SESSION_DAYS / _SECURE_COOKIES)
     "session_days": config.SESSION_DAYS, "secure_cookies": config.SECURE_COOKIES,
     # Benutzer: additional blocked names (comma-separated), on top of the built-in list in names.py
@@ -89,6 +91,8 @@ def set_values(values: dict) -> dict:
             v = max(50, min(100, v))
         if k == "optimize_min_free_gb":
             v = max(1, min(1000, v))
+        if k == "offline_keep_days":
+            v = max(0, min(3650, v))
         if k == "session_days":
             v = max(1, min(365, v))
         if k in ("max_transcodes", "max_background"):

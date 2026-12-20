@@ -57,12 +57,18 @@ PROFILES = {  # name: (label, max height, crf)
     "mobile": ("Mobil (720p)", 720, 23),
     "tv": ("TV (1080p)", 1080, 21),
     "original": ("Originalauflösung", None, 20),
-    # "Offline verfügbar" in the phone/tablet app: all audio tracks (preferred language first), deleted OFFLINE_KEEP_HOURS after the last download
+    # "Offline verfügbar" in the phone/tablet app: all audio tracks (preferred language first), deleted offline_keep_seconds() after the last download
     "offline720": ("Offline (720p)", 720, 23),
     "offline1080": ("Offline (1080p)", 1080, 21),
 }
 OFFLINE_PROFILES = ("offline720", "offline1080")
-OFFLINE_KEEP_HOURS = 24  # after the last download by a device (checked hourly)
+def offline_keep_seconds() -> int:
+    """How long an offline copy stays on the server after the last download by a device (checked hourly);
+    0 = for good. Set by the admin under Offline & Downloads (days)."""
+    from . import serverconf
+    return serverconf.get("offline_keep_days") * 86400
+
+
 _wake = threading.Event()
 _procs: dict[int, subprocess.Popen] = {}
 
@@ -143,9 +149,12 @@ def remove(opt_id: int) -> None:
 
 
 def cleanup_offline() -> int:
-    """Offline copies only exist to be downloaded by the app: drop them a few days after they were finished."""
+    """Offline copies only exist to be downloaded by the app: drop them the set number of days after the last download."""
     n = 0
-    cut = db.now() - OFFLINE_KEEP_HOURS * 3600
+    keep = offline_keep_seconds()
+    if not keep:  # 0 days: the admin keeps them for good
+        return 0
+    cut = db.now() - keep
     for r in db.q(f"SELECT id FROM optimized WHERE profile IN ({','.join('?' * len(OFFLINE_PROFILES))}) AND status IN ('done','error') "
                   "AND COALESCE(finished_at, created_at) < ?", (*OFFLINE_PROFILES, cut)):
         remove(r["id"])

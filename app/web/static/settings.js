@@ -1003,7 +1003,7 @@
   // Offline copies the server prepares for the phone/tablet app (+ other optimized versions below)
   SECTIONS.optimiert = async el => {
     const when = t => t ? new Date(t * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "–";
-    const inH = t => { const h = (t - Date.now() / 1000) / 3600; return h <= 0 ? "bei der nächsten Prüfung" : h < 1 ? "in " + Math.max(1, Math.round(h * 60)) + " Min." : "in " + Math.round(h) + " Std."; };
+    const inH = t => { const h = (t - Date.now() / 1000) / 3600; return h <= 0 ? "bei der nächsten Prüfung" : h < 1 ? "in " + Math.max(1, Math.round(h * 60)) + " Min." : h < 48 ? "in " + Math.round(h) + " Std." : "in " + Math.round(h / 24) + " Tagen"; };
     const title = r => r.type === "episode"
       ? `<a href="/item/${r.item_id}"><b>${esc(r.show_title || "")}</b></a><div class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</div>`
       : `<a href="/item/${r.item_id}"><b>${esc(r.title)}</b></a>${r.year ? `<div class="hint">Film · ${r.year}</div>` : ""}`;
@@ -1013,19 +1013,38 @@
     const orig = r => resH(r) ? `<span title="${r.width || "?"}×${r.height || "?"}">${resLabel(resH(r))}</span>` : `<span class="hint">unbekannt</span>`;
     const qual = r => ({offline720: "720p", offline1080: "1080p"})[r.profile] || esc(r.profile);
     const stat = r => ({queued: "wartet", running: `<span class='ok'>wird erstellt · ${Math.round(r.progress)} %</span>`, done: "fertig", error: `<span class='bad' title="${esc(r.error || "")}">Fehler</span>`})[r.status] || r.status;
+    const keepText = d => d ? `${d === 1 ? "1 Tag" : d + " Tage"} nach dem letzten Herunterladen automatisch gelöscht` : "nicht automatisch gelöscht (0 = für immer)";
+    // the table re-renders every 15 s: the days field lives outside it, so typing is never overwritten
+    const c0 = await api("/offline/copies");
+    el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird <span id="offkeeptxt">${keepText(c0.keep_days)}</span> – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht auch unter <a href="#downloads" style="color:var(--accent)">Downloads auf Geräten</a>.</p>
+      <div class="row" style="align-items:center;gap:.6em;margin:.4em 0 1em"><label for="offkeep" style="margin:0">Kopien auf dem Server behalten</label>
+        <input id="offkeep" type="number" min="0" max="3650" step="1" inputmode="numeric" value="${c0.keep_days}" style="width:6em"><span>Tage</span>
+        <button id="offkeepsave" disabled>Speichern</button><span class="hint">0 = für immer behalten</span></div>
+      <div id="offbody"></div>`;
+    const kin = $("#offkeep", el), ksave = $("#offkeepsave", el);
+    kin.oninput = () => { ksave.disabled = !/^\d+$/.test(kin.value.trim()); };
+    kin.onkeydown = e => { if (e.key === "Enter" && !ksave.disabled) ksave.click(); };
+    ksave.onclick = async () => {
+      const days = Math.max(0, Math.min(3650, parseInt(kin.value, 10) || 0));
+      ksave.disabled = true;
+      try { const v = (await api("/server/settings", {method: "POST", body: {offline_keep_days: days}})).values; kin.value = v.offline_keep_days; $("#offkeeptxt", el).textContent = keepText(v.offline_keep_days);
+        const d = v.offline_keep_days;
+        toast(d ? `Offline-Kopien bleiben ${d === 1 ? "1 Tag" : d + " Tage"} nach dem letzten Herunterladen auf dem Server` : "Offline-Kopien bleiben für immer auf dem Server"); render(); }
+      catch (e) { toast(e.message); ksave.disabled = false; }
+    };
     const render = async () => {
       const [c, conv] = await Promise.all([api("/offline/copies"), api("/conversions")]);
       const other = conv.items.filter(r => r.status === "done" && !/^offline/.test(r.profile));
       const total = c.copies.reduce((n, r) => n + (r.size || 0), 0);
-      el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird ${c.keep_hours} Std. nach dem letzten Herunterladen automatisch gelöscht – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht auch unter <a href="#downloads" style="color:var(--accent)">Downloads auf Geräten</a>.</p>
-      ${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>
+      const body = $("#offbody", el); if (!body) return;
+      body.innerHTML = `${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>
       <div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>Titel</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th>Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
       ${c.copies.map(r => {
         const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
         const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint">noch auf keinem Gerät</span>`;
         const last = r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
         return `<tr><td>${title(r)}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(last)}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
-          <td>${r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : ""}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+          <td>${r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !c.keep_days && r.status === "done" ? `<span class="hint">nie</span>` : ""}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
       }).join("")}</table></div>` : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
       ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
       el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm("Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });

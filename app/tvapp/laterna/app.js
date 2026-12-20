@@ -159,7 +159,13 @@
   window.addEventListener("resize", fit);
 
   // ------------------------------------------------------------ focus engine (spatial navigation with the arrow keys)
-  function focusables() { var all = screen ? screen.querySelectorAll(".f") : [], out = []; for (var i = 0; i < all.length; i++) if (all[i].offsetWidth || all[i].offsetHeight) out.push(all[i]); return out; }
+  // in the player, parts are hidden with visibility (title bar and rating buttons while jumping): those must not take the focus -
+  // ↑ from the bar landed on the invisible "Super!" instead of "Abspann überspringen" (2026-12-20)
+  function focusables() {
+    var all = screen ? screen.querySelectorAll(".f") : [], out = [], inPlay = stack.length && stack[stack.length - 1].name === "play";
+    for (var i = 0; i < all.length; i++) if ((all[i].offsetWidth || all[i].offsetHeight) && !(inPlay && window.getComputedStyle(all[i]).visibility === "hidden")) out.push(all[i]);
+    return out;
+  }
   // quiet: the focus only waits in the menu while a page loads (e.g. back from a film) - the menu stays folded;
   // it unfolds only when the user moves into it (user wish 2026-11-15)
   function setFocus(el, quiet) {
@@ -176,6 +182,13 @@
   function inSide(el) { for (var n = el; n && n !== screen; n = n.parentNode) if (/\bside\b/.test(n.className || "")) return true; return false; }
   function move(dir) {
     var list = focusables(); if (!focused || list.indexOf(focused) < 0) return setFocus(list[0]);
+    // player: ↑ from the bar or the buttons below it goes straight to "… überspringen" / the "Als Nächstes" card when one is shown
+    if (dir === "up" && P && $("pl") && $("pl").contains(focused)) {
+      var fc = focused.getAttribute("data-c") || "", sk = $("pskip"), nc = $("pnext");
+      var below = fc === "tl" || fc === "pp" || ($("pchips") && $("pchips").contains(focused));
+      if (below && sk && sk.style.display !== "none") return setFocus(sk);
+      if (below && nc && nc.style.display !== "none") { var nn = nc.querySelector('[data-c="nextnow"]'); if (nn) return setFocus(nn); }
+    }
     var box = focused.parentNode;
     if (box && /\b(opts|nbtns|pbtn)\b/.test(box.className || "")) {
       var sib = box.querySelectorAll(".f"), idx = -1, vertical = /\bopts\b/.test(box.className), step = (dir === "down" || dir === "right") ? 1 : -1;
@@ -1242,9 +1255,14 @@
     if (args.tab === "folgen") {
       var seasons = []; for (var s = 0; s < it.children.length; s++) if (it.children[s].type === "season") seasons.push(it.children[s]);
       var next = it.up_next, cs = args.season || (next && next.season_number) || (seasons[0] && seasons[0].season_number);
-      var chips = '<div class="chips">'; for (var c = 0; c < seasons.length; c++) chips += '<span class="chip f' + (seasons[c].season_number === cs ? " cur" : "") + '" data-id="s' + seasons[c].id + '" data-season="' + seasons[c].season_number + '" data-sid="' + seasons[c].id + '">' + esc(seasons[c].title) + incHtml(seasons[c].incomplete, "incomplete chipw") + (seasons[c].content_rating ? '<i class="cfsk">' + esc(fsk(seasons[c].content_rating)) + "</i>" : "") + "</span>";
-      more.innerHTML = chips + '</div><div id="eps"></div>';
+      var chips = '<div class="chips">'; for (var c = 0; c < seasons.length; c++) chips += '<span class="chip f' + (seasons[c].season_number === cs ? " cur" : "") + '" data-id="s' + seasons[c].id + '" data-season="' + seasons[c].season_number + '" data-sid="' + seasons[c].id + '">' + esc(seasons[c].title) + incHtml(seasons[c].incomplete, "incomplete chipw") + (seasons[c].episode_count ? '<i class="cfsk">' + seasons[c].episode_count + (seasons[c].episode_count === 1 ? " Folge" : " Folgen") + "</i>" : "") + "</span>";  // number of episodes instead of the age rating (user wish 2026-12-20)
       var sel = null; for (var x = 0; x < seasons.length; x++) if (seasons[x].season_number === cs) sel = seasons[x];
+      // the chosen season as a whole: "Staffel 2 als gesehen markieren" (the button at the top marks the whole series)
+      if (sel && sel.episode_count) {
+        var sw = !sel.unwatched_count;
+        chips += '<span class="chip f seasonw" data-id="sw' + sel.id + '" data-seens="' + sel.id + '" data-v="' + (sw ? 0 : 1) + '">' + (sw ? "Staffel " + sel.season_number + " als ungesehen markieren" : "✓ Staffel " + sel.season_number + " als gesehen markieren") + "</span>";
+      }
+      more.innerHTML = chips + '</div><div id="eps"></div>';
       if (sel) loadEpisodes(sel.id);
       return;
     }
@@ -1383,6 +1401,14 @@
     var it = handlers.detailItem, act = el.getAttribute("data-act");
     if (el.getAttribute("data-tab")) { var a = stack[stack.length - 1].args; a.tab = el.getAttribute("data-tab"); var tb = screen.querySelectorAll(".dtab"); for (var q = 0; q < tb.length; q++) tb[q].className = "dtab f" + (tb[q] === el ? " on" : ""); return detailPane(it, a); }
     if (el.getAttribute("data-x")) return go("xvideo", {v: relCache[it.id].extras[+el.getAttribute("data-x")]});
+    if (el.getAttribute("data-seens")) {
+      var sv = el.getAttribute("data-v") === "1";
+      return api("POST", "/items/" + el.getAttribute("data-seens") + "/watched?value=" + sv, {}, function (err) {
+        if (err) return toast(err, 5000);
+        toast(sv ? "Staffel als gesehen markiert" : "Staffel als ungesehen markiert", 1800);
+        stack[stack.length - 1].focusId = el.getAttribute("data-id"); screens.detail(stack[stack.length - 1].args);
+      });
+    }
     if (el.getAttribute("data-season")) { stack[stack.length - 1].args.season = +el.getAttribute("data-season"); stack[stack.length - 1].focusId = el.getAttribute("data-id"); return screens.detail(stack[stack.length - 1].args); }
     if (el.getAttribute("data-play")) return go("play", {id: +el.getAttribute("data-play"), t: +el.getAttribute("data-t") || 0});
     if (act === "play") return go("play", {id: it.id, t: +el.getAttribute("data-t") || 0});
@@ -1792,6 +1818,8 @@
     if (P.seekTarget != null) return;  // a jump is pending: keep showing the target
     if (Math.abs(sec - P.pos) < 3 && $("pframe") && $("pframe").style.display === "block") releaseFrame();
     P.pos = sec;
+    // safety net: the video plays and no jump is pending, but the strip is still up - take it away
+    if (P.scrub && !P.paused && Date.now() - (P.scrubAt || 0) > 6000) { endScrub(); setMode(); }
     showPos(sec);
     if (P.cues) showCue(sec);
     updateSkip(sec);
@@ -1883,6 +1911,9 @@
   function doSkip() {
     if (!P || !P.skip) return;
     var s = P.skip; P.skip = null; $("pskip").style.display = "none"; $("pnext").style.display = "none";
+    // pressed while the thumbnail strip was up (after ←/→): end that jump first - otherwise the strip stayed on the picture
+    // and the pending jump timer could pull the playback back to the scrubbed spot (2026-12-20)
+    if (P.scrub || P.hold) { endScrub(); P.wantPlay = false; P.paused = false; var bp = screen.querySelector('[data-c="pp"]'); if (bp) bp.innerHTML = "&#10074;&#10074;"; setMode(); }
     if (s.next) return P.next ? playNext(false) : finished();
     P.seekTarget = s.to; doSeek(s.to, true);
   }
@@ -1956,6 +1987,11 @@
     if (t == null || P.committed === t) return;  // timer and OK for the same jump: only once (a second restart cost seconds)
     P.committed = t; P.hold = true;  // the thumbnail strip stays until Play is pressed (user wish), not the pause screen
     doSeek(t, false);
+  }
+  // ends a jump with the strip (no seek): used by "Von Anfang an" and the skip buttons, which jump on their own
+  function endScrub() {
+    if (!P) return;
+    clearTimeout(P.seekTimer); clearTimeout(P.stripTimer); P.scrub = false; P.hold = false; P.committed = null;
   }
   function cancelScrub() {
     if (!P || !P.scrub) return;
@@ -2113,7 +2149,7 @@
     if (c === "pp" || c === "tl") return togglePause();
     if (c === "back") { return leavePlayer(true); }
     if (c === "restart") {  // ends a jump still under way (its timer would otherwise jump back to the scrubbed spot)
-      clearTimeout(P.seekTimer); clearTimeout(P.stripTimer); P.scrub = false; P.hold = false; P.committed = null; P.wantPlay = false;
+      endScrub(); P.wantPlay = false;
       P.paused = false; setMode(); P.seekTarget = 0; return doSeek(0, true);
     }
     if (c.indexOf("menu:") === 0) return openMenu(c.slice(5));
