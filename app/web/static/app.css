@@ -942,7 +942,7 @@ body:not(.menuopen) .sidebar:not(:hover):not(:focus-within) .sidehead,body:not(.
 .dinfo dd{margin:0}
 @media (max-width:800px){.dinfo{grid-template-columns:1fr;gap:1em}.dtabs{gap:1.2em;overflow-x:auto}.dtab{font-size:.85rem;white-space:nowrap}.relgrid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.relgrid.posters{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}}
 .seasonpick{padding:.9em 1em .8em;scroll-padding-inline:1em}.seasonpick .card.selseason .poster,.seasonpick .card.selseason:hover .poster{transform:none;outline:3px solid var(--accent);outline-offset:3px}.seasonpick .card.selseason .ctitle{color:var(--accent);font-weight:600}
-.seasoninfo{margin:.4em 0 1em}.seasoninfo .doverview{font-size:1.02rem}.seasoninfo .dcredits{margin:.8em 0 0}
+.seasoninfo{margin:.4em 0 1em}.seasonact{margin:.9em 0 0}#seasonw:disabled{opacity:.6;cursor:progress}.seasoninfo .doverview{font-size:1.02rem}.seasoninfo .dcredits{margin:.8em 0 0}
 /* next-episode card: one fixed size, long episode titles end after two lines */
 .nextcard{width:520px}.nextcard .ncbox{min-width:0;box-sizing:border-box;width:100%}.nextcard .nctext{flex:1;overflow:hidden}
 .nextcard .nctext b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.nextcard small,.nextcard .nctext span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

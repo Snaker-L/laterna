@@ -787,6 +787,28 @@ function applyEpWatched(b, on) {
     sc.querySelectorAll(".seenc").forEach(x => x.remove());
     sc.insertAdjacentHTML("beforeend", seenBadge({type: "season", episode_count: n, unwatched_count: n - seen}));
   }
+  syncSeasonBtn();
+}
+// "Staffel X als gesehen markieren" above the episode list of the chosen season (show page, like the TV app):
+// the label follows the ticks of the episodes, so marking single episodes switches it too
+function syncSeasonBtn() {
+  const b = document.querySelector("#seasonw"), list = document.querySelector(".seasoneps .eplist");
+  if (!b || !list) return;
+  const ticks = list.querySelectorAll(".epwatch"), all = ticks.length > 0 && list.querySelectorAll(".epwatch.on").length === ticks.length;
+  b.dataset.v = all ? "0" : "1";
+  b.textContent = all ? `${b.dataset.name} als ungesehen markieren` : `✓ ${b.dataset.name} als gesehen markieren`;
+}
+// the ✓ button at the top of a show page after a whole season changed
+async function refreshShowSeen(id) {
+  const b = document.querySelector("#watched");
+  if (!b) return;
+  try {
+    const it = (await api(`/seen-state?ids=${id}`))[id];
+    if (!it) return;
+    const on = !!(it.episode_count && !it.unwatched_count);
+    b.classList.toggle("on", on);
+    b.title = on ? "Als ungesehen markieren" : "Als gesehen markieren";
+  } catch (e) {}
 }
 
 function episodeList(eps) {
@@ -2256,8 +2278,22 @@ async function detailPage(app, it) {
           const ov = si.overview || "";
           box.innerHTML = `<div class="seasoninfo"><h2>${esc(si.title)}</h2>
             <div class="dfacts">${facts}</div>
-            ${ov ? `<div class="doverview">${esc(ov)}</div>${ov.length > 320 ? `<a href="#" class="moreov">Mehr ⌄</a>` : ""}` : ""}</div>`
+            ${ov ? `<div class="doverview">${esc(ov)}</div>${ov.length > 320 ? `<a href="#" class="moreov">Mehr ⌄</a>` : ""}` : ""}
+            ${LATERNA.user && eps.length ? `<div class="seasonact"><button class="pillbtn" id="seasonw" data-id="${si.id}" data-name="${esc(si.season_number != null ? "Staffel " + si.season_number : si.title)}"></button></div>` : ""}</div>`
             + episodeList(eps);
+          syncSeasonBtn();
+          const sw = box.querySelector("#seasonw");
+          if (sw) sw.onclick = async () => {
+            if (sw.disabled) return;
+            const v = sw.dataset.v === "1";
+            sw.disabled = true;
+            try { await api(`/items/${sw.dataset.id}/watched?value=${v}`, {method: "POST"}); } catch (err) { sw.disabled = false; return toast(err.message || "Fehler"); }
+            sw.disabled = false;
+            box.querySelectorAll(".eplist .epwatch").forEach(t => applyEpWatched(t, v));
+            watchedChanged();
+            refreshShowSeen(it.id);
+            toast(v ? `${sw.dataset.name} als gesehen markiert` : `${sw.dataset.name} als ungesehen markiert`);
+          };
           const mo = box.querySelector(".moreov");
           if (mo) mo.onclick = e => { e.preventDefault(); const o = box.querySelector(".doverview"); o.classList.toggle("open"); mo.textContent = o.classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
         }).catch(e => { if (n === shown) box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
@@ -2281,7 +2317,7 @@ async function detailPage(app, it) {
   // bindings
   const mo = $("#moreov"); if (mo) mo.onclick = e => { e.preventDefault(); $("#ov").classList.toggle("open"); mo.textContent = $("#ov").classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
   const wl = $("#wl"); if (wl) wl.onclick = async () => { await api(`/items/${it.id}/watchlist`, {method: it.in_watchlist ? "DELETE" : "POST"}); location.reload(); };
-  $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!watched}`, {method: "POST"}); watchedChanged(); location.reload(); };
+  $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!$("#watched").classList.contains("on")}`, {method: "POST"}); watchedChanged(); location.reload(); };
   $("#share").onclick = async () => { const url = location.origin + "/item/" + it.id; try { await navigator.clipboard.writeText(url); toast("Link kopiert"); } catch { prompt("Link:", url); } };
   $("#rate").onclick = () => ratingDialog(it);
   const off = $("#offline"); if (off) off.onclick = () => offlineDialog(it);
