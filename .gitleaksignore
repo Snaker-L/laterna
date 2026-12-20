@@ -1,3 +1,5 @@
 # Fehlalarm: das Suchmuster des eigenen Scanners (tools/secretscan.py) im ersten Commit,
 # kein echter Schluessel. Seit 0.73.4 ist das Muster so geschrieben, dass gitleaks es nicht mehr meldet.
+# Der erste Commit hat nach einem Umschreiben der Historie einen neuen Hash (a06f8bb), der alte bleibt fuer Klone von davor.
 cbac6cea834c129313b89cee88cc74bb37bfba06:tools/secretscan.py:private-key:24
+a06f8bb88dc0ee34e5b6d6c78ba983a6cd661ab1:tools/secretscan.py:private-key:24
