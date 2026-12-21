@@ -32,7 +32,8 @@ EPISODE = """<div class="change_translation_text" data-language="deu" data-title
 
 
 @pytest.fixture
-def site(monkeypatch):
+def site(monkeypatch, tmp_path):
+    monkeypatch.setattr(tvdbweb, "CACHE_DIR", tmp_path)
     tvdbweb._series.clear()
     tvdbweb._episodes.clear()
     monkeypatch.setattr(tvdbweb, "_failed_at", 0.0)
@@ -57,7 +58,8 @@ def test_list_in_library_language(site):
     assert e == {"title": "Der Ausflug (#12)", "overview": "Anna & René", "still_url": "https://artworks.thetvdb.com/banners/episodes/1/111.jpg"}
     e3 = tvdbweb.episode(42, 4, 3, "de-DE")
     assert e3["title"] == "Ohne Text (#13)" and e3["overview"] is None and e3["still_url"] is None
-    assert len(calls) == 2  # cached: series page and list once
+    # cached: series page and list once; for the episode without text its own page was asked (not there)
+    assert len(calls) == 3
 
 
 def test_other_original_language_uses_episode_translation(site):
@@ -75,3 +77,46 @@ def test_site_down_gives_none_and_is_not_asked_again(site):
     assert tvdbweb.episode(42, 4, 2, "de-DE") is None
     assert tvdbweb.episode(42, 4, 3, "de-DE") is None
     assert len(calls) == 1
+
+
+SPECIALS = """<table class="table"><tbody>
+  <tr>
+    <td>S00E13</td>
+    <td>
+      <a href="/series/kinderstunde/episodes/913">
+          Wer bringt den Schnee?
+      </a>
+      <div></div>
+    </td>
+    <td><div>December 6, 2016</div></td>
+  </tr>
+  <tr>
+    <td>S00E204</td>
+    <td><a href="/series/kinderstunde/episodes/914">Basteln mit Papier</a></td>
+  </tr>
+</tbody></table>"""
+
+
+def test_specials_table_and_text_from_episode_page(site):
+    pages, _calls = site
+    pages["series"] = SERIES.format(lang="German")
+    pages["https://thetvdb.com/series/kinderstunde/allseasons/official"] = LIST.format(t2="Der Ausflug", o2="x")
+    pages["https://thetvdb.com/series/kinderstunde/seasons/official/0"] = SPECIALS
+    pages["https://thetvdb.com/series/kinderstunde/episodes/913"] = '<div class="change_translation_text" data-language="deu" data-title="Wer bringt den Schnee?"><p>Nikolaus.</p></div>'
+    pages["https://thetvdb.com/series/kinderstunde/episodes/914"] = (
+        '<div class="change_translation_text" data-language="deu" data-title="Basteln mit Papier"><p>Basteln.</p></div>')
+    assert tvdbweb.episode(42, 0, 13, "de-DE")["title"] == "Wer bringt den Schnee?"
+    e = tvdbweb.episode(42, 0, 204, "de-DE")
+    assert e["title"] == "Basteln mit Papier" and e["overview"] == "Basteln."
+
+
+def test_disk_cache_survives_restart(site):
+    pages, calls = site
+    pages["series"] = SERIES.format(lang="German")
+    pages["https://thetvdb.com/series/kinderstunde/allseasons/official"] = LIST.format(t2="Der Ausflug", o2="Text")
+    assert tvdbweb.episode(42, 4, 2, "de-DE")["title"] == "Der Ausflug"
+    n = len(calls)
+    tvdbweb._series.clear()  # like a restart of Laterna: only the files are left
+    tvdbweb._episodes.clear()
+    assert tvdbweb.episode(42, 4, 2, "de-DE")["overview"] == "Text"
+    assert len(calls) == n

@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import config, db, ffmpeg, lidarr, metadata
+from . import config, db, ffmpeg, lidarr, metadata, tvdbweb
 
 log = logging.getLogger("laterna.scanner")
 
@@ -96,8 +96,8 @@ def parse_episode(name: str) -> tuple[int | None, int | None, str]:
         return None, None, clean_title(stem)
     season, episode = int(m.group(1)), int(m.group(2))
     rest = re.sub(r"^[\s._-]+", "", stem[m.end():])
-    title = clean_title(rest) if rest.strip() else ""
-    if not title or title == "Unbekannt":
+    title = tvdbweb.clean_title(clean_title(rest)) if rest.strip() else ""  # without TheTVDB's "(#12)"
+    if not title or title == "Unbekannt" or not tvdbweb.usable(title):  # "TBA": Sonarr's name for "no title yet"
         title = f"Episode {episode}"
     return season, episode, title
 

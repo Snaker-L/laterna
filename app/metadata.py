@@ -934,8 +934,16 @@ def fetch_show(client: httpx.Client, show: dict) -> bool:
         _apply(season["id"], title=f"Staffel {num}" if num else "Specials", overview=None if running else sd.get("overview"))
         if not season.get("has_poster"):  # mapped seasons have no own poster at TMDB: use the one long season's or the show's
             _download(client, season["id"], "poster", sd.get("poster_path") or (d.get("poster_path") if running else None), "w500")
+    # episodes no source knows (neither TMDB nor TheTVDB): the title of the file name - but never "TBA" or "… (#12)"
+    planned = {ep["id"] for ep, _e, _n in plan["episodes"]}
+    for r in db.q("""SELECT e.id, e.title, e.path, e.episode_number FROM items e JOIN items s ON e.parent_id = s.id
+                     WHERE s.parent_id = ? AND e.type = 'episode'""", (show["id"],)):
+        if r["id"] not in planned and r["title"] and (not tvdbweb.usable(r["title"]) or tvdbweb.clean_title(r["title"]) != r["title"]):
+            _apply(r["id"], title=_no_title_left(None, r["path"], number=r["episode_number"]))
     if plan["sonarr"]:
         log.info("%s: %d Folgen kennt TMDB nicht, Daten von TheTVDB über Sonarr", show["title"], plan["sonarr"])
+    if plan["tvdb_text"]:
+        log.info("%s: %d Folgen ohne deutschen Text bei TMDB - Text von TheTVDB eingesetzt", show["title"], plan["tvdb_text"])
     if plan["en_text"]:
         log.info("%s: %d Folgen ohne deutschen Text bei TMDB - englischer Text eingesetzt", show["title"], plan["en_text"])
     if plan["by_title"]:
@@ -1097,7 +1105,28 @@ def _runtime_pairs(rows: list[dict], tmdb_eps: dict[int, dict]) -> tuple[dict[in
 
 def _generic_name(name: str | None) -> bool:
     k = _ep_key(name or "")
-    return not k or bool(GENERIC_EP_RE.match(k))
+    return not k or bool(GENERIC_EP_RE.match(k)) or not tvdbweb.usable(name)  # also "TBA" and the like
+
+
+def _file_display_title(path: str | None) -> str:
+    """The episode title as the file name writes it ("… - S22E05 - Im Garten WEBDL-1080p.mkv" -> "Im Garten"),
+    without TheTVDB's "(#12)"; "" if the name has none or only a placeholder ("TBA", "Episode 5")."""
+    from .scanner import parse_episode  # noqa: PLC0415
+    if not path:
+        return ""
+    _, _, t = parse_episode(os.path.basename(path))
+    t = tvdbweb.clean_title(t)
+    return t if t != "Unbekannt" and tvdbweb.usable(t) else ""
+
+
+def _no_title_left(local: dict | None, path: str | None, *more: str | None, number: int | None = None) -> str:
+    """First real title of: TheTVDB's in the library's language, the file name's, the others given (Sonarr's English);
+    else "Folge <n>". Every one without "(#12)"; "TBA", "Episode 12" … do not count."""
+    for t in ((local or {}).get("title"), _file_display_title(path), *more):
+        t = tvdbweb.clean_title(t)
+        if tvdbweb.usable(t):
+            return t
+    return f"Folge {number}" if number is not None else ""
 
 
 def _title_match(local: str, name: str) -> bool:
@@ -1176,7 +1205,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     cache: dict = {}
     if sd1 is not None:
         cache[1] = sd1
-    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0, "en_text": 0,
+    out = {"seasons": [], "episodes": [], "by_title": 0, "checked": 0, "ok": 0, "num_ok": 0, "sonarr": 0, "by_date": 0, "en_text": 0, "tvdb_text": 0,
            "claimed": 0, "by_runtime": 0}
     index: _TitleIndex | None = None
 
@@ -1203,7 +1232,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
         tvdb = {}
     tvdb_id: int | None = None
 
-    def tvdb_local(season: int, number: int) -> dict | None:
+    def tvdb_local(season: int, number: int, translate: bool = True) -> dict | None:
         """The episode from TheTVDB's web site in the library's language (no key needed), or None."""
         nonlocal tvdb_id
         if tvdb_id is None:
@@ -1213,7 +1242,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
             except Exception:  # noqa: BLE001
                 tvdb_id = 0
         try:
-            return tvdbweb.episode(tvdb_id, season, number, language()) if tvdb_id else None
+            return tvdbweb.episode(tvdb_id, season, number, language(), translate=translate) if tvdb_id else None
         except Exception:  # noqa: BLE001
             log.exception("TheTVDB-Webseite: %s S%02dE%02d", show.get("title"), season or 0, number or 0)
             return None
@@ -1229,6 +1258,19 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 log.exception("Sonarr-Dateien für %s nicht abrufbar", show.get("title"))
                 originals = {}
         return originals.get(os.path.basename(row.get("path") or "").lower())
+
+    def from_sonarr(ep: dict, e: dict | None, num: int, sv: dict) -> tuple[dict, str]:
+        """TMDB has no such episode (other cut, other order, missing): TheTVDB's data via Sonarr - it belongs to this
+        file. Sonarr has the texts only in English: TheTVDB's site has them in the library's language."""
+        if not e or e.get("id") != sv["id"]:
+            ep["_remap"] = True
+        local = tvdb_local(num, ep["episode_number"])
+        title = _no_title_left(local, ep.get("path"), sv.get("title"), number=ep["episode_number"])
+        out["sonarr"] += 1
+        out["ok"] += 1
+        return {"id": sv["id"], "name": title, "overview": (local or {}).get("overview") or sv.get("overview"),
+                "air_date": sv.get("air_date"), "still_url": sv.get("still_url") or (local or {}).get("still_url"),
+                "vote_average": None}, title
     for season in lib_seasons:
         num = season["season_number"]
         running = absolute and num >= 1
@@ -1312,6 +1354,13 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
             if st and (len(st) < 4 or GENERIC_EP_RE.match(st)):
                 st = ""
             keys = [k for k in (t, st) if k]  # file name title (often German), TheTVDB's title from Sonarr (English)
+            if not keys and sv and ep["id"] not in claimed and not tvdbweb.usable(sv.get("title")):
+                # "TBA" in the file name and at Sonarr: TheTVDB's site may have the title in the library's language -
+                # without it a missing TMDB number would pass for the second half of the episode before
+                lt = tvdbweb.clean_title((tvdb_local(num, ep["episode_number"]) or {}).get("title"))
+                lk = FILE_QUALITY_RE.sub("", _ep_key(lt)) if tvdbweb.usable(lt) else ""
+                if len(lk) >= 4:
+                    keys = [lk]
             if keys:
                 index = get_index()
                 out["checked"] += 1
@@ -1331,34 +1380,32 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                         # episode with this number aired the same day: it is the same one - keep TMDB's (German) data
                         out["by_date"] += 1
                         out["ok"] += 1
-                    elif sv and sv.get("title"):
-                        # TMDB has no such episode (other cut, other order, missing): TheTVDB's data via Sonarr -
-                        # mostly English, but it belongs to this file
-                        if not e or e.get("id") != sv["id"]:
-                            ep["_remap"] = True
-                        # Sonarr has TheTVDB's texts only in English: the site has them in the library's language
-                        local = tvdb_local(num, ep["episode_number"])
-                        title = tvdbweb.clean_title((local or {}).get("title"))
-                        if not title or title.startswith("(#"):  # TheTVDB has only "(#300)" there: no title of its own
-                            title = tvdbweb.clean_title(sv["title"])
-                        e = {"id": sv["id"], "name": title, "overview": (local or {}).get("overview") or sv["overview"],
-                             "air_date": sv["air_date"], "still_url": sv["still_url"] or (local or {}).get("still_url"),
-                             "vote_average": None}
-                        name = title
-                        out["sonarr"] += 1
-                        out["ok"] += 1
+                    elif sv and (sv.get("title") or not e):
+                        e, name = from_sonarr(ep, e, num, sv)
+            elif not e and sv:  # no title anywhere to compare ("TBA" in file and at Sonarr), TMDB has no such number
+                e, name = from_sonarr(ep, e, num, sv)
             if e:
                 name = name or e.get("name") or ep["title"]
                 if _generic_name(name):  # German name is only "Folge 42": English name, else TheTVDB's
                     name = readable(e, name) or name
                 if name == ep["title"]:  # fell back to the file name's title: "A + B" shown as "A / B" like everywhere else
-                    name = tvdbweb.clean_title(PLUS_SPLIT_RE.sub(" / ", name))  # Sonarr names files "Trip (#12)"
+                    name = PLUS_SPLIT_RE.sub(" / ", name)
+                name = tvdbweb.clean_title(name)  # "(#12)" never belongs to a title, whatever the source (Sonarr names files so)
+                if not tvdbweb.usable(name):  # "TBA" everywhere: TheTVDB's site, the file name, else "Folge 12"
+                    name = _no_title_left(tvdb_local(num, ep["episode_number"]), ep.get("path"), number=ep["episode_number"])
                 out["episodes"].append((ep, e, name, sv))
-    # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TMDB's English text,
-    # else TheTVDB's via Sonarr (keyed by the file's own numbers, so it always belongs to this file) - better than none
+    # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TheTVDB's in the library's
+    # language from its web site, else TMDB's English text, else TheTVDB's via Sonarr (TheTVDB's are keyed by the file's
+    # own numbers, so they always belong to this file) - better than none
     for i, (ep, e, name, sv) in enumerate(out["episodes"]):
         if e.get("overview"):
             continue
+        if sv:  # Sonarr knows the episode: TheTVDB has it under the file's numbers
+            ov = (tvdb_local(ep["season_number"], ep["episode_number"], translate=False) or {}).get("overview")
+            if ov:
+                out["episodes"][i] = (ep, {**e, "overview": ov}, name, sv)
+                out["tvdb_text"] += 1
+                continue
         ov = None if str(e.get("id", "")).startswith("sonarr:") else get_index().en_overview.get(e.get("id"))
         ov = ov or (sv or {}).get("overview")
         if ov:

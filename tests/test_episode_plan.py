@@ -238,7 +238,7 @@ def test_sonarr_fallback_prefers_local_tvdb_title_without_number(monkeypatch):
            3: {"title": "(#13)", "overview": None, "still_url": None}}  # no German title at TheTVDB
     asked = []
 
-    def fake_episode(tvdb_id, season, number, language):
+    def fake_episode(tvdb_id, season, number, language, translate=True):
         asked.append((tvdb_id, season, number))
         return web.get(number)
     monkeypatch.setattr(arr, "_maps", lambda: {"series": {arr._norm("Kinderstunde"): {"tvdbId": 4711}}})
@@ -256,3 +256,41 @@ def test_clean_title_only_trailing_number():
     assert tvdbweb.clean_title("Im Zoo (#1234) ") == "Im Zoo"
     assert tvdbweb.clean_title("Der #1 Hit (Teil 2)") == "Der #1 Hit (Teil 2)"
     assert tvdbweb.clean_title("Wir sind #1") == "Wir sind #1"
+
+
+def test_tba_is_no_title(monkeypatch):
+    """Sonarr/TheTVDB write "TBA" until an episode has a title: then TheTVDB's site in the library's language, else the
+    file name's title, else "Folge <n>" - never "TBA"."""
+    from app import tvdbweb
+    files = ["Kinderzimmer - S01E01 - Anfang WEBDL-720p.mkv", "Kinderzimmer - S01E02 - TBA WEBDL-720p.mkv",
+             "Kinderzimmer - S01E03 - TBA WEBDL-720p.mkv", "Kinderzimmer - S01E04 - Im Schnee (#7) WEBDL-720p.mkv"]
+    sonarr = {(1, n): {"id": f"sonarr:{n}", "title": "TBA", "overview": None, "air_date": None, "still_url": None} for n in (2, 3, 4)}
+    sonarr[(1, 1)] = {"id": "sonarr:1", "title": "Beginning", "overview": "en text", "air_date": None, "still_url": None}
+    web = {1: {"title": "Anfang", "overview": "Anfangstext", "still_url": None}, 2: {"title": "Der Ausflug", "overview": "de Text", "still_url": None}}
+    monkeypatch.setattr(arr, "_maps", lambda: {"series": {arr._norm("Kinderzimmer"): {"tvdbId": 4712}}})
+    monkeypatch.setattr(tvdbweb, "episode", lambda tvdb_id, season, number, language, translate=True: web.get(number))
+    # TMDB knows episodes 1 and 9 only (one alone would look like a merged double episode)
+    got, plan = _setup_show(monkeypatch, "Kinderzimmer", files, [600] * 4, {1: "Anfang", 9: "Neun"}, {1: "Beginning", 9: "Nine"}, 10,
+                            sonarr_eps=sonarr)
+    assert got[2] == ("sonarr:2", "Der Ausflug") and got[3] == ("sonarr:3", "Folge 3") and got[4] == ("sonarr:4", "Im Schnee"), got
+    # TMDB has episode 1 without German text: TheTVDB's German one comes before Sonarr's English one
+    e1 = next(e for ep, e, name in plan["episodes"] if ep["episode_number"] == 1)
+    assert got[1][0] == 1 and e1["overview"] == "Anfangstext" and plan["tvdb_text"] == 1
+
+
+def test_placeholder_titles():
+    from app import tvdbweb
+    for t in ("TBA", "tbd", "", None, "Episode 12", "Folge 3", "(#300)", "TBA (#12)"):
+        assert not tvdbweb.usable(t), t
+    for t in ("Fernrohr", "Der Ausflug (#12)", "Tabaluga", "Wir sind #1"):
+        assert tvdbweb.usable(t), t
+    assert metadata._file_display_title("/x/Show - S22E05 - Im Garten WEBDL-1080p.mkv") == "Im Garten"
+    assert metadata._file_display_title("/x/Show - S04E02 - Quiz (#97) WEBDL-1080p.mkv") == "Quiz"
+    assert metadata._file_display_title("/x/Show - S07E04 - TBA WEBDL-1080p.mkv") == ""
+    assert metadata._no_title_left(None, "/x/Show - S07E04 - TBA WEBDL-1080p.mkv", "TBA", number=4) == "Folge 4"
+
+
+def test_scanner_drops_tba_and_running_number():
+    from app.scanner import parse_episode
+    assert parse_episode("Show - S07E04 - TBA WEBDL-1080p.mkv") == (7, 4, "Episode 4")
+    assert parse_episode("Show - S04E02 - Quiz (#97) WEBDL-1080p.mkv") == (4, 2, "Quiz")
