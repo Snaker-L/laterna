@@ -13,11 +13,32 @@ from . import config, db, events
 log = logging.getLogger("laterna.optimize")
 
 
-def out_dir() -> Path:
-    """Where the optimised files go: setting 'optimize_dir' (e.g. a mounted NAS share), default <config>/optimized."""
+def _is_offline(profile: str | None) -> bool:
+    return profile in OFFLINE_PROFILES
+
+
+def offline_dir_set() -> bool:
+    """A folder of its own for the offline copies (setting 'offline_dir'); empty = they go to optimize_dir like before."""
     from . import serverconf
+    return bool((serverconf.get("offline_dir") or "").strip())
+
+
+def out_dir(profile: str | None = None) -> Path:
+    """Where the optimised files go: setting 'optimize_dir' (e.g. a mounted NAS share), default <config>/optimized.
+    Offline copies (phone/tablet app) go to 'offline_dir' when that is set; all other profiles never do."""
+    from . import serverconf
+    if _is_offline(profile) and offline_dir_set():
+        return Path(serverconf.get("offline_dir").strip())
     p = (serverconf.get("optimize_dir") or "").strip()
     return Path(p) if p else config.CONFIG_DIR / "optimized"
+
+
+def all_out_dirs() -> list[Path]:
+    """Every folder conversions write to (for creating them and cleaning up .part leftovers)."""
+    dirs = [out_dir()]
+    if offline_dir_set() and out_dir(OFFLINE_PROFILES[0]) != dirs[0]:
+        dirs.append(out_dir(OFFLINE_PROFILES[0]))
+    return dirs
 
 
 def free_gb(path: Path | None = None) -> float:
@@ -31,27 +52,32 @@ def free_gb(path: Path | None = None) -> float:
         return 0.0
 
 
-def min_free_gb() -> float:
+def min_free_gb(profile: str | None = None) -> float:
+    """Minimum free space for the profile's folder; offline copies in their own folder: 'offline_min_free_gb' (0 = same value)."""
     from . import serverconf
+    if _is_offline(profile) and offline_dir_set() and serverconf.get("offline_min_free_gb") > 0:
+        return float(max(1, serverconf.get("offline_min_free_gb")))
     return float(max(1, serverconf.get("optimize_min_free_gb")))
 
 
-def space_status() -> dict:
-    """Free space on the target drive and whether conversions may run (the brake that keeps the disk from filling up)."""
-    free, need = free_gb(), min_free_gb()
-    return {"dir": str(out_dir()), "free_gb": round(free, 1), "min_free_gb": need, "ok": free >= need}
+def space_status(profile: str | None = None) -> dict:
+    """Free space on the drive the profile writes to and whether conversions may run (the brake that keeps the disk
+    from filling up). A full offline folder does not stop the other conversions, and the other way round."""
+    d = out_dir(profile)
+    free, need = free_gb(d), min_free_gb(profile)
+    return {"dir": str(d), "free_gb": round(free, 1), "min_free_gb": need, "ok": free >= need}
 
 
-_last_space_warn = 0.0
+_last_space_warn: dict[str, float] = {}
 
 
-def space_ok() -> bool:
-    global _last_space_warn
-    st = space_status()
-    if not st["ok"] and time.time() - _last_space_warn > 3600:
-        _last_space_warn = time.time()
-        log.warning("Optimierung pausiert: nur %.1f GB frei auf %s (Mindestwert %s GB)", st["free_gb"], st["dir"], st["min_free_gb"])
-        events.record("error", f"Optimierung pausiert: nur {st['free_gb']} GB frei auf {st['dir']} (Mindestwert {st['min_free_gb']} GB)")
+def space_ok(profile: str | None = None) -> bool:
+    st = space_status(profile)
+    if not st["ok"] and time.time() - _last_space_warn.get(st["dir"], 0) > 3600:
+        _last_space_warn[st["dir"]] = time.time()
+        what = "Offline-Kopien" if _is_offline(profile) and offline_dir_set() else "Optimierung"
+        log.warning("%s pausiert: nur %.1f GB frei auf %s (Mindestwert %s GB)", what, st["free_gb"], st["dir"], st["min_free_gb"])
+        events.record("error", f"{what} pausiert: nur {st['free_gb']} GB frei auf {st['dir']} (Mindestwert {st['min_free_gb']} GB)")
     return st["ok"]
 PROFILES = {  # name: (label, max height, crf)
     "mobile": ("Mobil (720p)", 720, 23),
@@ -74,10 +100,11 @@ _procs: dict[int, subprocess.Popen] = {}
 
 
 def start_worker() -> None:
-    try:
-        out_dir().mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        log.warning("Ordner für optimierte Versionen nicht anlegbar (%s): %s", out_dir(), e)
+    for d in all_out_dirs():
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            log.warning("Ordner für %s nicht anlegbar (%s): %s", "optimierte Versionen" if d == out_dir() else "Offline-Kopien", d, e)
     db.ex("UPDATE optimized SET status = 'queued', progress = 0 WHERE status = 'running'")  # interrupted by a restart
     cleanup_missing()
     from . import serverconf
@@ -92,12 +119,13 @@ def cleanup_missing() -> int:
         if not r["path"] or not os.path.exists(r["path"]):
             db.ex("DELETE FROM optimized WHERE id = ?", (r["id"],))
             n += 1
-    try:
-        for f in out_dir().glob("*.part.mp4"):
-            if f.stat().st_mtime < time.time() - 3600 and not any(p.poll() is None for p in _procs.values()):
-                f.unlink(missing_ok=True)
-    except OSError:
-        pass
+    for d in all_out_dirs():
+        try:
+            for f in d.glob("*.part.mp4"):
+                if f.stat().st_mtime < time.time() - 3600 and not any(p.poll() is None for p in _procs.values()):
+                    f.unlink(missing_ok=True)
+        except OSError:
+            pass
     if n:
         log.info("%d optimierte Versionen ohne Datei aus der Liste entfernt", n)
     return n
@@ -172,9 +200,23 @@ def best_for(item_id: int) -> dict | None:
 
 def _claim() -> dict | None:
     with _claim_lock:
-        row = db.q1("SELECT * FROM optimized WHERE status = 'queued' ORDER BY created_at LIMIT 1")
-        if row and not space_ok():  # the brake: queued items simply wait until there is room again
-            return None
+        # the brake: queued items simply wait until there is room again - per target folder, so a full offline
+        # folder does not hold up the other conversions (and the other way round)
+        ph = ",".join("?" * len(OFFLINE_PROFILES))
+        row = None
+        if not offline_dir_set():
+            row = db.q1("SELECT * FROM optimized WHERE status = 'queued' ORDER BY created_at LIMIT 1")
+            if row and not space_ok():
+                return None
+        else:
+            cond = []
+            if space_ok():
+                cond.append(f"profile NOT IN ({ph})")
+            if space_ok(OFFLINE_PROFILES[0]):
+                cond.append(f"profile IN ({ph})")
+            if cond:
+                params = [p for c in cond for p in OFFLINE_PROFILES]
+                row = db.q1(f"SELECT * FROM optimized WHERE status = 'queued' AND ({' OR '.join(cond)}) ORDER BY created_at LIMIT 1", params)
         if row:
             db.ex("UPDATE optimized SET status = 'running', progress = 0 WHERE id = ?", (row["id"],))
         return row
@@ -239,7 +281,7 @@ def _convert(row: dict) -> None:
     from . import serverconf
     item = db.q1("SELECT id, title, path, duration, media_info FROM items WHERE id = ?", (row["item_id"],))
     label, max_h, crf = PROFILES[row["profile"]]
-    out = out_dir() / f"{item['id']}-{row['profile']}.mp4"
+    out = out_dir(row["profile"]) / f"{item['id']}-{row['profile']}.mp4"  # offline copies: their own folder when set
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
     vf = ["-vf", f"scale=-2:'min({max_h},ih)'"] if max_h else []
@@ -262,7 +304,7 @@ def _convert(row: dict) -> None:
             db.ex("UPDATE optimized SET progress = ? WHERE id = ?", (min(99.0, int(m.group(1)) / 1e6 / dur * 100), row["id"]))
         if time.time() - last_space > 20:  # the brake also stops a running conversion before the drive is full
             last_space = time.time()
-            st = space_status()
+            st = space_status(row["profile"])
             if not st["ok"]:
                 no_space = f"Zu wenig freier Speicher auf {st['dir']}: {st['free_gb']} GB frei, Mindestwert {st['min_free_gb']} GB"
                 proc.kill()
@@ -273,7 +315,7 @@ def _convert(row: dict) -> None:
         tmp.unlink(missing_ok=True)
         db.ex("UPDATE optimized SET status = 'error', error = ? WHERE id = ?", (no_space, row["id"]))
         events.record("error", f"Optimierung abgebrochen: {item['title']} – {no_space}")
-        space_ok()
+        space_ok(row["profile"])
         return
     if not db.q1("SELECT 1 FROM optimized WHERE id = ?", (row["id"],)):  # removed while running
         tmp.unlink(missing_ok=True)

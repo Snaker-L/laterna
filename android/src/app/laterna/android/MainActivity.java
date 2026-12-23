@@ -460,7 +460,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void offlinePlay(String id) {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("id", Integer.parseInt(id))));
         }
-        @JavascriptInterface public void claimUnowned(int uid) { if (!offlineMode) store.claimUnowned(uid); }
+        @JavascriptInterface public void claimUnowned(int uid) { store.currentUid = uid; if (!offlineMode) store.claimUnowned(uid); }
         /** Delete for one profile only (downloads per profile); the file goes when no profile has it any more. */
         @JavascriptInterface public void offlineDeleteFor(String id, int uid) {
             store.deleteFor(Integer.parseInt(id), uid);
@@ -474,6 +474,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void offlineRetry(String id) { store.server = server; store.retry(Integer.parseInt(id)); }
         @JavascriptInterface public void setWifiOnly(boolean on) { store.setWifiOnly(on); }
+        /** "Gesehene Downloads automatisch löschen" on the downloads page. */
+        @JavascriptInterface public void setAutoDelete(boolean on) { store.setAutoDelete(on); }
         @JavascriptInterface public void openLibrary() {
             runOnUiThread(() -> {
                 if (!offlineMode) { load(); return; }

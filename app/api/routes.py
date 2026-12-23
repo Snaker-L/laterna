@@ -2965,9 +2965,21 @@ def _home_build(user: dict) -> dict:
         a["artist"] = db.q1("SELECT id, title FROM items WHERE id = ?", (a["parent_id"],))
     watchlist = api_watchlist(user)[:20]
     # hero: prefer items with a backdrop, otherwise recent ones (the UI falls back to a frame grab)
+    # only what this user has not seen yet: no film they watched or started, no show with even one watched/started episode
+    # (user request 2026-12-23); only when everything is seen does it fall back to all titles
     acl, acl_p = _acl(user)
-    pool = db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0 AND has_backdrop > 0{acl} ORDER BY added_at DESC LIMIT 30", acl_p) \
-        or db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0{acl} ORDER BY added_at DESC LIMIT 30", acl_p)
+    seen = {r["id"] for r in db.q("""SELECT p.item_id AS id FROM progress p WHERE p.user_id = ? AND (p.watched = 1 OR p.position > 30)
+                                     UNION SELECT se.parent_id FROM progress p JOIN items e ON e.id = p.item_id AND e.type = 'episode'
+                                     JOIN items se ON se.id = e.parent_id WHERE p.user_id = ? AND (p.watched = 1 OR p.position > 30)""", (uid, uid))}
+    pool = []
+    for backdrop in (" AND has_backdrop > 0", ""):
+        rows = db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0{backdrop}{acl} ORDER BY added_at DESC LIMIT 300", acl_p)
+        pool = [r for r in rows if r["id"] not in seen][:30]
+        if pool:
+            break
+    if not pool:  # everything seen: as before
+        pool = db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0 AND has_backdrop > 0{acl} ORDER BY added_at DESC LIMIT 30", acl_p) \
+            or db.q(f"SELECT {ITEM_COLS} FROM items WHERE type IN ('movie','show') AND missing = 0{acl} ORDER BY added_at DESC LIMIT 30", acl_p)
     hero = _with_progress(random.sample(pool, min(5, len(pool))), uid) if pool else []
     _title_logos(hero)
     # "Weiterschauen" = everything that was started and is not finished: films/episodes with a position, plus the next episode

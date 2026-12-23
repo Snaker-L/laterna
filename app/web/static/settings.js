@@ -1032,20 +1032,93 @@
         toast(d ? `Offline-Kopien bleiben ${d === 1 ? "1 Tag" : d + " Tage"} nach dem letzten Herunterladen auf dem Server` : "Offline-Kopien bleiben für immer auf dem Server"); render(); }
       catch (e) { toast(e.message); ksave.disabled = false; }
     };
+    // Reiter je Mediathek (nur die mit Kopien), Serien zugeklappt: Serie › Staffel › Folgen.
+    // Gewählter Reiter und aufgeklappte Gruppen überstehen das Neuzeichnen alle 15 s (und das Neuladen der Seite).
+    let tab = localStorage.getItem("laterna.offtab") || "all";
+    const opened = new Set((() => { try { return JSON.parse(localStorage.getItem("laterna.offopen") || "[]"); } catch (e) { return []; } })());
+    const keepOpen = () => localStorage.setItem("laterna.offopen", JSON.stringify([...opened].slice(-200)));
+    const devHint = "Was die Handy/Tablet-App diesem Server gemeldet hat. Die App meldet sich beim Start, nach „Offline verfügbar“ und wenn ein Download fertig ist (ältere App-Versionen nur beim Start).";
+    const lastOf = r => r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
+    const delCell = (r, keep) => r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !keep && r.status === "done" ? `<span class="hint">nie</span>` : "";
+    const row = (r, keep, inShow) => {
+      const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
+      const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
+      const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
+      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(lastOf(r))}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
+        <td>${delCell(r, keep)}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+    };
+    const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
+      ${rows.map(r => row(r, keep, inShow)).join("")}</table></div>`;
+    // Zusammenfassung einer Gruppe (Serie oder Staffel) für die zugeklappte Zeile
+    const summary = rows => {
+      const n = s => rows.filter(r => r.status === s).length, run = rows.filter(r => r.status === "running");
+      const size = rows.reduce((a, r) => a + (r.size || 0), 0);
+      const devs = [...new Set(rows.flatMap(r => r.devices.map(d => d.device)))];
+      const users = [...new Set(rows.flatMap(r => r.requests.map(q => q.user)))];
+      const st = [n("done") === rows.length ? "alle fertig" : n("done") ? `${n("done")} fertig` : "",
+        run.length ? `<span class="ok">${run.length} wird erstellt · ${Math.round(run.reduce((a, r) => a + (r.progress || 0), 0) / run.length)} %</span>` : "",
+        n("queued") ? `${n("queued")} wartet` : "", n("error") ? `<span class="bad">${n("error")} Fehler</span>` : ""].filter(Boolean).join(" · ");
+      const last = rows.map(lastOf).reduce((a, b) => Math.max(a, b), 0);
+      const del = rows.map(r => r.delete_at || 0).filter(Boolean).sort((a, b) => a - b)[0];
+      return {size, html: [st, fmtBytes(size), users.length ? esc(users.join(", ")) : "",
+        devs.length ? `<span title="${esc(devs.join(", "))}">auf ${devs.length === 1 ? esc(devs[0]) : devs.length + " Geräten"}</span>` : `<span title="${esc(devHint)}">auf keinem Gerät gemeldet</span>`,
+        last ? `zuletzt geladen ${when(last)}` : "", del ? `<span title="${when(del)}">Löschung ${inH(del)}</span>` : ""].filter(Boolean).join(" · ")};
+    };
+    const rmBtn = (rows, label) => `<button class="danger" data-rmids="${rows.map(r => r.id).join(",")}" data-rmwhat="${esc(label)}">${rows.some(r => r.status === "done") ? "Löschen" : "Abbrechen"}</button>`;
+    const group = (key, head, rows, inner, label, cls = "") => {
+      const s = summary(rows);
+      return `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${s.html}</div></div>${rmBtn(rows, label)}</summary><div class="offin">${inner}</div></details>`;
+    };
+    const showsHtml = (eps, keep) => {
+      const shows = new Map();
+      eps.forEach(r => { const k = r.show_id || r.show_title || "?"; if (!shows.has(k)) shows.set(k, []); shows.get(k).push(r); });
+      return [...shows.entries()].map(([sid, rows]) => {
+        const name = rows[0].show_title || "Serie", seasons = new Map();
+        rows.forEach(r => { const s = r.season_number || 0; if (!seasons.has(s)) seasons.set(s, []); seasons.get(s).push(r); });
+        const sl = [...seasons.keys()].sort((a, b) => a - b), sName = s => s ? `Staffel ${s}` : "Specials";
+        const eps = n => `${n} Folge${n === 1 ? "" : "n"}`;
+        const poster = rows[0].show_id ? `<img class="offposter" src="/api/items/${rows[0].show_id}/image/poster" alt="" loading="lazy" onerror="this.remove()">` : "";
+        const head = sub => `${poster}<div class="offname"><b>${esc(name)}</b><div class="hint">${sub}</div></div>`;
+        if (sl.length === 1)  // nur eine Staffel: gleich die Folgen
+          return group(`show:${sid}`, head(`${sName(sl[0])} · ${eps(rows.length)}`), rows, table(rows, keep, true), `${name}, ${sName(sl[0])} (${eps(rows.length)})`);
+        const inner = sl.map(s => group(`show:${sid}:${s}`, `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s).length)}</div></div>`,
+          seasons.get(s), table(seasons.get(s), keep, true), `${name}, ${sName(s)} (${eps(seasons.get(s).length)})`, "offseason")).join("");
+        return group(`show:${sid}`, head(`${sl.length} Staffeln · ${eps(rows.length)}`), rows, inner, `${name} – alle ${eps(rows.length)}`);
+      }).join("");
+    };
+    el.addEventListener("toggle", e => {
+      const d = e.target; if (!d.matches || !d.matches("details.offgrp")) return;
+      d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k); keepOpen();
+    }, true);
+    el.addEventListener("click", async e => {
+      const t = e.target.closest("[data-offtab],[data-rmids]"); if (!t) return;
+      e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
+      if (t.dataset.offtab) { tab = t.dataset.offtab; localStorage.setItem("laterna.offtab", tab); render(); return; }
+      const ids = t.dataset.rmids.split(",").filter(Boolean);
+      if (!confirm(`${t.dataset.rmwhat}: ${ids.length === 1 ? "diese Kopie" : `alle ${ids.length} Kopien`} vom Server löschen? Downloads auf den Geräten bleiben.`)) return;
+      t.disabled = true;
+      for (const id of ids) await api(`/conversions/${id}`, {method: "DELETE"}).catch(() => {});
+      toast(ids.length === 1 ? "Kopie gelöscht" : `${ids.length} Kopien gelöscht`);
+      render();
+    });
     const render = async () => {
       const [c, conv] = await Promise.all([api("/offline/copies"), api("/conversions")]);
       const other = conv.items.filter(r => r.status === "done" && !/^offline/.test(r.profile));
       const total = c.copies.reduce((n, r) => n + (r.size || 0), 0);
       const body = $("#offbody", el); if (!body) return;
-      body.innerHTML = `${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>
-      <div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>Titel</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th>Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
-      ${c.copies.map(r => {
-        const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
-        const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint">noch auf keinem Gerät</span>`;
-        const last = r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
-        return `<tr><td>${title(r)}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(last)}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
-          <td>${r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !c.keep_days && r.status === "done" ? `<span class="hint">nie</span>` : ""}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
-      }).join("")}</table></div>` : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
+      const libs = new Map();
+      c.copies.forEach(r => { const k = String(r.library_id || 0); if (!libs.has(k)) libs.set(k, {name: r.library_name || "Ohne Mediathek", rows: []}); libs.get(k).rows.push(r); });
+      if (tab !== "all" && !libs.has(tab)) tab = "all";
+      const rows = tab === "all" ? c.copies : libs.get(tab).rows;
+      const sum = list => `${list.length} Kopie${list.length === 1 ? "" : "n"} · ${fmtBytes(list.reduce((n, r) => n + (r.size || 0), 0))}`;
+      const so = c.storage, store = so ? `<p class="hint offstore">Speicherort neuer Offline-Kopien: <code>${esc(so.dir)}</code>${so.own ? "" : " (gleicher Ordner wie die optimierten Versionen)"} · ${so.free_gb} GB frei${so.ok ? "" : ` – <span class="bad">weniger als ${so.min_free_gb} GB, neue Offline-Kopien warten</span>`} · <a href="#aufgaben" style="color:var(--accent)">ändern</a></p>` : "";
+      const tabs = libs.size > 1 ? `<div class="segtabs offtabs"><button class="${tab === "all" ? "primary" : ""}" data-offtab="all">Alle <span class="hint">${c.copies.length}</span></button>${
+        [...libs.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, l]) => `<button class="${tab === k ? "primary" : ""}" data-offtab="${k}">${esc(l.name)} <span class="hint">${l.rows.length}</span></button>`).join("")}</div>` : "";
+      const movies = rows.filter(r => r.type !== "episode"), eps = rows.filter(r => r.type === "episode");
+      body.innerHTML = `${store}${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>${tabs}
+      ${movies.length ? `<h3 class="offh">Filme <span class="hint">${sum(movies)}</span></h3>${table(movies, c.keep_days, false)}` : ""}
+      ${eps.length ? `<h3 class="offh">Serien <span class="hint">${sum(eps)}</span></h3>${showsHtml(eps, c.keep_days)}` : ""}`
+      : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
       ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
       el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm("Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
     };
@@ -2130,7 +2203,9 @@
       {k: "maint_auto_optimize", type: "check", label: "Automatisch optimieren", hint: "Wie bei den großen Streaming-Diensten: Dateien, die ein Gerät nicht direkt abspielen kann, bekommen nachts eine optimierte Version (TV 1080p). Pro Mediathek abschaltbar (Mediathek › Erweitert)."},
       {k: "maint_refresh_meta", type: "check", label: "Erneuere Metadaten der Mediatheken regelmäßig", hint: "Titel ohne TMDB-Treffer alle drei Tage erneut suchen."},
       {k: "optimize_dir", label: "Ordner für optimierte Versionen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine eingebundene Freigabe, z. B. /mnt/shares/nas/laterna-optimiert."},
+      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", hint: "Leer = gleicher Ordner wie die optimierten Versionen. Pfad im Container, z. B. eine eingebundene NAS-Freigabe. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien bleiben, wo sie sind, nur neue landen im neuen Ordner."},
       {k: "optimize_min_free_gb", type: "number", label: "Mindestens freier Speicher (GB)", hint: "Konvertierungen pausieren, sobald auf dem Ziel-Laufwerk weniger frei ist – auch laufende werden abgebrochen."},
+      {k: "offline_min_free_gb", type: "number", label: "Mindestens freier Speicher für Offline-Kopien (GB)", hint: "Nur mit eigenem Ordner für Offline-Kopien. 0 = gleicher Wert wie oben. Ist dieser Ordner voll, warten nur die Offline-Kopien, die übrigen Optimierungen laufen weiter (und umgekehrt)."},
     ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));
     el.insertAdjacentHTML("beforeend", `<hr><h3 class="fhead">Letzte Ausführung</h3><table>${Object.entries(m.tasks).map(([k, l]) => `<tr><td>${esc(l)}</td><td>${m.last[k] ? fmtDate(m.last[k]) : "<span class='muted'>noch nie</span>"}</td></tr>`).join("")}</table>
       <p><button id="runnow" ${m.running ? "disabled" : ""}>${m.running ? "Wartung läuft…" : "Wartung jetzt ausführen"}</button></p>

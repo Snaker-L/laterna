@@ -26,6 +26,8 @@ DEFAULTS = {
     "maint_analyze": True, "maint_auto_optimize": False, "maint_refresh_meta": True,
     # Optimierte Versionen: target folder (e.g. a mounted share) and the free-space brake
     "optimize_dir": str(config.CONFIG_DIR / "optimized"), "optimize_min_free_gb": 10,
+    # Offline copies (phone/tablet app) in a folder of their own; empty = optimize_dir. 0 GB = same brake as optimize_min_free_gb
+    "offline_dir": "", "offline_min_free_gb": 0,
     # Offline copies for the phone/tablet app: days on the server after the last download (0 = keep for good)
     "offline_keep_days": 1,
     # Anmeldung: login lifetime and HTTPS-only cookies (start values from LATERNA_SESSION_DAYS / _SECURE_COOKIES)
@@ -69,7 +71,41 @@ def all_values() -> dict:
     return {k: get(k) for k in DEFAULTS}
 
 
+def check_offline_dir(path: str) -> str:
+    """Offline-copy folder chosen in the settings: absolute, outside every library folder, creatable and writable
+    (checked with a test file). Returns the cleaned path; raises ValueError with a German message."""
+    import os
+    import uuid
+    p = (path or "").strip()
+    if not p:
+        return ""
+    p = p.rstrip("/") or "/"
+    if not p.startswith("/") or p == "/":
+        raise ValueError("Ordner für Offline-Kopien: bitte einen vollständigen Pfad im Container angeben, z. B. /mnt/offline")
+    for r in db.q("SELECT path FROM library_folders"):
+        root = (r["path"] or "").rstrip("/")
+        if root and (p == root or p.startswith(root + "/")):
+            raise ValueError(f"Ordner für Offline-Kopien liegt in einem Mediathek-Ordner ({root}) – bitte einen Ordner außerhalb wählen")
+    try:
+        os.makedirs(p, exist_ok=True)
+    except OSError as e:
+        raise ValueError(f"Ordner für Offline-Kopien lässt sich nicht anlegen: {p} ({e.strerror or e})")
+    test = os.path.join(p, f".laterna-test-{uuid.uuid4().hex[:8]}")
+    try:
+        with open(test, "wb") as f:
+            f.write(b"laterna")
+        os.remove(test)
+    except OSError as e:
+        raise ValueError(f"In den Ordner für Offline-Kopien kann Laterna nicht schreiben: {p} ({e.strerror or e})")
+    return p
+
+
 def set_values(values: dict) -> dict:
+    # check the offline folder first, so a refused folder saves nothing of the form; unchanged = no check
+    # (the maintenance form always sends every field, a share that is offline right now must not block the rest)
+    if "offline_dir" in values:
+        new = str(values.get("offline_dir") or "").strip()
+        values = {**values, "offline_dir": new if new == get("offline_dir") else check_offline_dir(new)}
     for k, v in values.items():
         if k not in DEFAULTS:
             continue
@@ -89,6 +125,8 @@ def set_values(values: dict) -> dict:
             v = max(0, min(23, v))
         if k == "watched_threshold":
             v = max(50, min(100, v))
+        if k == "offline_min_free_gb":
+            v = max(0, min(1000, v))  # 0 = same value as optimize_min_free_gb
         if k == "optimize_min_free_gb":
             v = max(1, min(1000, v))
         if k == "offline_keep_days":

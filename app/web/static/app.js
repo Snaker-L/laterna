@@ -419,7 +419,7 @@ const pages = {
     };
     const head = () => `<div class="toolbar"><h1>Downloads</h1><span class="muted">${data.items.length ? data.items.length + (data.items.length === 1 ? " Titel" : " Titel") : ""}</span><span style="flex:1"></span>
       ${data.items.length ? `<button id="dlsel" class="${selecting ? "primary" : ""}">${selecting ? "Fertig" : "Auswählen"}</button>` : ""}</div>`;
-    const foot = () => `<div class="dlfoot"><label><input type="checkbox" id="dlwifi" ${data.wifi_only ? "checked" : ""}> Nur über WLAN herunterladen</label>${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}</div>`;
+    const foot = () => `<div class="dlfoot"><label><input type="checkbox" id="dlwifi" ${data.wifi_only ? "checked" : ""}> Nur über WLAN herunterladen</label>${A.setAutoDelete ? `<label title="Eine Folge oder ein Film, den du bis zum Ende geschaut hast, wird danach vom Gerät gelöscht. Gesehen bleibt gesehen."><input type="checkbox" id="dlauto" ${data.auto_delete ? "checked" : ""}> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}</div>`;
     const overview = () => {
       const movies = data.items.filter(e => e.kind !== "episode").sort((a, b) => a.title.localeCompare(b.title));
       const sh = shows(), names = Object.keys(sh).sort();
@@ -478,7 +478,7 @@ const pages = {
       view = v; window.scrollTo(0, 0); render(true);
     };
     window.addEventListener("popstate", () => { view = history.state && history.state.dlshow || null; render(true); });
-    root.addEventListener("change", e => { if (e.target.id === "dlwifi") A.setWifiOnly(e.target.checked); });
+    root.addEventListener("change", e => { if (e.target.id === "dlwifi") A.setWifiOnly(e.target.checked); else if (e.target.id === "dlauto") { A.setAutoDelete(e.target.checked); toast(e.target.checked ? "Fertig geschaute Downloads werden ab jetzt vom Gerät gelöscht" : "Downloads bleiben auch nach dem Schauen auf dem Gerät"); } });
     root.addEventListener("click", e => {
       const t = e.target.closest("button,[data-pick]");
       if (!t) return;

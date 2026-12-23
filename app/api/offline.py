@@ -230,10 +230,12 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
     which devices have them, last download and when the server deletes them by itself."""
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
     rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at,
-                          i.title, i.type, i.year, i.season_number, i.episode_number, i.width, i.height, s.title AS show_title
+                          i.title, i.type, i.year, i.season_number, i.episode_number, i.width, i.height, s.title AS show_title,
+                          s.id AS show_id, i.library_id, l.name AS library_name
                    FROM optimized o JOIN items i ON i.id = o.item_id
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
                    LEFT JOIN items s ON s.id = se.parent_id
+                   LEFT JOIN libraries l ON l.id = i.library_id
                    WHERE o.profile IN ({','.join('?' * len(optimize.OFFLINE_PROFILES))})
                    ORDER BY COALESCE(s.title, i.title), i.season_number, i.episode_number""", optimize.OFFLINE_PROFILES)
     reqs, devs = {}, {}
@@ -256,4 +258,5 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
                         r["requests"].append({"user": o, "requested_at": r["created_at"], "downloaded_at": None, "device": d["device"]})
         keep = optimize.offline_keep_seconds()
         r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and r["status"] in ("done", "error") else None
-    return {"copies": rows, "keep_days": serverconf.get("offline_keep_days")}
+    st = optimize.space_status(optimize.OFFLINE_PROFILES[0])  # where new offline copies go, and how much room is left there
+    return {"copies": rows, "keep_days": serverconf.get("offline_keep_days"), "storage": {**st, "own": optimize.offline_dir_set()}}

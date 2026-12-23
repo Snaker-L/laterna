@@ -45,6 +45,8 @@ public class PlayerActivity extends Activity {
     View fill;
     SeekBar seek;
     int itemId;
+    int uid;              // profile that plays it (for "Gesehene Downloads automatisch löschen")
+    boolean endedHere;    // watched to the end in this session (not: was already watched before)
     boolean locked, dragging;
     long startPos;
     final Handler h = new Handler(Looper.getMainLooper());
@@ -89,6 +91,7 @@ public class PlayerActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         itemId = getIntent().getIntExtra("id", 0);
+        uid = getIntent().getIntExtra("uid", OfflineStore.get(this).currentUid);
         JSONObject e = OfflineStore.get(this).find(itemId);
         if (e == null || !new File(e.optString("file")).exists()) { finish(); return; }
 
@@ -226,7 +229,7 @@ public class PlayerActivity extends Activity {
             updatePlay();
             wake();
         });
-        video.setOnCompletionListener(p -> { OfflineStore.get(this).savePosition(itemId, video.getDuration(), video.getDuration()); playNextOrFinish(); });
+        video.setOnCompletionListener(p -> { OfflineStore.get(this).savePosition(itemId, video.getDuration(), video.getDuration()); endedHere = true; playNextOrFinish(); });
         video.setOnErrorListener((p, what, extra) -> {
             new AlertDialog.Builder(this).setTitle("Wiedergabe nicht möglich")
                     .setMessage("Die Datei lässt sich auf diesem Gerät nicht abspielen (Fehler " + what + "/" + extra + ").")
@@ -264,6 +267,7 @@ public class PlayerActivity extends Activity {
     void doSkip() {
         if ("credits".equals(skipKind)) {
             OfflineStore.get(this).savePosition(itemId, video.getDuration(), video.getDuration());
+            endedHere = true;
             playNextOrFinish();
             return;
         }
@@ -275,11 +279,20 @@ public class PlayerActivity extends Activity {
 
     void playNextOrFinish() {
         int next = OfflineStore.get(this).nextEpisode(itemId);
-        if (next != 0) {
-            itemId = 0;  // this episode is finished: do not save its position again in onDestroy
-            startActivity(new android.content.Intent(this, PlayerActivity.class).putExtra("id", next));
-        }
+        finishedItem();  // this episode is finished: do not save its position again in onDestroy
+        if (next != 0) startActivity(new android.content.Intent(this, PlayerActivity.class).putExtra("id", next).putExtra("uid", uid));
         finish();
+    }
+
+    /** Leaves the current title; watched to the end here and "automatisch löschen" on: off the device (like Netflix). */
+    void finishedItem() {
+        if (itemId == 0) return;
+        int id = itemId;
+        itemId = 0;
+        if (!endedHere) return;
+        long freed = OfflineStore.get(this).autoDeleteWatched(id, uid);
+        if (freed > 1) appToast("Gesehen – vom Gerät gelöscht, " + (freed >= 1e9 ? String.format(Locale.GERMAN, "%.1f GB", freed / 1e9) : Math.round(freed / 1e6) + " MB") + " frei");
+        else if (freed == 1) appToast("Gesehen – aus deinen Downloads entfernt");
     }
 
     static GradientDrawable round(int color, float r) {
@@ -488,6 +501,7 @@ public class PlayerActivity extends Activity {
     }
 
     void showToast(String t) { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show(); }
+    void appToast(String t) { android.widget.Toast.makeText(getApplicationContext(), t, android.widget.Toast.LENGTH_LONG).show(); }  // still shows after finish()
 
     void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -497,6 +511,7 @@ public class PlayerActivity extends Activity {
     void savePos() {
         if (video == null || itemId == 0 || video.getDuration() <= 0) return;
         OfflineStore.get(this).savePosition(itemId, video.getCurrentPosition(), video.getDuration());
+        if (video.getCurrentPosition() >= video.getDuration() * 0.92) endedHere = true;  // same mark as "gesehen" in savePosition
     }
 
     @Override
@@ -521,6 +536,7 @@ public class PlayerActivity extends Activity {
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
         if (video != null) savePos();
+        finishedItem();  // left during the credits: counts as watched to the end
         super.onDestroy();
     }
 }

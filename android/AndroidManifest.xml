@@ -24,5 +24,11 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>
         <receiver android:name=".InstallReceiver" android:exported="false"/>
+        <!-- the system's DownloadManager reports finished downloads (sent to this app only) -->
+        <receiver android:name=".DownloadDoneReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

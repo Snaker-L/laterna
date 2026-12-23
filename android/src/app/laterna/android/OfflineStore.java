@@ -63,6 +63,43 @@ final class OfflineStore {
     boolean wifiOnly() { return prefs.getBoolean("offline_wifi_only", true); }
     void setWifiOnly(boolean on) { prefs.edit().putBoolean("offline_wifi_only", on).apply(); }
 
+    /** "Gesehene Downloads automatisch löschen" (like Netflix): a download watched to the end leaves the device. Off by default. */
+    boolean autoDelete() { return prefs.getBoolean("offline_auto_delete", false); }
+    void setAutoDelete(boolean on) { prefs.edit().putBoolean("offline_auto_delete", on).apply(); }
+
+    /** The profile the app shows right now (set by the page, see MainActivity.claimUnowned); 0 = unknown. */
+    volatile int currentUid = 0;
+
+    /**
+     * Playback reached the end: with "automatisch löschen" on, the download leaves the device for this profile
+     * (the file stays while another profile still has it). A position not yet sent to the server is kept in
+     * "offline_pending", so "gesehen" still reaches the server later. Returns the bytes freed (0 = nothing deleted).
+     */
+    long autoDeleteWatched(int id, int uid) {
+        if (!autoDelete()) return 0;
+        long freed;
+        synchronized (this) {
+            JSONObject e = find(id);
+            if (e == null || !e.optBoolean("watched")) return 0;
+            JSONArray o = e.optJSONArray("owners");
+            int owners = o == null ? 0 : o.length();
+            if (uid <= 0 && owners > 1) return 0;  // whose download is it? Better keep it
+            boolean others = false;
+            if (o != null && uid > 0) for (int i = 0; i < o.length(); i++) if (o.optInt(i) != uid) others = true;
+            freed = others ? 0 : e.optLong("size", 0);
+            if (!others && e.optBoolean("dirty")) {
+                try {
+                    JSONArray p = new JSONArray(prefs.getString("offline_pending", "[]"));
+                    p.put(new JSONObject().put("id", id).put("pos", e.optDouble("pos", 0)).put("duration", e.optDouble("duration", 0)).put("watched", true));
+                    prefs.edit().putString("offline_pending", p.toString()).apply();
+                } catch (Exception ignored) { }
+            }
+            deleteFor(id, uid);
+        }
+        syncProgress();  // also tells the server (admin overview) and sends "gesehen"
+        return freed > 0 ? freed : 1;
+    }
+
     private synchronized void save() {
         try (OutputStream out = new FileOutputStream(listFile)) {
             out.write(items.toString().getBytes(StandardCharsets.UTF_8));
@@ -145,6 +182,7 @@ final class OfflineStore {
                     save();
                 }
                 startPolling();
+                reportInventory();  // the admin overview shows the device right away ("· lädt"), not only at the next app start
                 java.util.List<Integer> ids = new java.util.ArrayList<>();
                 for (int i = 0; i < list.length(); i++) ids.add(list.getJSONObject(i).getInt("id"));
                 captureMeta(ids);
@@ -256,6 +294,22 @@ final class OfflineStore {
 
     /** Current list with live download progress (asks DownloadManager). */
     synchronized String listJson() {
+        if (updateDownloads()) new Thread(this::reportInventory).start();  // finished/failed: admin overview up to date
+        try {
+            JSONObject out = new JSONObject();
+            out.put("items", items);
+            out.put("wifi_only", wifiOnly());
+            out.put("auto_delete", autoDelete());
+            File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+            if (dir != null) out.put("free", new StatFs(dir.getAbsolutePath()).getAvailableBytes());
+            return out.toString();
+        } catch (Exception e) {
+            return "{\"items\":[]}";
+        }
+    }
+
+    /** Asks DownloadManager about every running download, saves a finished/failed one. Returns true when something changed. */
+    synchronized boolean updateDownloads() {
         DownloadManager dmgr = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
         boolean changed = false;
         for (int i = 0; i < items.length(); i++) {
@@ -281,17 +335,13 @@ final class OfflineStore {
                 } else e.remove("paused");
             } catch (Exception ignored) { }
         }
-        if (changed) { save(); new Thread(this::reportInventory).start(); }  // finished/failed: admin overview up to date
-        try {
-            JSONObject out = new JSONObject();
-            out.put("items", items);
-            out.put("wifi_only", wifiOnly());
-            File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-            if (dir != null) out.put("free", new StatFs(dir.getAbsolutePath()).getAvailableBytes());
-            return out.toString();
-        } catch (Exception e) {
-            return "{\"items\":[]}";
-        }
+        if (changed) save();
+        return changed;
+    }
+
+    /** Server address for work without the app window (download finished in the background, process restarted). */
+    void ensureServer() {
+        if (server == null || server.isEmpty()) server = prefs.getString("server", Version.DEFAULT_SERVER);
     }
 
     private static void addOwner(JSONObject e, int uid) {
@@ -600,6 +650,23 @@ final class OfflineStore {
                 }
             }
             if (!need.isEmpty()) captureMeta(need);
+            // "gesehen" of downloads that were deleted automatically before the server heard of it
+            try {
+                JSONArray pending;
+                synchronized (this) { pending = new JSONArray(prefs.getString("offline_pending", "[]")); }
+                for (int i = 0; i < pending.length(); i++) {
+                    JSONObject p = pending.getJSONObject(i);
+                    call("/api/items/" + p.getInt("id") + "/progress", "POST",
+                            new JSONObject().put("position", p.optDouble("pos", 0)).put("duration", p.optDouble("duration", 0)).put("watched", true));
+                    synchronized (this) {
+                        JSONArray now = new JSONArray(prefs.getString("offline_pending", "[]")), keep = new JSONArray();
+                        for (int j = 0; j < now.length(); j++) if (now.getJSONObject(j).optInt("id") != p.getInt("id")) keep.put(now.get(j));
+                        prefs.edit().putString("offline_pending", keep.toString()).apply();
+                    }
+                }
+            } catch (Exception ex) {
+                return;  // offline or not logged in: try again next time
+            }
             JSONArray copy;
             synchronized (this) { copy = items; }
             for (int i = 0; i < copy.length(); i++) {

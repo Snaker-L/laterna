@@ -90,10 +90,14 @@ def clean_cache() -> int:
             except OSError:
                 pass
     from . import optimize
-    for f in optimize.out_dir().glob("*.part.mp4") if optimize.out_dir().exists() else []:
-        if f.stat().st_mtime < time.time() - 86400:
-            f.unlink(missing_ok=True)
-            n += 1
+    for d in optimize.all_out_dirs():  # optimised versions and (if set) the offline copies' own folder
+        try:
+            for f in d.glob("*.part.mp4") if d.exists() else []:
+                if f.stat().st_mtime < time.time() - 86400:
+                    f.unlink(missing_ok=True)
+                    n += 1
+        except OSError:
+            pass
     n += optimize.cleanup_offline()
     return n
 

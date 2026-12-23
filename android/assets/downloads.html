@@ -152,7 +152,7 @@
       : `<div class="notice online"><div class="ic">⤓</div><div><b>Deine Downloads</b><span>Diese Filme und Folgen kannst du auch ohne Internet schauen.</span></div></div>`;
   }
   function foot() {
-    return `<div class="foot"><label><input type="checkbox" ${data.wifi_only ? "checked" : ""} onchange="LaternaAndroid.setWifiOnly(this.checked)"> Nur über WLAN herunterladen</label>${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${OFFLINE ? `<button class="pill" onclick="LaternaAndroid.changeServer()">Server ändern</button>` : ""}</div>`;
+    return `<div class="foot"><label><input type="checkbox" ${data.wifi_only ? "checked" : ""} onchange="LaternaAndroid.setWifiOnly(this.checked)"> Nur über WLAN herunterladen</label>${LaternaAndroid.setAutoDelete ? `<label><input type="checkbox" ${data.auto_delete ? "checked" : ""} onchange="LaternaAndroid.setAutoDelete(this.checked)"> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${OFFLINE ? `<button class="pill" onclick="LaternaAndroid.changeServer()">Server ändern</button>` : ""}</div>`;
   }
 
   // ---------------------------------------------------------------- one show: its episodes
