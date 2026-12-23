@@ -20,6 +20,11 @@ class OfflineBody(BaseModel):
     quality: str = "720"
 
 
+def device_labels() -> dict:
+    """Öffentliche Sitzungs-ID → Name, den das Gerät unter „Alle Geräte“ bekommen hat (✎)."""
+    return {auth.session_id(r["token"]): r["label"] for r in db.q("SELECT token, label FROM sessions WHERE label IS NOT NULL AND label <> ''")}
+
+
 def _profile(quality: str) -> str:
     return QUALITIES.get(str(quality).replace("p", ""), "offline720")
 
@@ -161,10 +166,11 @@ def api_offline_inventory(body: Inventory, user: dict = Depends(auth.current_use
     if not dev:
         raise HTTPException(400, "Geräte-ID fehlt")
     now = db.now()
-    db.ex("""INSERT INTO offline_devices(device_id, device_name, user_id, app_version, last_seen) VALUES(?,?,?,?,?)
+    db.ex("""INSERT INTO offline_devices(device_id, device_name, user_id, app_version, last_seen, session_id) VALUES(?,?,?,?,?,?)
              ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, user_id = excluded.user_id,
-             app_version = excluded.app_version, last_seen = excluded.last_seen""",
-          (dev, (body.device_name or "")[:120], user["id"], (body.app_version or "")[:20], now))
+             app_version = excluded.app_version, last_seen = excluded.last_seen,
+             session_id = COALESCE(excluded.session_id, offline_devices.session_id)""",
+          (dev, (body.device_name or "")[:120], user["id"], (body.app_version or "")[:20], now, user.get("_session")))
     ids = [i.id for i in body.items][:5000]
     if ids:
         db.ex(f"DELETE FROM offline_inventory WHERE device_id = ? AND item_id NOT IN ({','.join('?' * len(ids))})", (dev, *ids))
@@ -187,8 +193,11 @@ def api_offline_admin(user: dict = Depends(auth.admin_user)):
     """Admin: every device with its downloads, who downloaded what."""
     devices = db.q("""SELECT d.*, COALESCE(u.full_name, u.username) AS user_name FROM offline_devices d
                       LEFT JOIN users u ON u.id = d.user_id ORDER BY d.last_seen DESC""")
+    labels = device_labels()
+    for d in devices:
+        d["label"] = labels.get(d.pop("session_id", None) or "")
     rows = db.q("""SELECT v.*, i.title, i.type, i.season_number, i.episode_number, i.year,
-                          s.title AS show_title, COALESCE(u.full_name, u.username) AS user_name
+                          s.id AS show_id, s.title AS show_title, COALESCE(u.full_name, u.username) AS user_name
                    FROM offline_inventory v JOIN items i ON i.id = v.item_id
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
                    LEFT JOIN items s ON s.id = se.parent_id
@@ -243,10 +252,13 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
     for r in db.q("SELECT * FROM offline_requests"):
         reqs.setdefault((r["item_id"], r["profile"]), []).append(
             {"user": names.get(r["user_id"], "?"), "requested_at": r["requested_at"], "downloaded_at": r["downloaded_at"]})
-    for r in db.q("""SELECT v.item_id, v.state, v.owners, v.user_id, d.device_name FROM offline_inventory v
+    labels = device_labels()
+    for r in db.q("""SELECT v.item_id, v.state, v.owners, v.user_id, d.device_name, d.session_id FROM offline_inventory v
                      LEFT JOIN offline_devices d ON d.device_id = v.device_id"""):
         ids = [int(x) for x in (r["owners"] or "").split(",") if x.strip().isdigit()] or ([r["user_id"]] if r["user_id"] else [])
-        devs.setdefault(r["item_id"], []).append({"device": r["device_name"] or "Gerät", "state": r["state"], "owners": [names.get(x, "?") for x in ids]})
+        name, label = r["device_name"] or "Gerät", labels.get(r["session_id"] or "")
+        devs.setdefault(r["item_id"], []).append({"device": f"{name} ({label})" if label else name, "state": r["state"],
+                                                  "owners": [names.get(x, "?") for x in ids]})
     for r in rows:
         r["requests"] = reqs.get((r["item_id"], r["profile"]), [])
         r["devices"] = devs.get(r["item_id"], [])

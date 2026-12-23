@@ -145,6 +145,7 @@
       const gEl = grp && app.querySelector(`.sg[data-g="${grp.id}"]`); if (gEl) gEl.classList.remove("closed");
       $("#setmobile").value = key;
       const main = $("#setmain");
+      main.classList.toggle("wide", key === "optimiert" || key === "downloads");
       const crumb = grp ? (grp.server ? `${SERVER()} › ${esc(grp.title)}` : esc(grp.title)) : "";
       main.innerHTML = `<div class="setcrumb">${crumb}</div><h1 class="sethead">${esc(TITLES[key] || "")}</h1><div id="secbody" class="loading">Lade…</div>`;
       const body = $("#secbody");
@@ -486,24 +487,54 @@
   SECTIONS.downloads = async el => {
     const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round((b || 0) / 1e6) + " MB";
     const stLabel = r => r.state === "done" ? (r.watched ? "✓ gesehen" : r.pos > 30 ? "angefangen" : "bereit") : r.state === "error" ? "⚠ Fehler" : r.state === "preparing" ? "wird vorbereitet" : "lädt";
-    const name = r => r.type === "episode" ? `${esc(r.show_title || "")} <span class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</span>` : `${esc(r.title)}${r.year ? ` <span class="hint">(${r.year})</span>` : ""}`;
+    const film = r => `${esc(r.title)}${r.year ? ` <span class="hint">(${r.year})</span>` : ""}`;
+    const owners = r => esc((r.owner_names || []).join(", ") || r.user_name || "?");
+    const eps = n => `${n} Folge${n === 1 ? "" : "n"}`;
+    // Geräte und Serien sind zugeklappt; was aufgeklappt ist, übersteht das Neuzeichnen alle 30 s und das Neuladen der Seite
+    const opened = new Set((() => { try { return JSON.parse(localStorage.getItem("laterna.dlopen") || "[]"); } catch (e) { return []; } })());
+    const keepOpen = () => localStorage.setItem("laterna.dlopen", JSON.stringify([...opened].slice(-200)));
+    const table = (rows, inShow) => `<div class="tblwrap"><table class="tvtable dltable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Profil</th><th>Qualität</th><th>Größe</th><th>Status</th><th>Seit</th></tr>
+      ${rows.map(r => `<tr><td>${inShow ? `<b>E${String(r.episode_number || 0).padStart(2, "0")}</b> · ${esc(r.title)}` : film(r)}</td><td>${owners(r)}</td><td>${r.quality ? esc(r.quality) + "p" : ""}</td><td>${r.size ? gb(r.size) : ""}</td><td>${stLabel(r)}</td><td>${fmtAgo(r.added_at)}</td></tr>`).join("")}</table></div>`;
+    const sum = rows => {  // Zusammenfassung für die zugeklappte Zeile
+      const seen = rows.filter(r => r.state === "done" && r.watched).length, busy = rows.filter(r => r.state !== "done").length;
+      const users = [...new Set(rows.flatMap(r => r.owner_names || [r.user_name]).filter(Boolean))];
+      return [gb(rows.reduce((a, r) => a + (r.size || 0), 0)), seen ? `${seen} gesehen` : "", busy ? `${busy} lädt noch` : "", users.map(esc).join(", ")].filter(Boolean).join(" · ");
+    };
+    const grp = (key, head, rows, inner, cls = "") => `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${sum(rows)}</div></div></summary><div class="offin">${inner}</div></details>`;
+    const content = d => {
+      const films = d.items.filter(r => r.type !== "episode"), shows = new Map();
+      d.items.filter(r => r.type === "episode").forEach(r => { const k = r.show_id || r.show_title || "?"; if (!shows.has(k)) shows.set(k, []); shows.get(k).push(r); });
+      const showHtml = [...shows.entries()].map(([sid, rows]) => {
+        const seasons = new Map(), name = rows[0].show_title || "Serie", base = `${d.device_id}:show:${sid}`;
+        rows.forEach(r => { const s = r.season_number || 0; if (!seasons.has(s)) seasons.set(s, []); seasons.get(s).push(r); });
+        const sl = [...seasons.keys()].sort((a, b) => a - b), sName = s => s ? `Staffel ${s}` : "Specials";
+        const poster = rows[0].show_id ? `<img class="offposter" src="/api/items/${rows[0].show_id}/image/poster" alt="" loading="lazy" onerror="this.remove()">` : "";
+        const head = sub => `${poster}<div class="offname"><b>${esc(name)}</b><div class="hint">${sub}</div></div>`;
+        if (sl.length === 1) return grp(base, head(`${sName(sl[0])} · ${eps(rows.length)}`), rows, table(rows, true));
+        return grp(base, head(`${sl.length} Staffeln · ${eps(rows.length)}`), rows, sl.map(s => grp(`${base}:${s}`,
+          `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s).length)}</div></div>`, seasons.get(s), table(seasons.get(s), true), "offseason")).join(""));
+      }).join("");
+      return showHtml + (films.length ? (shows.size ? `<h4 class="dlfilms">Filme</h4>` : "") + table(films, false) : "");
+    };
     const render = async () => {
       const {devices, shared} = await api("/offline/admin");
       el.innerHTML = `<label class="frow-check" style="margin:0 0 1em"><input type="checkbox" id="dlshared" ${shared ? "checked" : ""}> Downloads für alle Profile eines Geräts sichtbar</label>
       <p class="hint" style="margin-top:-.6em">Aus (Standard): Jedes Profil sieht nur die Filme und Folgen, die es selbst heruntergeladen hat. Lädt ein zweites Profil denselben Titel, wird die Datei nicht doppelt gespeichert; gelöscht wird sie erst, wenn kein Profil sie mehr hat. Ein: Alle Profile sehen alle Downloads des Geräts.</p>
-      <p class="hint">Was die Laterna-App auf Handys und Tablets offline gespeichert hat. Die App meldet ihren Stand beim Start, beim Zurückkehren in die App, nach jedem fertigen oder gelöschten Download und wenn sie wieder online ist; auf dem Gerät gelöschte Downloads verschwinden dann hier.</p>
+      <p class="hint">Was die Laterna-App auf Handys und Tablets offline gespeichert hat. Die App meldet ihren Stand beim Start, beim Zurückkehren in die App, nach jedem fertigen oder gelöschten Download und wenn sie wieder online ist; auf dem Gerät gelöschte Downloads verschwinden dann hier. In Klammern steht der Name, den das Gerät unter „Alle Geräte“ bekommen hat (✎).</p>
       ${devices.map(d => {
-        const users = [...new Set(d.items.flatMap(r => r.owner_names || [r.user_name]).filter(Boolean))];
-        return `<div class="dlbox"><div class="dlboxhead"><b>${esc(d.device_name || "Unbekanntes Gerät")}</b>
-          <span class="hint">${d.items.length} Titel · ${gb(d.total_size)} · zuletzt ${fmtAgo(d.last_seen)} · angemeldet: ${esc(d.user_name || "?")}${d.app_version ? " · App " + esc(d.app_version) : ""}</span>
-          <span style="flex:1"></span><button data-forget="${esc(d.device_id)}" title="Gerät aus der Liste entfernen (meldet sich bei der nächsten Synchronisierung wieder)">Entfernen</button></div>
-          ${d.items.length ? `<table class="tvtable dltable"><tr><th>Titel</th><th>Profil</th><th>Qualität</th><th>Größe</th><th>Status</th><th>Seit</th></tr>
-          ${d.items.map(r => `<tr><td>${name(r)}</td><td>${esc((r.owner_names || []).join(", ") || r.user_name || "?")}</td><td>${r.quality ? esc(r.quality) + "p" : ""}</td><td>${r.size ? gb(r.size) : ""}</td><td>${stLabel(r)}</td><td>${fmtAgo(r.added_at)}</td></tr>`).join("")}</table>`
-          : `<p class="hint">Keine Downloads auf diesem Gerät.</p>`}${users.length > 1 ? `<p class="hint">Profile: ${users.map(esc).join(", ")}</p>` : ""}</div>`;
+        const key = "dev:" + d.device_id;
+        return `<details class="offgrp dlbox" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary><div class="offname"><b>${esc(d.device_name || "Unbekanntes Gerät")}</b>${d.label ? ` <span class="dllabel">(${esc(d.label)})</span>` : ""}</div>
+          <div class="offsum"><div class="offmeta">${d.items.length} Titel · ${gb(d.total_size)} · zuletzt ${fmtAgo(d.last_seen)} · angemeldet: ${esc(d.user_name || "?")}${d.app_version ? " · App " + esc(d.app_version) : ""}</div></div>
+          <button data-forget="${esc(d.device_id)}" title="Gerät aus der Liste entfernen (meldet sich bei der nächsten Synchronisierung wieder)">Entfernen</button></summary>
+          <div class="offin">${d.items.length ? content(d) : `<p class="hint">Keine Downloads auf diesem Gerät.</p>`}</div></details>`;
       }).join("") || `<p class="hint">Noch keine Geräte gemeldet. Die Handy-/Tablet-App ab Version 1.0.51 meldet (Besitzer pro Profil ab 1.0.57) ihre Downloads.</p>`}`;
       el.querySelector("#dlshared").onchange = async e => { await api("/offline/settings", {method: "PUT", body: {shared: e.target.checked}}); toast(e.target.checked ? "Downloads für alle Profile sichtbar" : "Jedes Profil sieht nur seine Downloads"); };
-      el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => { if (!confirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
+      el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async e => { e.preventDefault(); if (!confirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
     };
+    el.addEventListener("toggle", e => {
+      const d = e.target; if (!d.matches || !d.matches("details.offgrp")) return;
+      d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k); keepOpen();
+    }, true);
     await render();
     timers.push(setInterval(() => render().catch(() => {}), 30000));
   };

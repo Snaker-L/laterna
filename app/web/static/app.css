@@ -1021,6 +1021,11 @@ body.playeropen { overflow: hidden; }
 .ico-color{opacity:1}.sidenav .navdl .ico{opacity:1}
 /* Admin › Downloads auf Geräten */
 .dlbox{background:var(--bg2);border-radius:12px;padding:1em 1.2em;margin:0 0 1.2em}
+details.offgrp.dlbox{padding:0;margin:0 0 .7em;background:var(--bg2)}details.offgrp.dlbox>summary{padding:.8em 1.1em}
+.dlbox .offname b{font-size:1.1rem}.dlbox .dllabel{color:var(--accent);font-weight:600}
+.dlbox .dltable td:not(:first-child),.dlbox .dltable th:not(:first-child){white-space:nowrap}
+.dlfilms{margin:.9em 0 .2em;color:var(--muted);font-weight:600}
+.setmain.wide{max-width:none}main:has(.setmain.wide){max-width:none}.offtable td:first-child{min-width:22em}  /* breite Tabellen (Offline & Downloads, Downloads auf Geräten): ganze Fensterbreite */
 .dlboxhead{display:flex;align-items:center;gap:.8em;flex-wrap:wrap;margin-bottom:.6em}.dlboxhead b{font-size:1.1rem}
 .dltable{width:100%}.dltable td,.dltable th{text-align:left;padding:.35em .6em .35em 0;vertical-align:top}
 .offtable td:not(:first-child),.offtable th:not(:first-child){white-space:nowrap}  /* Offline-Kopien: ab „Original“ alles in einer Zeile, nur der Titel bricht um */
