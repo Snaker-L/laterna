@@ -143,6 +143,17 @@ def enqueue(item_id: int, profile: str) -> int:
     return db.q1("SELECT id FROM optimized WHERE item_id = ? AND profile = ?", (item_id, profile))["id"]
 
 
+def retry(opt_ids: list[int]) -> int:
+    """Failed conversions back into the queue ("Nochmal"); anything that is not failed stays as it is. Returns how many."""
+    n = 0
+    for i in opt_ids[:5000]:
+        n += 1 if db.q1("SELECT 1 FROM optimized WHERE id = ? AND status = 'error'", (int(i),)) else 0
+        db.ex("UPDATE optimized SET status = 'queued', progress = 0, error = NULL WHERE id = ? AND status = 'error'", (int(i),))
+    if n:
+        _wake.set()
+    return n
+
+
 def auto_enqueue(profile: str = "tv", dry: bool = False) -> int:
     """Like the big streaming services: every file a device could not play directly gets an optimised version
     made in advance. Runs in the nightly maintenance for libraries with 'Automatisch optimieren' switched on."""

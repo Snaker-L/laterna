@@ -293,3 +293,13 @@ def api_offline_check_dir(body: DirBody, user: dict = Depends(auth.admin_user)):
     if not p:
         return {"ok": True, "message": "Leer: Offline-Kopien landen im Ordner der optimierten Versionen."}
     return {"ok": True, "path": p, "message": f"✓ Laterna kann in {p} schreiben · {optimize.free_gb(Path(p)):.1f} GB frei"}
+
+
+class RetryBody(BaseModel):
+    ids: list[int] = []
+
+
+@router.post("/retry")
+def api_offline_retry(body: RetryBody, user: dict = Depends(auth.admin_user)):
+    """Admin: start failed offline copies again (one or a whole show/season)."""
+    return {"queued": optimize.retry(body.ids)}

@@ -1071,8 +1071,13 @@
       const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
       const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
-      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(lastOf(r))}</td><td>${stat(r)}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
-        <td>${delCell(r, keep)}</td><td><button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(lastOf(r))}</td><td>${stat(r)}${r.status === "error" ? errWhy(r) : ""}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
+        <td>${delCell(r, keep)}</td><td class="offact">${r.status === "error" ? `<button data-retry="${r.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : r.status === "error" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+    };
+    // Fehlergrund lesbar unter „Fehler“: die letzte Zeile der ffmpeg-Ausgabe (dort steht, was schiefging), gekürzt; ganz beim Darüberfahren
+    const errWhy = r => {
+      const lines = String(r.error || "").split("\n").map(s => s.trim()).filter(Boolean), last = lines[lines.length - 1] || "";
+      return last ? `<div class="hint offerr" title="${esc(r.error)}">${esc(last.length > 90 ? "…" + last.slice(-89) : last)}</div>` : "";
     };
     const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
       ${rows.map(r => row(r, keep, inShow)).join("")}</table></div>`;
@@ -1091,10 +1096,12 @@
         devs.length ? `<span title="${esc(devs.join(", "))}">auf ${devs.length === 1 ? esc(devs[0]) : devs.length + " Geräten"}</span>` : `<span title="${esc(devHint)}">auf keinem Gerät gemeldet</span>`,
         last ? `zuletzt geladen ${when(last)}` : "", del ? `<span title="${when(del)}">Löschung ${inH(del)}</span>` : ""].filter(Boolean).join(" · ")};
     };
-    const rmBtn = (rows, label) => `<button class="danger" data-rmids="${rows.map(r => r.id).join(",")}" data-rmwhat="${esc(label)}">${rows.some(r => r.status === "done") ? "Löschen" : "Abbrechen"}</button>`;
+    const rmBtn = (rows, label) => `<button class="danger" data-rmids="${rows.map(r => r.id).join(",")}" data-rmwhat="${esc(label)}">${rows.every(r => r.status === "queued" || r.status === "running") ? "Abbrechen" : "Löschen"}</button>`;
     const group = (key, head, rows, inner, label, cls = "") => {
       const s = summary(rows);
-      return `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${s.html}</div></div>${rmBtn(rows, label)}</summary><div class="offin">${inner}</div></details>`;
+      const failed = rows.filter(r => r.status === "error");
+      const again = failed.length ? `<button data-retry="${failed.map(r => r.id).join(",")}" title="Alle fehlgeschlagenen Kopien von ${esc(label)} noch einmal erstellen">${failed.length === 1 ? "1 Fehler" : failed.length + " Fehler"} nochmal</button>` : "";
+      return `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${s.html}</div></div>${again}${rmBtn(rows, label)}</summary><div class="offin">${inner}</div></details>`;
     };
     const showsHtml = (eps, keep) => {
       const shows = new Map();
@@ -1118,9 +1125,16 @@
       d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k); keepOpen();
     }, true);
     el.addEventListener("click", async e => {
-      const t = e.target.closest("[data-offtab],[data-rmids],[data-offmove]"); if (!t) return;
+      const t = e.target.closest("[data-offtab],[data-rmids],[data-offmove],[data-retry]"); if (!t) return;
       e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
       if (t.dataset.offtab) { tab = t.dataset.offtab; localStorage.setItem("laterna.offtab", tab); render(); return; }
+      if (t.dataset.retry) {  // „Nochmal“: fehlgeschlagene Kopien wieder in die Warteschlange
+        const ids = t.dataset.retry.split(",").filter(Boolean).map(Number);
+        t.disabled = true;
+        try { const r = await api("/offline/retry", {method: "POST", body: {ids}}); toast(r.queued === 1 ? "1 Kopie wird noch einmal erstellt" : `${r.queued} Kopien werden noch einmal erstellt`); }
+        catch (err) { toast(err.message); }
+        render(); return;
+      }
       if (t.dataset.offmove) {
         const mv = (await api("/offline/move").catch(() => null)) || {};
         if (!confirm(`${mv.elsewhere || "Alle"} Offline-Kopien (${fmtBytes(mv.elsewhere_size || 0)}) nach ${mv.target || "in den aktuellen Ordner"} verschieben?\n\nDas läuft im Hintergrund, eine Datei nach der anderen. Downloads auf den Handys laufen weiter.`)) return;

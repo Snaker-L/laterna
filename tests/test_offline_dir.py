@@ -185,3 +185,12 @@ def test_moving_to_another_drive_copies_the_file(dirs, monkeypatch):
     new = off / p.name
     assert new.read_bytes() == b"z" * 5000 and not p.exists()
     assert db.q1("SELECT path FROM optimized WHERE id = ?", (oid,))["path"] == str(new)
+
+
+def test_retry_puts_only_failed_copies_back_into_the_queue(dirs):
+    opt, _ = dirs
+    ok, _p = _copy(9041, "offline720", opt)
+    bad = db.ex("INSERT INTO optimized(item_id, profile, status, error, created_at) VALUES(9041, 'offline1080', 'error', 'kaputt', 0)")
+    assert optimize.retry([ok, bad, 999999]) == 1
+    assert dict(db.q1("SELECT status, error, progress FROM optimized WHERE id = ?", (bad,))) == {"status": "queued", "error": None, "progress": 0}
+    assert db.q1("SELECT status FROM optimized WHERE id = ?", (ok,))["status"] == "done"  # a finished copy is not made again
