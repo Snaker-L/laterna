@@ -630,6 +630,7 @@ const pages = {
     const libs = await api("/libraries");
     const lib = libs.find(l => l.id === LATERNA.pageId);
     if (!lib) { app.innerHTML = "<p class='error'>Mediathek nicht gefunden</p>"; return; }
+    if (lib.type === "music") musicCtx = true;
     const folderBased = lib.type === "photo" || lib.type === "other";
     const mixed = lib.type === "mixed";
     const conf = {
@@ -655,7 +656,7 @@ const pages = {
       ${LATERNA.user.is_admin ? `<button id="editlib" title="Mediathek bearbeiten">${ICON.pencil}</button><button id="rescan">Scannen</button>` : ""}</div>
       ${items.length ? `<div class="grid ${lib.type === "other" ? "widegrid" : ""}">${items.map(i => card(i)).join("")}</div>` : `<div class="empty"><b>${libIcon(lib.type)}</b>Noch nichts gefunden${lib.reachable ? "" : " – Ordner nicht erreichbar"}.</div>`}`;
     $("#sort").value = sort;
-    $("#sort").onchange = e => { params.set("sort", e.target.value); location.search = params; };
+    $("#sort").onchange = e => { params.set("sort", e.target.value); if (musicCtx) musicGo(location.pathname + "?" + params); else location.search = params; };
     const rs = $("#rescan");
     if (rs) rs.onclick = async () => { await api(`/libraries/${lib.id}/scan`, {method: "POST"}); rs.textContent = "Scan läuft…"; rs.disabled = true; };
     const ed = $("#editlib");
@@ -1169,6 +1170,7 @@ function libraryDialog(lib, opts = {}) {
     content.querySelectorAll(".lsrc").forEach(b => b.onkeydown = e => { if (e.key === "Enter") b.click(); });
     content.querySelectorAll(".lsrc").forEach(b => b.onclick = async () => {
       const k = b.dataset.src;
+      if (k !== "new") { content.querySelectorAll(".lsrc").forEach(x => x.classList.toggle("on", x === b)); err.textContent = "Einen Moment…"; }
       if (k === "new") {
         browseDialog(null, {shareOnly: true, onPick: async () => { shares = null; await viewSource();
           const latest = shares.slice().sort((a, b) => b.id - a.id)[0]; if (latest) choose("share:" + latest.id); }});
@@ -1189,14 +1191,21 @@ function libraryDialog(lib, opts = {}) {
       st.source = {key: k, kind: "share", root: s.mount_point, label: s.name};
     }
     st.folders = [];
+    // gleich weiter zum nächsten Schritt; die Ordner der Freigabe kommen nach (ein träges NAS braucht dafür bis zu einer Minute)
+    err.textContent = ""; st.step = IDX.general; rootDirs = null; render();
+    const src = st.source;
     await loadRootDirs();
-    st.step = IDX.general; render();
+    if (st.source !== src || st.step !== IDX.general) return;
+    suggestPath();
+    const typing = document.activeElement && m.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (!typing) render();
   };
 
   const viewGeneral = () => {
     const tiles = Object.entries(LIB_TYPES).map(([t, label]) => `<button class="ltype ${!st.custom && st.type === t ? "on" : ""}" data-type="${t}">${ICON[t]}<span>${label}</span></button>`).join("") + `<button class="ltype ${st.custom ? "on" : ""}" data-type="__custom__">${ICON.plus}<span>Eigene</span></button>`;
     const chips = st.source && rootDirs && rootDirs.length ? `<div class="lchips"><span class="hint">Ordner in ${esc(st.source.label)}:</span>${rootDirs.map(d =>
-      `<button class="lchip ${st.folders.includes(d.path) ? "on" : ""}" data-path="${esc(d.path)}" ${d.library ? `disabled title="gehört zu „${esc(d.library.name)}“"` : ""}>${esc(d.name)}</button>`).join("")}</div>` : "";
+      `<button class="lchip ${st.folders.includes(d.path) ? "on" : ""}" data-path="${esc(d.path)}" ${d.library ? `disabled title="gehört zu „${esc(d.library.name)}“"` : ""}>${esc(d.name)}</button>`).join("")}</div>`
+      : st.source && st.source.kind === "share" && rootDirs === null ? `<p class="hint">Ordner in ${esc(st.source.label)} werden geladen…</p>` : "";
     content.innerHTML = `${edit ? "" : `<p class="lq">Wähle den Typ der Mediathek aus.</p>`}
       <div class="ltypes ${edit ? "small" : ""}">${tiles}</div>
       ${st.type ? `<div class="lform">
@@ -1601,6 +1610,7 @@ function bookResume(tracks) {
 }
 
 async function musicPage(app, it) {
+  musicCtx = true;
   const book = !!(it.library && it.library.audiobook);
   if (it.type === "artist") {
     const albums = it.children || [];
@@ -1857,8 +1867,53 @@ const AudioPlayer = (() => {
       st = {queue: s.queue, index: s.index}; load(s.time || 0, !!s.playing);
     } catch {}
   }
-  return {play, restore, highlight};
+  return {play, restore, highlight, stop, active: () => !!st};
 })();
+
+// Musik-Mediathek: solange man darin bleibt, wechseln die Seiten ohne Neuladen, die Musik spielt durch.
+// Wer sie verlässt (Startseite, andere Mediathek, Einstellungen …), beendet die Musik, die Leiste verschwindet.
+let musicCtx = false;   // die angezeigte Seite gehört zur Musik (Mediathek, Künstler, Album); setzen pages.library / musicPage
+
+async function renderPage(keepScroll = false) {
+  const app = $("#app"), y = window.scrollY;
+  musicCtx = false;
+  try { const sp = window.SKIN && SKIN.page(LATERNA.page); if (!(sp && await sp(app))) await pages[LATERNA.page](app); } catch (e) { app.innerHTML = `<p class="error">Fehler: ${esc(e.message)}</p>`; console.error(e); }
+  if (keepScroll) window.scrollTo(0, y);
+  if (window.top !== window) return;
+  if (musicCtx) {
+    if (!AudioPlayer.active()) AudioPlayer.restore();
+    if (!(history.state && history.state.laternaMusic)) history.replaceState({...(history.state || {}), laternaMusic: true}, "");
+  } else AudioPlayer.stop();
+}
+
+// Ziel innerhalb der Musik? Dann ohne Neuladen anzeigen, sonst normal hinnavigieren
+async function musicGo(url, push = true) {
+  const u = new URL(url, location.href), m = u.pathname.match(/^\/(library|item)\/(\d+)$/);
+  const leave = () => { location.href = u.pathname + u.search; };
+  if (!m) return leave();
+  try {
+    if (m[1] === "library") { const lib = (await api("/libraries")).find(l => l.id === +m[2]); if (!lib || lib.type !== "music") return leave(); }
+    else { const it = await api(`/items/${m[2]}`); if (it.type !== "album" && it.type !== "artist") return leave(); }
+  } catch (e) { return leave(); }
+  if (push) history.pushState({laternaMusic: true}, "", u.pathname + u.search);
+  LATERNA.page = m[1]; LATERNA.pageId = +m[2];
+  window.scrollTo(0, 0);
+  await renderPage();
+}
+
+document.addEventListener("click", e => {
+  if (!musicCtx || window.top !== window || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+  const u = new URL(a.href, location.href);
+  if (u.origin !== location.origin || !/^\/(library|item)\/\d+$/.test(u.pathname)) return;
+  e.preventDefault(); musicGo(u.pathname + u.search);
+});
+// Zurück/Vor zwischen Musikseiten (der Player-Rahmen hat seinen eigenen Handler weiter unten)
+window.addEventListener("popstate", e => {
+  if (document.querySelector(".playerframe")) return;
+  if (e.state && e.state.laternaMusic) musicGo(location.pathname + location.search, false);
+});
 
 // ---------------------------------------------------------------- photos & folders
 
@@ -2702,12 +2757,11 @@ async function policyDialog() {
     try { if ((await api("/home/users")).length > 1) { location.href = "/switch"; return; } } catch {}
   }
   if (window.laternaSplashRun) window.laternaSplashRun();  // start screen waits for this decision on the home page
-  if (LATERNA.page !== "wizard" && LATERNA.page !== "websetup") AudioPlayer.restore();
   if (window.SKIN) SKIN.init();  // streaming layouts: own navigation (skins.js)
   loadNav();
   const app = $("#app");
-  if (!app || !pages[LATERNA.page]) return;
-  try { const sp = window.SKIN && SKIN.page(LATERNA.page); if (!(sp && await sp(app))) await pages[LATERNA.page](app); } catch (e) { app.innerHTML = `<p class="error">Fehler: ${esc(e.message)}</p>`; console.error(e); }
+  if (!app || !pages[LATERNA.page]) { if (window.top === window) AudioPlayer.stop(); return; }
+  await renderPage();
 })();
 
 
@@ -2784,7 +2838,11 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
     try {
       const d = await api("/library-rev");
       if (rev === null) { rev = d.rev; return; }
-      if (d.rev !== rev) { rev = d.rev; if (document.visibilityState === "visible") location.reload(); }
+      if (d.rev === rev) return;
+      rev = d.rev;
+      // in der Musik nur den Inhalt neu aufbauen: ein Neuladen würde die laufende Musik unterbrechen
+      if (musicCtx) renderPage(true);
+      else if (document.visibilityState === "visible") location.reload();
     } catch (e) {}
   }, 20000);
 })();
