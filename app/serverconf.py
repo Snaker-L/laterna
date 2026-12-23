@@ -71,7 +71,23 @@ def all_values() -> dict:
     return {k: get(k) for k in DEFAULTS}
 
 
+_dir_ok: dict[str, float] = {}  # folder -> when it passed check_offline_dir (a NAS takes seconds for the test file)
+
+
 def check_offline_dir(path: str) -> str:
+    """Like _check_offline_dir, but a folder that passed in the last 10 minutes is not tested again: picking it
+    under „Durchsuchen…“ already checked it, saving right after should not make the admin wait a second time."""
+    import time
+    p = (path or "").strip().rstrip("/")
+    if p and time.time() - _dir_ok.get(p, 0) < 600:
+        return p
+    p = _check_offline_dir(path)
+    if p:
+        _dir_ok[p] = time.time()
+    return p
+
+
+def _check_offline_dir(path: str) -> str:
     """Offline-copy folder chosen in the settings: absolute, outside every library folder, creatable and writable
     (checked with a test file). Returns the cleaned path; raises ValueError with a German message."""
     import os

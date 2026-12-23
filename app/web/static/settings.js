@@ -167,7 +167,8 @@
       else if (f.type === "textarea") ctl = `<label for="${id}">${f.label}</label><textarea id="${id}" rows="${f.rows || 3}" placeholder="${esc(f.ph || "")}">${esc(v ?? "")}</textarea>`;
       else if (f.type === "html") ctl = f.html;
       else ctl = `<label for="${id}">${f.label}</label>${f.browse ? `<div class="frow-browse">` : ""}<input id="${id}" type="${f.type === "number" ? "number" : "text"}" ${f.type === "password" ? 'class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false"' : ""} value="${f.type === "password" ? "" : esc(v ?? "")}" placeholder="${esc(f.ph || "")}" ${f.readonly ? "readonly" : ""}${f.browse ? ' spellcheck="false"' : ""}>${
-        f.browse ? `<button type="button" data-browse="${f.k}" title="Ordner auf dem Server oder einer NAS im Netzwerk auswählen – wie beim Anlegen einer Mediathek">Durchsuchen…</button></div>` : ""}`;
+        f.browse ? `<button type="button" data-browse="${f.k}" title="Ordner auf dem Server oder einer NAS im Netzwerk auswählen – wie beim Anlegen einer Mediathek">Durchsuchen…</button></div>` : ""}${
+        f.check ? `<p class="hint fcheck" id="fc_${f.k}"></p>` : ""}`;
       return `<div class="frow ${f.advanced ? "adv" : ""}">${f.head ? `<h3 class="fhead">${f.head}</h3>` : ""}${ctl}${f.hint ? `<p class="hint">${f.hint}</p>` : ""}</div>`;
     };
     const hasAdv = fields.some(f => f.advanced);
@@ -181,10 +182,20 @@
     const at = wrap.querySelector(".advtoggle");
     if (at) at.onclick = () => { formEl.classList.toggle("hideadv"); at.textContent = formEl.classList.contains("hideadv") ? "Erweiterte Optionen anzeigen" : "Erweiterte Optionen ausblenden"; };
     // Ordnerfelder mit „Durchsuchen…“: derselbe Ordner-Browser wie bei der Mediathek (Server-Ordner, eingebundene Freigaben, NAS im Netzwerk einbinden)
+    // f.check: den gewählten Ordner gleich prüfen (Server antwortet {ok, message}) und das Ergebnis unter dem Feld zeigen
+    const checkDir = async f => {
+      const inp = $("#f_" + f.k, formEl), out = $("#fc_" + f.k, formEl), path = inp.value.trim();
+      if (!f.check || !out) return;
+      if (!path) { out.textContent = ""; out.className = "hint fcheck"; return; }
+      out.textContent = "Ordner wird geprüft … (auf einer NAS dauert das einige Sekunden)"; out.className = "hint fcheck";
+      try { const r = await api(f.check, {method: "POST", body: {path}}); if (inp.value.trim() !== path) return; out.textContent = r.message; out.className = `hint fcheck ${r.ok ? "ok" : "bad"}`; }
+      catch (e) { if (inp.value.trim() === path) { out.textContent = e.message; out.className = "hint fcheck bad"; } }
+    };
     formEl.querySelectorAll("[data-browse]").forEach(b => b.onclick = () => {
       const inp = $("#f_" + b.dataset.browse, formEl), f = fields.find(x => x.k === b.dataset.browse);
-      browseDialog(inp, {title: f.browseTitle || "Ordner wählen", onPick: () => setTimeout(() => inp.dispatchEvent(new Event("input", {bubbles: true})))});
+      browseDialog(inp, {title: f.browseTitle || "Ordner wählen", onPick: () => setTimeout(() => { inp.dispatchEvent(new Event("input", {bubbles: true})); checkDir(f); })});
     });
+    fields.filter(f => f.check).forEach(f => { const inp = $("#f_" + f.k, formEl); if (inp) inp.addEventListener("change", () => checkDir(f)); });
     formEl.addEventListener("input", () => { btn.disabled = false; msg.textContent = ""; });
     formEl.addEventListener("change", () => { btn.disabled = false; msg.textContent = ""; });
     btn.onclick = async () => {
@@ -194,9 +205,18 @@
         out[f.k] = f.type === "check" ? e.checked : f.type === "number" ? +e.value : e.value;
         if (f.type === "password" && !e.value) delete out[f.k];
       });
+      // sofort sichtbar, dass gespeichert wird – ein neuer Ordner auf einer NAS wird erst geprüft, das dauert einige Sekunden
+      const slow = fields.find(f => f.slowSave && f.k in out && String(out[f.k]).trim() !== String(values[f.k] ?? "").trim());
       btn.disabled = true;
-      try { await onSave(out); msg.textContent = "Deine Änderungen wurden gespeichert."; msg.className = "hint fmsg ok"; if (opts.reload) setTimeout(() => location.reload(), 600); }
-      catch (e) { msg.textContent = e.message; msg.className = "hint fmsg bad"; btn.disabled = false; }
+      msg.textContent = slow ? `Wird gespeichert … ${slow.slowSave}` : "Wird gespeichert …"; msg.className = "hint fmsg";
+      try {
+        await onSave(out);
+        fields.forEach(f => { if (f.k in out) values[f.k] = out[f.k]; });  // Stand merken: beim nächsten Speichern zählt nur, was sich danach ändert
+        msg.textContent = "Deine Änderungen wurden gespeichert."; msg.className = "hint fmsg ok";
+        if (slow) toast("Gespeichert");
+        if (opts.reload) setTimeout(() => location.reload(), 600);
+      }
+      catch (e) { msg.textContent = e.message; msg.className = "hint fmsg bad"; btn.disabled = false; toast(e.message); }
     };
   }
   const savePrefs = async v => { const p = await api("/me/prefs", {method: "PUT", body: v}); Object.assign(LATERNA.prefs, p); };
@@ -1125,7 +1145,7 @@
       if (tab !== "all" && !libs.has(tab)) tab = "all";
       const rows = tab === "all" ? c.copies : libs.get(tab).rows;
       const sum = list => `${list.length} Kopie${list.length === 1 ? "" : "n"} · ${fmtBytes(list.reduce((n, r) => n + (r.size || 0), 0))}`;
-      const so = c.storage, store = so ? `<p class="hint offstore">Speicherort neuer Offline-Kopien: <code>${esc(so.dir)}</code>${so.own ? "" : " (gleicher Ordner wie die optimierten Versionen)"} · ${so.free_gb} GB frei${so.ok ? "" : ` – <span class="bad">weniger als ${so.min_free_gb} GB, neue Offline-Kopien warten</span>`} · <a href="#aufgaben" style="color:var(--accent)">ändern</a></p>` : "";
+      const so = c.storage, store = so ? `<p class="hint offstore">Speicherort neuer Offline-Kopien: <code>${esc(so.dir)}</code>${so.own ? "" : " (gleicher Ordner wie die optimierten Versionen – mit einem eigenen Ordner, z. B. auf der NAS, lassen sich die bestehenden Kopien danach hierher verschieben)"} · ${so.free_gb} GB frei${so.ok ? "" : ` – <span class="bad">weniger als ${so.min_free_gb} GB, neue Offline-Kopien warten</span>`} · <a href="#aufgaben" style="color:var(--accent)">${so.own ? "ändern" : "eigenen Ordner festlegen"}</a></p>` : "";
       // bestehende Kopien an einem anderen Ort (z. B. nach dem Wechsel des Offline-Ordners): Knopf zum Verschieben, danach Fortschritt
       const mv = c.move, recent = mv && mv.finished_at && Date.now() / 1000 - mv.finished_at < 600;
       const moveBox = !mv ? "" : mv.running
@@ -2226,7 +2246,7 @@
       {k: "maint_auto_optimize", type: "check", label: "Automatisch optimieren", hint: "Wie bei den großen Streaming-Diensten: Dateien, die ein Gerät nicht direkt abspielen kann, bekommen nachts eine optimierte Version (TV 1080p). Pro Mediathek abschaltbar (Mediathek › Erweitert)."},
       {k: "maint_refresh_meta", type: "check", label: "Erneuere Metadaten der Mediatheken regelmäßig", hint: "Titel ohne TMDB-Treffer alle drei Tage erneut suchen."},
       {k: "optimize_dir", label: "Ordner für optimierte Versionen", browse: true, browseTitle: "Ordner für optimierte Versionen wählen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine Freigabe auf der NAS – über „Durchsuchen…“ auswählen oder im Netzwerk neu einbinden."},
-      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", browse: true, browseTitle: "Ordner für Offline-Kopien wählen", ph: "leer = wie die optimierten Versionen", hint: "Über „Durchsuchen…“ einen Ordner auf dem Server oder auf einer NAS auswählen – eine NAS lässt sich dort auch neu einbinden (wie beim Anlegen einer Mediathek). Leer = gleicher Ordner wie die optimierten Versionen. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien lassen sich danach unter Offline &amp; Downloads in den neuen Ordner verschieben."},
+      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", browse: true, browseTitle: "Ordner für Offline-Kopien wählen", check: "/offline/check-dir", slowSave: "der neue Ordner für Offline-Kopien wird geprüft, auf einer NAS dauert das einige Sekunden.", ph: "leer = wie die optimierten Versionen", hint: "Über „Durchsuchen…“ einen Ordner auf dem Server oder auf einer NAS auswählen – eine NAS lässt sich dort auch neu einbinden (wie beim Anlegen einer Mediathek). Leer = gleicher Ordner wie die optimierten Versionen. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien lassen sich danach unter Offline &amp; Downloads in den neuen Ordner verschieben."},
       {k: "optimize_min_free_gb", type: "number", label: "Mindestens freier Speicher (GB)", hint: "Konvertierungen pausieren, sobald auf dem Ziel-Laufwerk weniger frei ist – auch laufende werden abgebrochen."},
       {k: "offline_min_free_gb", type: "number", label: "Mindestens freier Speicher für Offline-Kopien (GB)", hint: "Nur mit eigenem Ordner für Offline-Kopien. 0 = gleicher Wert wie oben. Ist dieser Ordner voll, warten nur die Offline-Kopien, die übrigen Optimierungen laufen weiter (und umgekehrt)."},
     ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));

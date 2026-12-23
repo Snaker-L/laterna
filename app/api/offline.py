@@ -1,6 +1,7 @@
 """'Offline verfügbar' for the phone/tablet app: the server prepares a phone-friendly MP4 (optimize.py, profiles
 offline720/offline1080), the app polls the state and downloads the file into its own storage."""
 import os
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -276,3 +277,19 @@ def api_offline_move(user: dict = Depends(auth.admin_user)):
         return optimize.move_offline_start()
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+class DirBody(BaseModel):
+    path: str = ""
+
+
+@router.post("/check-dir")
+def api_offline_check_dir(body: DirBody, user: dict = Depends(auth.admin_user)):
+    """Admin: check a folder for the offline copies right after it was picked (same test as when saving)."""
+    try:
+        p = serverconf.check_offline_dir(body.path)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if not p:
+        return {"ok": True, "message": "Leer: Offline-Kopien landen im Ordner der optimierten Versionen."}
+    return {"ok": True, "path": p, "message": f"✓ Laterna kann in {p} schreiben · {optimize.free_gb(Path(p)):.1f} GB frei"}
