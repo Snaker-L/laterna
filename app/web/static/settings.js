@@ -1035,6 +1035,7 @@
     // Reiter je Mediathek (nur die mit Kopien), Serien zugeklappt: Serie › Staffel › Folgen.
     // Gewählter Reiter und aufgeklappte Gruppen überstehen das Neuzeichnen alle 15 s (und das Neuladen der Seite).
     let tab = localStorage.getItem("laterna.offtab") || "all";
+    let moveTimer = 0;
     const opened = new Set((() => { try { return JSON.parse(localStorage.getItem("laterna.offopen") || "[]"); } catch (e) { return []; } })());
     const keepOpen = () => localStorage.setItem("laterna.offopen", JSON.stringify([...opened].slice(-200)));
     const devHint = "Was die Handy/Tablet-App diesem Server gemeldet hat. Die App meldet sich beim Start, nach „Offline verfügbar“ und wenn ein Download fertig ist (ältere App-Versionen nur beim Start).";
@@ -1091,9 +1092,16 @@
       d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k); keepOpen();
     }, true);
     el.addEventListener("click", async e => {
-      const t = e.target.closest("[data-offtab],[data-rmids]"); if (!t) return;
+      const t = e.target.closest("[data-offtab],[data-rmids],[data-offmove]"); if (!t) return;
       e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
       if (t.dataset.offtab) { tab = t.dataset.offtab; localStorage.setItem("laterna.offtab", tab); render(); return; }
+      if (t.dataset.offmove) {
+        const mv = (await api("/offline/move").catch(() => null)) || {};
+        if (!confirm(`${mv.elsewhere || "Alle"} Offline-Kopien (${fmtBytes(mv.elsewhere_size || 0)}) nach ${mv.target || "in den aktuellen Ordner"} verschieben?\n\nDas läuft im Hintergrund, eine Datei nach der anderen. Downloads auf den Handys laufen weiter.`)) return;
+        t.disabled = true;
+        try { await api("/offline/move", {method: "POST"}); toast("Offline-Kopien werden verschoben"); } catch (err) { toast(err.message); }
+        render(); return;
+      }
       const ids = t.dataset.rmids.split(",").filter(Boolean);
       if (!confirm(`${t.dataset.rmwhat}: ${ids.length === 1 ? "diese Kopie" : `alle ${ids.length} Kopien`} vom Server löschen? Downloads auf den Geräten bleiben.`)) return;
       t.disabled = true;
@@ -1112,10 +1120,19 @@
       const rows = tab === "all" ? c.copies : libs.get(tab).rows;
       const sum = list => `${list.length} Kopie${list.length === 1 ? "" : "n"} · ${fmtBytes(list.reduce((n, r) => n + (r.size || 0), 0))}`;
       const so = c.storage, store = so ? `<p class="hint offstore">Speicherort neuer Offline-Kopien: <code>${esc(so.dir)}</code>${so.own ? "" : " (gleicher Ordner wie die optimierten Versionen)"} · ${so.free_gb} GB frei${so.ok ? "" : ` – <span class="bad">weniger als ${so.min_free_gb} GB, neue Offline-Kopien warten</span>`} · <a href="#aufgaben" style="color:var(--accent)">ändern</a></p>` : "";
+      // bestehende Kopien an einem anderen Ort (z. B. nach dem Wechsel des Offline-Ordners): Knopf zum Verschieben, danach Fortschritt
+      const mv = c.move, recent = mv && mv.finished_at && Date.now() / 1000 - mv.finished_at < 600;
+      const moveBox = !mv ? "" : mv.running
+        ? `<div class="offmove"><span class="ok">Verschiebe Offline-Kopien … ${mv.done + mv.failed} von ${mv.total}</span> <span class="hint">${esc(mv.current || "")} · ${fmtBytes(mv.bytes)} verschoben</span>
+            <div class="hbt"><i style="width:${mv.total ? Math.round((mv.done + mv.failed) / mv.total * 100) : 0}%"></i></div></div>`
+        : (recent ? `<p class="hint">${mv.done} von ${mv.total} Offline-Kopien verschoben${mv.failed ? `, <span class="bad">${mv.failed} fehlgeschlagen</span>` : ""}${mv.error ? ` – <span class="bad">${esc(mv.error)}</span>` : ""}</p>` : "")
+          + (mv.elsewhere ? `<div class="offmove"><span>${mv.elsewhere} Offline-Kopie${mv.elsewhere === 1 ? " liegt" : "n liegen"} noch an einem anderen Ort (${fmtBytes(mv.elsewhere_size)}).</span> <button data-offmove="1">In den aktuellen Ordner verschieben</button></div>` : "");
+      clearTimeout(moveTimer);
+      if (mv && mv.running) moveTimer = setTimeout(() => render().catch(() => {}), 2500);  // während des Verschiebens öfter nachsehen
       const tabs = libs.size > 1 ? `<div class="segtabs offtabs"><button class="${tab === "all" ? "primary" : ""}" data-offtab="all">Alle <span class="hint">${c.copies.length}</span></button>${
         [...libs.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, l]) => `<button class="${tab === k ? "primary" : ""}" data-offtab="${k}">${esc(l.name)} <span class="hint">${l.rows.length}</span></button>`).join("")}</div>` : "";
       const movies = rows.filter(r => r.type !== "episode"), eps = rows.filter(r => r.type === "episode");
-      body.innerHTML = `${store}${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>${tabs}
+      body.innerHTML = `${store}${moveBox}${c.copies.length ? `<p class="hint">${c.copies.length} Kopie${c.copies.length === 1 ? "" : "n"} auf dem Server · ${fmtBytes(total)}</p>${tabs}
       ${movies.length ? `<h3 class="offh">Filme <span class="hint">${sum(movies)}</span></h3>${table(movies, c.keep_days, false)}` : ""}
       ${eps.length ? `<h3 class="offh">Serien <span class="hint">${sum(eps)}</span></h3>${showsHtml(eps, c.keep_days)}` : ""}`
       : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}

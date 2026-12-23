@@ -190,6 +190,122 @@ def cleanup_offline() -> int:
     return n
 
 
+# ---------------------------------------------------------------- moving existing offline copies
+# After the offline folder was changed, the copies made before stay where they are (their path is stored per copy).
+# The admin can move them into the current folder: one file after the other, copied under a .part name, renamed,
+# then the stored path is switched and only after that the old file goes. A device downloading the old file at that
+# moment keeps reading it (an open file survives its deletion), the next download already gets the new one.
+
+_move = {"running": False, "total": 0, "done": 0, "failed": 0, "bytes": 0, "current": "", "error": "", "finished_at": 0}
+_move_lock = threading.Lock()
+
+
+def _in_dir(path: str, d: Path) -> bool:
+    try:
+        return os.path.dirname(os.path.abspath(path)) == os.path.abspath(str(d))
+    except (TypeError, ValueError):
+        return False
+
+
+def offline_elsewhere() -> list[dict]:
+    """Finished offline copies that are not in the folder new offline copies go to (and whose file is there)."""
+    target = out_dir(OFFLINE_PROFILES[0])
+    rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.path, o.size, i.title FROM optimized o JOIN items i ON i.id = o.item_id
+                    WHERE o.status = 'done' AND o.profile IN ({','.join('?' * len(OFFLINE_PROFILES))})""", OFFLINE_PROFILES)
+    return [r for r in rows if r["path"] and not _in_dir(r["path"], target) and os.path.exists(r["path"])]
+
+
+def move_offline_status() -> dict:
+    rest = offline_elsewhere()
+    return {**_move, "elsewhere": len(rest), "elsewhere_size": sum(r["size"] or 0 for r in rest), "target": str(out_dir(OFFLINE_PROFILES[0]))}
+
+
+def move_offline_start() -> dict:
+    """Start moving (runs in a thread). Raises ValueError (German) when it cannot start."""
+    with _move_lock:
+        if _move["running"]:
+            raise ValueError("Die Offline-Kopien werden bereits verschoben")
+        rows = offline_elsewhere()
+        if not rows:
+            raise ValueError("Alle Offline-Kopien liegen schon im aktuellen Ordner")
+        target = out_dir(OFFLINE_PROFILES[0])
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise ValueError(f"Ordner für Offline-Kopien nicht anlegbar: {target} ({e.strerror or e})")
+        # copies on the same drive only get renamed and need no room; for the others the brake must still hold afterwards
+        need = sum((r["size"] or 0) for r in rows if not _same_drive(r["path"], target)) / 2 ** 30
+        free, keep = free_gb(target), min_free_gb(OFFLINE_PROFILES[0])
+        if need and free - need < keep:
+            raise ValueError(f"Zu wenig Platz in {target}: {need:.1f} GB nötig, {free:.1f} GB frei, "
+                             f"Mindestwert {keep:g} GB muss frei bleiben")
+        _move.update(running=True, total=len(rows), done=0, failed=0, bytes=0, current="", error="", finished_at=0)
+    threading.Thread(target=_move_all, args=(rows, target), daemon=True, name="laterna-offline-move").start()
+    return move_offline_status()
+
+
+def _same_drive(path: str, target: Path) -> bool:
+    try:
+        return os.stat(path).st_dev == os.stat(target).st_dev
+    except OSError:
+        return False
+
+
+def _move_one(r: dict, target: Path) -> None:
+    import shutil
+    old = r["path"]
+    new = target / os.path.basename(old)
+    tmp = new.with_name(new.stem + ".move.part.mp4")  # *.part.mp4: cleaned up like an interrupted conversion
+    tmp.unlink(missing_ok=True)
+    linked = False
+    if _same_drive(old, target):  # same drive: a second name for the file, nothing to copy; the old name stays readable
+        try:
+            os.link(old, tmp)
+            linked = True
+        except OSError:
+            pass
+    if not linked:
+        shutil.copyfile(old, tmp)
+        if os.path.getsize(tmp) != os.path.getsize(old):
+            tmp.unlink(missing_ok=True)
+            raise OSError("Kopie unvollständig")
+    os.replace(tmp, new)
+    # deleted (or made again) by someone in the meantime: do not bring it back
+    if not db.q1("SELECT 1 FROM optimized WHERE id = ? AND path = ? AND status = 'done'", (r["id"], old)):
+        if not db.q1("SELECT 1 FROM optimized WHERE path = ?", (str(new),)):
+            new.unlink(missing_ok=True)
+        return
+    db.ex("UPDATE optimized SET path = ? WHERE id = ? AND path = ?", (str(new), r["id"], old))
+    if os.path.exists(old):
+        try:
+            os.remove(old)
+        except OSError as e:  # e.g. a share that refuses to delete a file still being read: the copy works anyway
+            log.warning("Alte Offline-Kopie nicht löschbar (%s): %s", old, e)
+
+
+def _move_all(rows: list[dict], target: Path) -> None:
+    events.record("convert", f"Offline-Kopien verschieben: {len(rows)} nach {target}")
+    try:
+        for r in rows:
+            _move["current"] = r["title"] or os.path.basename(r["path"])
+            if not _same_drive(r["path"], target) and free_gb(target) - (r["size"] or 0) / 2 ** 30 < min_free_gb(OFFLINE_PROFILES[0]):
+                _move["error"] = f"Abgebrochen: zu wenig Platz in {target}"
+                break
+            try:
+                _move_one(r, target)
+                _move["done"] += 1
+                _move["bytes"] += r["size"] or 0
+            except OSError as e:
+                _move["failed"] += 1
+                _move["error"] = f"{_move['current']}: {e.strerror or e}"
+                log.warning("Offline-Kopie nicht verschoben (%s): %s", r["path"], e)
+    finally:
+        _move.update(running=False, current="", finished_at=int(time.time()))
+        msg = f"Offline-Kopien verschoben: {_move['done']} von {_move['total']}" + (f", {_move['failed']} fehlgeschlagen" if _move["failed"] else "")
+        log.info(msg)
+        events.record("error" if _move["failed"] or _move["error"] else "convert", msg + (f" – {_move['error']}" if _move["error"] else ""))
+
+
 def best_for(item_id: int) -> dict | None:
     rows = db.q(f"SELECT * FROM optimized WHERE item_id = ? AND status = 'done' AND profile NOT IN ({','.join('?' * len(OFFLINE_PROFILES))})",
                 (item_id, *OFFLINE_PROFILES))

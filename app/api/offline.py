@@ -259,4 +259,20 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
         keep = optimize.offline_keep_seconds()
         r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and r["status"] in ("done", "error") else None
     st = optimize.space_status(optimize.OFFLINE_PROFILES[0])  # where new offline copies go, and how much room is left there
-    return {"copies": rows, "keep_days": serverconf.get("offline_keep_days"), "storage": {**st, "own": optimize.offline_dir_set()}}
+    return {"copies": rows, "keep_days": serverconf.get("offline_keep_days"), "storage": {**st, "own": optimize.offline_dir_set()},
+            "move": optimize.move_offline_status()}
+
+
+@router.get("/move")
+def api_offline_move_status(user: dict = Depends(auth.admin_user)):
+    """Admin: moving the existing offline copies into the current offline folder - how far it is, what is left."""
+    return optimize.move_offline_status()
+
+
+@router.post("/move")
+def api_offline_move(user: dict = Depends(auth.admin_user)):
+    """Admin: move every finished offline copy outside the current offline folder into it (in the background)."""
+    try:
+        return optimize.move_offline_start()
+    except ValueError as e:
+        raise HTTPException(400, str(e))

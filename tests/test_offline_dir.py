@@ -106,3 +106,82 @@ def test_own_minimum_for_the_offline_folder(dirs):
     assert optimize.min_free_gb("offline720") == 50 and optimize.min_free_gb("tv") == 5
     serverconf.set_values({"offline_min_free_gb": 0})
     assert optimize.min_free_gb("offline720") == 5
+
+
+def _copy(item_id, profile, d, data=b"x" * 2048):
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{item_id}-{profile}.mp4"
+    p.write_bytes(data)
+    db.ex("INSERT OR IGNORE INTO items(id, library_id, type, title, sort_title, added_at, updated_at) VALUES(?, ?, 'movie', ?, ?, 0, 0)",
+          (item_id, _lib(), f"Film {item_id}", f"film {item_id}"))
+    oid = db.ex("INSERT INTO optimized(item_id, profile, status, path, size, created_at, finished_at) VALUES(?,?, 'done', ?, ?, 0, 0)",
+                (item_id, profile, str(p), len(data)))
+    return oid, p
+
+
+def _lib():
+    r = db.q1("SELECT id FROM libraries WHERE name = 'Offline-Test'")
+    return r["id"] if r else db.ex("INSERT INTO libraries (name, type, path, created_at) VALUES ('Offline-Test', 'movie', '/nirgends', 0)")
+
+
+def _wait_move():
+    for _ in range(200):
+        if not optimize.move_offline_status()["running"]:
+            return
+        time.sleep(0.05)
+    raise AssertionError("Verschieben hängt")
+
+
+def test_moving_existing_copies_into_the_new_folder(dirs):
+    opt, off = dirs
+    a, pa = _copy(9001, "offline720", opt)
+    b, pb = _copy(9002, "offline1080", opt)
+    t, pt = _copy(9003, "tv", opt)  # no offline copy: never moved
+    serverconf.set_values({"offline_dir": str(off)})
+    st = optimize.move_offline_status()
+    assert st["elsewhere"] == 2 and st["elsewhere_size"] == 4096
+    optimize.move_offline_start()
+    _wait_move()
+    st = optimize.move_offline_status()
+    assert st["done"] == 2 and st["failed"] == 0 and st["elsewhere"] == 0
+    for oid, p in ((a, pa), (b, pb)):
+        new = off / p.name
+        assert new.exists() and not p.exists()
+        assert db.q1("SELECT path FROM optimized WHERE id = ?", (oid,))["path"] == str(new)
+    assert pt.exists() and db.q1("SELECT path FROM optimized WHERE id = ?", (t,))["path"] == str(pt)
+    assert not list(off.glob("*.part.mp4"))
+    with pytest.raises(ValueError, match="schon im aktuellen Ordner"):
+        optimize.move_offline_start()
+
+
+def test_moving_refused_without_room(dirs, monkeypatch):
+    opt, off = dirs
+    _copy(9011, "offline720", opt, b"x" * 4096)
+    serverconf.set_values({"offline_dir": str(off)})
+    monkeypatch.setattr(optimize, "_same_drive", lambda path, target: False)  # as on another drive (NAS)
+    monkeypatch.setattr(optimize, "free_gb", lambda p=None: 1.0)
+    with pytest.raises(ValueError, match="Zu wenig Platz"):
+        optimize.move_offline_start()
+
+
+def test_copy_deleted_while_moving_is_not_brought_back(dirs, monkeypatch):
+    opt, off = dirs
+    oid, p = _copy(9021, "offline720", opt)
+    serverconf.set_values({"offline_dir": str(off)})
+    row = optimize.offline_elsewhere()[0]
+    optimize.remove(oid)  # the admin deletes it while the move is under way
+    p.write_bytes(b"y" * 10)  # (the file of the row that was read before)
+    optimize._move_one(row, off)
+    assert not (off / p.name).exists()
+
+
+def test_moving_to_another_drive_copies_the_file(dirs, monkeypatch):
+    opt, off = dirs
+    oid, p = _copy(9031, "offline720", opt, b"z" * 5000)
+    serverconf.set_values({"offline_dir": str(off)})
+    monkeypatch.setattr(optimize, "_same_drive", lambda path, target: False)  # as on a NAS share: copy instead of link
+    optimize.move_offline_start()
+    _wait_move()
+    new = off / p.name
+    assert new.read_bytes() == b"z" * 5000 and not p.exists()
+    assert db.q1("SELECT path FROM optimized WHERE id = ?", (oid,))["path"] == str(new)

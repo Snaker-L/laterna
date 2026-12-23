@@ -1026,6 +1026,8 @@ body.playeropen { overflow: hidden; }
 /* Offline-Kopien gruppiert: Serie › Staffel › Folgen, zugeklappt mit Zusammenfassung */
 .offh{margin:1.6em 0 .5em;font-size:1.05rem}.offh .hint{font-weight:normal;margin-left:.4em}
 .offtabs{margin:.4em 0 .2em}
+.offmove{display:flex;flex-wrap:wrap;align-items:center;gap:.4em .9em;margin:.3em 0 1em;padding:.6em .9em;border:1px solid #ffffff14;border-radius:10px;background:#ffffff06}
+.offmove .hbt{flex-basis:100%;max-width:420px}
 .offgrp{border:1px solid #ffffff14;border-radius:10px;margin:.5em 0;background:#ffffff06}
 .offgrp>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.9em;padding:.6em .9em;flex-wrap:wrap;border-radius:10px}
 .offgrp>summary::-webkit-details-marker{display:none}
