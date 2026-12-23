@@ -166,7 +166,8 @@
       else if (f.type === "select") ctl = `<div class="frow-inline"><label for="${id}">${f.label}</label><select id="${id}">${f.options.map(([o, l]) => `<option value="${esc(o)}" ${String(o) === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
       else if (f.type === "textarea") ctl = `<label for="${id}">${f.label}</label><textarea id="${id}" rows="${f.rows || 3}" placeholder="${esc(f.ph || "")}">${esc(v ?? "")}</textarea>`;
       else if (f.type === "html") ctl = f.html;
-      else ctl = `<label for="${id}">${f.label}</label><input id="${id}" type="${f.type === "number" ? "number" : "text"}" ${f.type === "password" ? 'class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false"' : ""} value="${f.type === "password" ? "" : esc(v ?? "")}" placeholder="${esc(f.ph || "")}" ${f.readonly ? "readonly" : ""}>`;
+      else ctl = `<label for="${id}">${f.label}</label>${f.browse ? `<div class="frow-browse">` : ""}<input id="${id}" type="${f.type === "number" ? "number" : "text"}" ${f.type === "password" ? 'class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false"' : ""} value="${f.type === "password" ? "" : esc(v ?? "")}" placeholder="${esc(f.ph || "")}" ${f.readonly ? "readonly" : ""}${f.browse ? ' spellcheck="false"' : ""}>${
+        f.browse ? `<button type="button" data-browse="${f.k}" title="Ordner auf dem Server oder einer NAS im Netzwerk auswählen – wie beim Anlegen einer Mediathek">Durchsuchen…</button></div>` : ""}`;
       return `<div class="frow ${f.advanced ? "adv" : ""}">${f.head ? `<h3 class="fhead">${f.head}</h3>` : ""}${ctl}${f.hint ? `<p class="hint">${f.hint}</p>` : ""}</div>`;
     };
     const hasAdv = fields.some(f => f.advanced);
@@ -179,6 +180,11 @@
     const formEl = wrap.querySelector(".fform"), btn = wrap.querySelector(".fsavebtn"), msg = wrap.querySelector(".fmsg");
     const at = wrap.querySelector(".advtoggle");
     if (at) at.onclick = () => { formEl.classList.toggle("hideadv"); at.textContent = formEl.classList.contains("hideadv") ? "Erweiterte Optionen anzeigen" : "Erweiterte Optionen ausblenden"; };
+    // Ordnerfelder mit „Durchsuchen…“: derselbe Ordner-Browser wie bei der Mediathek (Server-Ordner, eingebundene Freigaben, NAS im Netzwerk einbinden)
+    formEl.querySelectorAll("[data-browse]").forEach(b => b.onclick = () => {
+      const inp = $("#f_" + b.dataset.browse, formEl), f = fields.find(x => x.k === b.dataset.browse);
+      browseDialog(inp, {title: f.browseTitle || "Ordner wählen", onPick: () => setTimeout(() => inp.dispatchEvent(new Event("input", {bubbles: true})))});
+    });
     formEl.addEventListener("input", () => { btn.disabled = false; msg.textContent = ""; });
     formEl.addEventListener("change", () => { btn.disabled = false; msg.textContent = ""; });
     btn.onclick = async () => {
@@ -2219,8 +2225,8 @@
       {k: "maint_analyze", type: "check", label: "Medienanalyse während der Wartungsmaßnahmen nachholen", hint: "Dateien ohne technische Daten (Dauer, Codecs) erneut untersuchen."},
       {k: "maint_auto_optimize", type: "check", label: "Automatisch optimieren", hint: "Wie bei den großen Streaming-Diensten: Dateien, die ein Gerät nicht direkt abspielen kann, bekommen nachts eine optimierte Version (TV 1080p). Pro Mediathek abschaltbar (Mediathek › Erweitert)."},
       {k: "maint_refresh_meta", type: "check", label: "Erneuere Metadaten der Mediatheken regelmäßig", hint: "Titel ohne TMDB-Treffer alle drei Tage erneut suchen."},
-      {k: "optimize_dir", label: "Ordner für optimierte Versionen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine eingebundene Freigabe, z. B. /mnt/shares/nas/laterna-optimiert."},
-      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", hint: "Leer = gleicher Ordner wie die optimierten Versionen. Pfad im Container, z. B. eine eingebundene NAS-Freigabe. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien bleiben, wo sie sind, nur neue landen im neuen Ordner."},
+      {k: "optimize_dir", label: "Ordner für optimierte Versionen", browse: true, browseTitle: "Ordner für optimierte Versionen wählen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine Freigabe auf der NAS – über „Durchsuchen…“ auswählen oder im Netzwerk neu einbinden."},
+      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", browse: true, browseTitle: "Ordner für Offline-Kopien wählen", ph: "leer = wie die optimierten Versionen", hint: "Über „Durchsuchen…“ einen Ordner auf dem Server oder auf einer NAS auswählen – eine NAS lässt sich dort auch neu einbinden (wie beim Anlegen einer Mediathek). Leer = gleicher Ordner wie die optimierten Versionen. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien lassen sich danach unter Offline &amp; Downloads in den neuen Ordner verschieben."},
       {k: "optimize_min_free_gb", type: "number", label: "Mindestens freier Speicher (GB)", hint: "Konvertierungen pausieren, sobald auf dem Ziel-Laufwerk weniger frei ist – auch laufende werden abgebrochen."},
       {k: "offline_min_free_gb", type: "number", label: "Mindestens freier Speicher für Offline-Kopien (GB)", hint: "Nur mit eigenem Ordner für Offline-Kopien. 0 = gleicher Wert wie oben. Ist dieser Ordner voll, warten nur die Offline-Kopien, die übrigen Optimierungen laufen weiter (und umgekehrt)."},
     ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));

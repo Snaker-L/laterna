@@ -464,6 +464,7 @@ details.streams{margin-top:2em}details.streams summary{cursor:pointer;color:var(
 .frow{margin:1.1em 0}.frow label{color:#ddd;font-size:1rem;display:block;margin:0 0 .3em}.frow .hint{margin:.3em 0 0}
 .frow input:not([type=checkbox]),.frow select,.frow textarea{min-width:320px;max-width:100%}.frow textarea{width:100%}
 .frow-inline{display:flex;align-items:center;gap:.7em;flex-wrap:wrap}.frow-inline label{margin:0}
+.frow-browse{display:flex;gap:.5em;align-items:center;flex-wrap:wrap}.frow-browse input{flex:0 1 480px}  /* Ordnerfeld + „Durchsuchen…“ */
 .frow-check{display:flex!important;align-items:center;gap:.5em}.frow-check input{width:18px;height:18px;min-width:0!important;accent-color:#1a73e8}
 .fhead{color:var(--muted);font-weight:500;font-size:1.15rem;margin:1.6em 0 .3em}
 .fsave{display:flex;gap:1em;align-items:center;margin:1.6em 0}
