@@ -138,36 +138,173 @@ public class MainActivity extends Activity {
         }
     }
 
-    static String normalize(String url) {
-        url = url.trim();
-        if (url.isEmpty()) return "";
-        if (!url.matches("(?i)^https?://.*")) url = "http://" + url;
-        return origin(url);
-    }
-
     // ------------------------------------------------------------------ server selection
 
+    /** Eingabe bereinigen: Leerzeichen weg, Punkt/Schrägstrich am Ende weg. Ohne http/https erst https, dann http. */
+    static java.util.List<String> candidates(String raw) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        String s = raw == null ? "" : raw.replaceAll("\\s+", "");
+        while (s.endsWith(".") || s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty()) return out;
+        String[] tries = s.matches("(?i)^https?://.*") ? new String[]{s} : new String[]{"https://" + s, "http://" + s};
+        for (String t : tries) {
+            try {
+                Uri u = Uri.parse(t);
+                String host = u.getHost();
+                if (host == null || host.isEmpty()) continue;
+                host = host.replaceAll("\\.+$", "").toLowerCase(java.util.Locale.ROOT);  // "laterna.example.org." aus der Autokorrektur
+                String o = u.getScheme().toLowerCase(java.util.Locale.ROOT) + "://" + (host.contains(":") ? "[" + host + "]" : host) + (u.getPort() > 0 ? ":" + u.getPort() : "");
+                if (!out.contains(o)) out.add(o);
+            } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    // Ergebnis der Prüfung, je höher desto weiter kam die Verbindung (für die verständlichste Meldung)
+    static final int P_OK = 0, P_NOHOST = 1, P_NOANSWER = 2, P_SSL = 3, P_NOTLATERNA = 4;
+
+    static final class Probe {
+        final int code; final String url;
+        Probe(int code, String url) { this.code = code; this.url = url; }
+    }
+
+    /** Antwortet unter base wirklich ein Laterna-Server? /api/health liefert {"app":"laterna"}; ältere Server: /api/apps.
+     * Folgt Weiterleitungen (z. B. http → https) bis zu dreimal. Ohne Anmeldedaten: es wird nichts mitgeschickt. */
+    static Probe probe(String base) {
+        String start = base;
+        for (int hop = 0; hop < 3; hop++) {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/health").openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                int rc = c.getResponseCode();
+                if (rc >= 300 && rc < 400) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    String next = loc == null ? "" : origin(new URL(new URL(base + "/api/health"), loc).toString());
+                    if (next.isEmpty() || next.equals(base)) return new Probe(P_NOTLATERNA, start);
+                    base = next;
+                    continue;
+                }
+                if (rc == 200) {
+                    JSONObject j = new JSONObject(new String(readAll(c.getInputStream()), "UTF-8"));
+                    c.disconnect();
+                    return "laterna".equals(j.optString("app")) ? new Probe(P_OK, base) : new Probe(P_NOTLATERNA, start);
+                }
+                c.disconnect();
+                if (rc == 404) {  // Server vor /api/health
+                    HttpURLConnection a = (HttpURLConnection) new URL(base + "/api/apps").openConnection();
+                    a.setConnectTimeout(6000);
+                    a.setReadTimeout(6000);
+                    boolean ok = a.getResponseCode() == 200 && new JSONObject(new String(readAll(a.getInputStream()), "UTF-8")).has("android");
+                    a.disconnect();
+                    return new Probe(ok ? P_OK : P_NOTLATERNA, ok ? base : start);
+                }
+                return new Probe(P_NOTLATERNA, start);
+            } catch (java.net.UnknownHostException e) {
+                return new Probe(P_NOHOST, start);
+            } catch (javax.net.ssl.SSLException e) {
+                return new Probe(P_SSL, start);
+            } catch (org.json.JSONException e) {
+                return new Probe(P_NOTLATERNA, start);
+            } catch (Exception e) {  // Zeitüberschreitung, Verbindung abgelehnt, kein Netz
+                return new Probe(P_NOANSWER, start);
+            }
+        }
+        return new Probe(P_NOTLATERNA, start);
+    }
+
+    static String probeMessage(int code) {
+        switch (code) {
+            case P_NOHOST: return "Diese Adresse wurde nicht gefunden. Bitte auf Tippfehler prüfen.";
+            case P_SSL: return "Zertifikatsfehler: Die sichere Verbindung (https) wurde abgelehnt. Versuche die Adresse mit http:// oder richte ein gültiges Zertifikat ein.";
+            case P_NOTLATERNA: return "Unter dieser Adresse antwortet kein Laterna-Server. Stimmen Adresse und Port (z. B. :8096)?";
+            default: return "Keine Antwort von dieser Adresse. Ist der Server eingeschaltet und im selben Netz, und stimmt der Port (z. B. :8096)?";
+        }
+    }
+
+    /** Serveradresse eingeben und vor dem Speichern prüfen. Scheitert die Prüfung, bleibt das Fenster offen (mit Grund und
+     * „Trotzdem speichern“). „Abbrechen“ lässt die bisherige Adresse unverändert. */
     void askServer(final boolean cancelable) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine(true);
         input.setHint("z. B. https://laterna.example.org");
         input.setText(server != null ? server : "");
+        box.addView(input);
+        final android.widget.TextView status = new android.widget.TextView(this);
+        status.setPadding(0, dp(8), 0, 0);
+        status.setVisibility(View.GONE);
+        box.addView(status);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Laterna-Server")
                 .setMessage("Die Adresse, die du auch im Browser für Laterna verwendest.")
-                .setView(input)
+                .setView(box)
                 .setCancelable(cancelable)
-                .setPositiveButton("Verbinden", (d, w) -> {
-                    String url = normalize(input.getText().toString());
-                    if (url.isEmpty()) { askServer(cancelable); return; }
-                    server = url;
-                    store.server = server;
-                    prefs.edit().putString("server", server).apply();
-                    load();
-                    checkUpdate(false);
-                });
+                .setPositiveButton("Verbinden", null)        // eigene Klick-Behandlung: das Fenster bleibt bei einem Fehler offen
+                .setNeutralButton("Trotzdem speichern", null);
         if (cancelable) b.setNegativeButton("Abbrechen", null);
-        b.show();
+        final AlertDialog d = b.create();
+        final String[] fallback = {null};
+        d.setOnShowListener(x -> {
+            final android.widget.Button ok = d.getButton(AlertDialog.BUTTON_POSITIVE), force = d.getButton(AlertDialog.BUTTON_NEUTRAL);
+            force.setVisibility(View.GONE);
+            input.setOnEditorActionListener((v, a, e) -> { ok.performClick(); return true; });
+            ok.setOnClickListener(v -> {
+                final java.util.List<String> cands = candidates(input.getText().toString());
+                status.setVisibility(View.VISIBLE);
+                if (cands.isEmpty()) { status.setTextColor(Color.rgb(0xe0, 0x56, 0x4a)); status.setText("Bitte die Adresse eingeben."); return; }
+                ok.setEnabled(false);
+                input.setEnabled(false);
+                force.setVisibility(View.GONE);
+                status.setTextColor(Color.rgb(0x9e, 0xa2, 0xa8));
+                status.setText("Verbinde …");
+                new Thread(() -> {
+                    Probe best = null;
+                    for (String c : cands) {
+                        Probe p = probe(c);
+                        if (p.code == P_OK) { best = p; break; }
+                        if (best == null || p.code > best.code) best = p;
+                    }
+                    final Probe r = best;
+                    runOnUiThread(() -> {
+                        if (!d.isShowing()) return;
+                        ok.setEnabled(true);
+                        input.setEnabled(true);
+                        if (r.code == P_OK) { d.dismiss(); applyServer(r.url); return; }
+                        status.setTextColor(Color.rgb(0xe0, 0x56, 0x4a));
+                        status.setText(probeMessage(r.code) + "\n" + r.url);
+                        fallback[0] = r.url;
+                        force.setVisibility(View.VISIBLE);  // falls der Server gerade nur aus ist
+                        input.requestFocus();
+                    });
+                }).start();
+            });
+            force.setOnClickListener(v -> { if (fallback[0] != null) { d.dismiss(); applyServer(fallback[0]); } });
+        });
+        d.show();
+    }
+
+    /** Neue Adresse übernehmen: Offline-Modus und Wiederverbinden beenden, neu laden, Abgleich starten wie nach backOnline().
+     * Die Downloads bleiben (sie liegen auf dem Gerät). Anmeldedaten gehen nicht an die neue Adresse: die Cookies gelten je
+     * Adresse, und die TV-Oberfläche vergisst ihren Kopplungs-Schlüssel, wenn sich die Adresse ändert. */
+    void applyServer(String url) {
+        boolean changed = !url.equals(server);
+        if (changed && tv) android.webkit.WebStorage.getInstance().deleteOrigin("https://" + ASSET_HOST);
+        if (changed) prefs.edit().remove("offline_profile").apply();  // Profilnummer des alten Servers
+        server = url;
+        store.server = url;
+        prefs.edit().putString("server", url).apply();
+        offlineMode = false;
+        handler.removeCallbacks(reconnectCheck);
+        load();
+        store.startPolling();
+        store.syncProgress();
+        checkUpdate(false);
     }
 
     /** No connection to the server: the downloads in the normal Laterna look, with the "Du bist offline" notice. */
@@ -435,6 +572,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void retry() { runOnUiThread(MainActivity.this::load); }
         @JavascriptInterface public void changeServer() { runOnUiThread(() -> askServer(true)); }
+        /** Gespeicherte Serveradresse (Offline-Seite zeigt sie, damit man einen Tippfehler sieht). */
+        @JavascriptInterface public String serverUrl() { return server == null ? "" : server; }
         @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate(true, true)); }
         // ---- Offline verfügbar (phones/tablets)
         @JavascriptInterface public void offlineAdd(String id, String quality) {
@@ -476,6 +615,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setWifiOnly(boolean on) { store.setWifiOnly(on); }
         /** "Gesehene Downloads automatisch löschen" on the downloads page. */
         @JavascriptInterface public void setAutoDelete(boolean on) { store.setAutoDelete(on); }
+        /** „Alte Downloads entfernen“: Downloads aus einer früheren Datenbank (keinem Titel oder Profil mehr zugeordnet). */
+        @JavascriptInterface public String orphanInfo() { return store.orphanInfo(); }
+        @JavascriptInterface public long removeOrphans() { return store.removeOrphans(); }
         @JavascriptInterface public void openLibrary() {
             runOnUiThread(() -> {
                 if (!offlineMode) { load(); return; }

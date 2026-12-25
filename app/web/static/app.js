@@ -419,7 +419,14 @@ const pages = {
     };
     const head = () => `<div class="toolbar"><h1>Downloads</h1><span class="muted">${data.items.length ? data.items.length + (data.items.length === 1 ? " Titel" : " Titel") : ""}</span><span style="flex:1"></span>
       ${data.items.length ? `<button id="dlsel" class="${selecting ? "primary" : ""}">${selecting ? "Fertig" : "Auswählen"}</button>` : ""}</div>`;
-    const foot = () => `<div class="dlfoot"><label><input type="checkbox" id="dlwifi" ${data.wifi_only ? "checked" : ""}> Nur über WLAN herunterladen</label>${A.setAutoDelete ? `<label title="Eine Folge oder ein Film, den du bis zum Ende geschaut hast, wird danach vom Gerät gelöscht. Gesehen bleibt gesehen."><input type="checkbox" id="dlauto" ${data.auto_delete ? "checked" : ""}> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}</div>`;
+    const foot = () => `<div class="dlfoot"><label><input type="checkbox" id="dlwifi" ${data.wifi_only ? "checked" : ""}> Nur über WLAN herunterladen</label>${A.setAutoDelete ? `<label title="Eine Folge oder ein Film, den du bis zum Ende geschaut hast, wird danach vom Gerät gelöscht. Gesehen bleibt gesehen."><input type="checkbox" id="dlauto" ${data.auto_delete ? "checked" : ""}> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${orphanBox()}</div>`;
+    // Downloads aus einer früheren Datenbank (nach einem Neuaufbau keinem Titel oder Profil mehr zugeordnet): nur hier löschbar
+    const orphanBox = () => {
+      if (!A.orphanInfo) return "";
+      let o = {count: 0, size: 0};
+      try { o = JSON.parse(A.orphanInfo()); } catch (e) {}
+      return o.count ? `<button class="danger" id="dlorph" data-n="${o.count}" data-size="${o.size}" title="Diese Downloads stammen aus einer früheren Laterna-Datenbank und gehören keinem Titel oder Profil mehr. Wer einen davon behalten will, speichert den Titel einfach wieder offline – dann ohne neues Herunterladen.">Alte Downloads entfernen (${o.count} · ${gb(o.size)})</button>` : "";
+    };
     const overview = () => {
       const movies = data.items.filter(e => e.kind !== "episode").sort((a, b) => a.title.localeCompare(b.title));
       const sh = shows(), names = Object.keys(sh).sort();
@@ -478,6 +485,13 @@ const pages = {
       view = v; window.scrollTo(0, 0); render(true);
     };
     window.addEventListener("popstate", () => { view = history.state && history.state.dlshow || null; render(true); });
+    root.addEventListener("click", e => {
+      const b = e.target.closest("#dlorph"); if (!b) return;
+      if (!confirm(`${b.dataset.n} alte Download${b.dataset.n === "1" ? "" : "s"} (${gb(+b.dataset.size)}) von diesem Gerät löschen?\n\nSie stammen aus einer früheren Laterna-Datenbank und sind keinem Titel oder Profil mehr zugeordnet.`)) return;
+      const freed = A.removeOrphans();
+      toast(`Alte Downloads entfernt – ${gb(freed)} frei`);
+      b.remove();
+    });
     root.addEventListener("change", e => { if (e.target.id === "dlwifi") A.setWifiOnly(e.target.checked); else if (e.target.id === "dlauto") { A.setAutoDelete(e.target.checked); toast(e.target.checked ? "Fertig geschaute Downloads werden ab jetzt vom Gerät gelöscht" : "Downloads bleiben auch nach dem Schauen auf dem Gerät"); } });
     root.addEventListener("click", e => {
       const t = e.target.closest("button,[data-pick]");
@@ -2486,6 +2500,7 @@ function moreMenu(anchor, it, pos) {
     admin && ["movie", "show", "season"].includes(it.type) ? ["artwork", "Bilder ändern…"] : null,
     admin && ["episode", "video"].includes(it.type) ? ["epimage", "Bild ändern…"] : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
+    admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["offprep", "Offline bereitstellen…"] : null,
     admin && playable ? ["delete", "Datei löschen…"] : null,
   ].filter(Boolean);
   const m = document.createElement("div"); m.id = "moremenu"; m.className = "usermenu small";
@@ -2504,6 +2519,7 @@ function moreMenu(anchor, it, pos) {
     if (k === "epimage") episodePictureDialog(it.id);
     if (k === "report") reportDialog(it);
     if (k === "optimize") optimizeDialog(it);
+    if (k === "offprep") offlineDialog(it, true);
     if (k === "delete") {
       if (!confirm(`Datei wirklich vom Datenträger löschen?\n${it.filename || it.title}\nDas lässt sich nicht rückgängig machen.`)) return;
       try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { alert(err.message); }
@@ -2704,29 +2720,66 @@ async function reportDialog(it) {
 // Downloads per profile: each profile sees what it downloaded on this device, unless the admin shares them
 // (Einstellungen › Downloads auf Geräten). Entries from before 1.0.57 have no owner and stay visible to everyone.
 function dlVisible(e) {
+  // aus einer früheren Datenbank, keinem Titel oder Profil mehr zugeordnet: für niemanden (nur „Alte Downloads entfernen“)
+  if (e.orphan || e.unassigned) return false;
   if (window.LATERNA_DL_SHARED || !e.owners || !e.owners.length) return true;
   return !!(LATERNA.user && e.owners.indexOf(LATERNA.user.id) >= 0);
 }
 function canOffline() { try { return !!(window.LaternaAndroid && LaternaAndroid.offlineAdd); } catch (e) { return false; } }
 
-async function offlineDialog(it) {
+// "Offline verfügbar" (in the app) and, for the admin, "Offline bereitstellen" (prepare: the copies wait finished on the
+// server, so downloading starts right away). Shows and seasons: the whole thing, one season or single episodes.
+async function offlineDialog(it, prepare = false) {
   let seasons = [];
   if (it.type === "show") seasons = (it.children || []).filter(c => c.type === "season");
+  const multi = it.type === "show" || it.type === "season";
   const q = localStorage.getItem("laterna.offlineq") || "720";
-  const m = modal(`<h2>Offline verfügbar: ${esc(it.title)}</h2>
-    <p>Laterna bereitet ${["show", "season"].includes(it.type) ? "die Folgen" : "die Datei"} auf dem Server vor (alle Tonspuren, Deutsch zuerst) und lädt sie dann auf dieses Gerät. Danach kannst du ohne Internet schauen – unter <b>Downloads</b>.</p>
-    <div class="settings">${seasons.length ? `<label>Was</label><select id="ow" style="width:100%"><option value="${it.id}">Ganze Serie (${seasons.reduce((n, s) => n + (s.episode_count || 0), 0)} Folgen)</option>${seasons.map(s => `<option value="${s.id}">${esc(s.title)} (${s.episode_count || 0} Folgen)</option>`).join("")}</select>` : ""}
+  const total = it.type === "show" ? seasons.reduce((n, s) => n + (s.episode_count || 0), 0) : (it.children || []).length;
+  const what = multi ? `<label>Was</label><select id="ow" style="width:100%"><option value="${it.id}">${it.type === "show" ? `Ganze Serie (${total} Folgen)` : `Ganze Staffel${total ? ` (${total} Folgen)` : ""}`}</option>
+      ${seasons.map(s => `<option value="${s.id}">${esc(s.title)} (${s.episode_count || 0} Folgen)</option>`).join("")}<option value="pick">Einzelne Folgen auswählen …</option></select>
+      <div id="opick" hidden>${seasons.length ? `<select id="os" style="width:100%;margin-top:.5em">${seasons.map(s => `<option value="${s.id}">${esc(s.title)}</option>`).join("")}</select>` : ""}
+      <div class="row" style="margin:.5em 0 .2em;gap:.4em"><button class="linkbtn" id="oall">Alle</button><button class="linkbtn" id="onone">Keine</button><span class="hint" id="ocount"></span></div>
+      <div id="oeps" class="offeps"></div></div>` : "";
+  const m = modal(`<h2>${prepare ? "Offline bereitstellen" : "Offline verfügbar"}: ${esc(it.title)}</h2>
+    ${prepare ? `<p>Laterna erstellt die Offline-Kopien schon jetzt auf dem Server (alle Tonspuren, Deutsch zuerst). Wer den Titel später in der App offline speichert, lädt sofort herunter, ohne auf die Umwandlung zu warten. Bereitgestellte Kopien werden nicht automatisch aufgeräumt; entfernen kannst du sie unter Einstellungen › Offline &amp; Downloads.</p>`
+      : `<p>Laterna bereitet ${multi ? "die Folgen" : "die Datei"} auf dem Server vor (alle Tonspuren, Deutsch zuerst) und lädt sie dann auf dieses Gerät. Danach kannst du ohne Internet schauen – unter <b>Downloads</b>. Was schon auf dem Server bereitliegt, wird sofort geladen.</p>`}
+    <div class="settings">${what}
       <label>Qualität</label><select id="oq" style="width:100%"><option value="720" ${q === "720" ? "selected" : ""}>Handy (720p) – ca. 1 GB pro Stunde</option><option value="1080" ${q === "1080" ? "selected" : ""}>Tablet (1080p) – ca. 2–3 GB pro Stunde</option></select>
       <p class="hint" style="margin:.5em 0 0">Am Handy reicht 720p – auf dem kleinen Bildschirm sieht man kaum einen Unterschied, und es braucht nur halb so viel Speicher. Auf einem Tablet ist 1080p schärfer, wenn genug Speicher frei ist. Bei Zeichentrick und Kinderserien reicht meist auch dort 720p. Es kommt auf die Bildschirmgröße an, nicht darauf, wie neu das Gerät ist.</p></div>
-    <div class="row" style="margin-top:1em"><button class="primary" id="ogo">${ICON.download} Herunterladen</button><button id="olist">Downloads ansehen</button><button id="ox">Abbrechen</button></div>`);
+    <div class="row" style="margin-top:1em"><button class="primary" id="ogo">${ICON.download} ${prepare ? "Bereitstellen" : "Herunterladen"}</button>${prepare ? "" : `<button id="olist">Downloads ansehen</button>`}<button id="ox">Abbrechen</button></div>`);
+  const picked = new Set();
+  const count = () => { const c = $("#ocount", m); if (c) c.textContent = picked.size ? `${picked.size} ausgewählt` : ""; };
+  const loadEps = async sid => {
+    const box = $("#oeps", m); box.innerHTML = `<p class="hint">Folgen werden geladen …</p>`;
+    let eps = [];
+    try { eps = await api(`/items?parent_id=${sid}&sort=episode`); eps = Array.isArray(eps) ? eps : (eps.items || []); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+    box.innerHTML = eps.filter(e => e.type === "episode").map(e => `<label class="frow-check"><input type="checkbox" data-ep="${e.id}" ${picked.has(e.id) ? "checked" : ""}> <b>${e.episode_number != null ? "F" + e.episode_number : ""}</b> ${esc(e.title)}</label>`).join("") || `<p class="hint">Keine Folgen.</p>`;
+    box.querySelectorAll("[data-ep]").forEach(c => c.onchange = () => { c.checked ? picked.add(+c.dataset.ep) : picked.delete(+c.dataset.ep); count(); });
+  };
+  const ow = $("#ow", m);
+  if (ow) ow.onchange = () => {
+    const on = ow.value === "pick"; $("#opick", m).hidden = !on;
+    if (on && !$("#oeps", m).innerHTML) loadEps(seasons.length ? $("#os", m).value : it.id);
+  };
+  const os = $("#os", m); if (os) os.onchange = () => loadEps(os.value);
+  const setAll = on => { m.querySelectorAll("[data-ep]").forEach(c => { c.checked = on; on ? picked.add(+c.dataset.ep) : picked.delete(+c.dataset.ep); }); count(); };
+  if ($("#oall", m)) { $("#oall", m).onclick = () => setAll(true); $("#onone", m).onclick = () => setAll(false); }
   $("#ox", m).onclick = () => m.remove();
-  $("#olist", m).onclick = () => { m.remove(); LaternaAndroid.openDownloads(); };
-  $("#ogo", m).onclick = () => {
-    const quality = $("#oq", m).value, id = seasons.length ? +$("#ow", m).value : it.id;
+  if ($("#olist", m)) $("#olist", m).onclick = () => { m.remove(); LaternaAndroid.openDownloads(); };
+  $("#ogo", m).onclick = async () => {
+    const quality = $("#oq", m).value;
+    const ids = ow && ow.value === "pick" ? [...picked] : [ow ? +ow.value : it.id];
+    if (!ids.length) return toast("Bitte mindestens eine Folge auswählen");
     localStorage.setItem("laterna.offlineq", quality);
-    LaternaAndroid.offlineAdd(String(id), quality);
+    if (prepare) {
+      try { const r = await api("/offline/prepare", {method: "POST", body: {ids, quality}}); m.remove();
+        toast(r.ready && r.ready === r.total ? `Alle ${r.total} liegen schon bereit` : `${r.total} Kopie${r.total === 1 ? "" : "n"} bereitgestellt${r.ready ? ` (${r.ready} schon fertig)` : ""} – Fortschritt unter Offline & Downloads`); }
+      catch (e) { alert(e.message); }
+      return;
+    }
+    ids.forEach(id => LaternaAndroid.offlineAdd(String(id), quality));
     m.remove();
-    toast("Wird vorbereitet – den Fortschritt siehst du unter Downloads");
+    toast(ids.length > 1 ? `${ids.length} Folgen werden vorbereitet – den Fortschritt siehst du unter Downloads` : "Wird vorbereitet – den Fortschritt siehst du unter Downloads");
   };
 }
 

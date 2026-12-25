@@ -96,6 +96,7 @@ def offline_keep_seconds() -> int:
 
 
 _wake = threading.Event()
+_wake_fast = threading.Event()  # Überholspur (siehe start_worker)
 _procs: dict[int, subprocess.Popen] = {}
 
 
@@ -110,6 +111,9 @@ def start_worker() -> None:
     from . import serverconf
     for i in range(max(1, serverconf.get("max_background"))):
         threading.Thread(target=_loop, daemon=True, name=f"laterna-optimize-{i}").start()
+    # Überholspur: Offline-Kopien ohne Neukodierung des Bildes (nur umpacken, dauert Sekunden bis wenige Minuten)
+    # warten nicht hinter einer stundenlangen Umwandlung
+    threading.Thread(target=_loop, args=(True,), daemon=True, name="laterna-optimize-fast").start()
 
 
 def cleanup_missing() -> int:
@@ -140,6 +144,7 @@ def enqueue(item_id: int, profile: str) -> int:
     db.ex("""INSERT INTO optimized(item_id, profile, status, created_at) VALUES(?,?, 'queued', ?)
              ON CONFLICT(item_id, profile) DO UPDATE SET status = 'queued', progress = 0, error = NULL""", (item_id, profile, db.now()))
     _wake.set()
+    _wake_fast.set()
     return db.q1("SELECT id FROM optimized WHERE item_id = ? AND profile = ?", (item_id, profile))["id"]
 
 
@@ -151,6 +156,7 @@ def retry(opt_ids: list[int]) -> int:
         db.ex("UPDATE optimized SET status = 'queued', progress = 0, error = NULL WHERE id = ? AND status = 'error'", (int(i),))
     if n:
         _wake.set()
+        _wake_fast.set()
     return n
 
 
@@ -194,7 +200,7 @@ def cleanup_offline() -> int:
     if not keep:  # 0 days: the admin keeps them for good
         return 0
     cut = db.now() - keep
-    for r in db.q(f"SELECT id FROM optimized WHERE profile IN ({','.join('?' * len(OFFLINE_PROFILES))}) AND status IN ('done','error') "
+    for r in db.q(f"SELECT id FROM optimized WHERE profile IN ({','.join('?' * len(OFFLINE_PROFILES))}) AND status IN ('done','error') AND keep = 0 "
                   "AND COALESCE(finished_at, created_at) < ?", (*OFFLINE_PROFILES, cut)):
         remove(r["id"])
         n += 1
@@ -325,6 +331,20 @@ def best_for(item_id: int) -> dict | None:
     return sorted(rows, key=lambda r: order.get(r["profile"], 9))[0] if rows else None
 
 
+def _claim_fast() -> dict | None:
+    """Nächste wartende Offline-Kopie, deren Bild nicht neu kodiert werden muss (siehe offline_plan)."""
+    with _claim_lock:
+        if not space_ok(OFFLINE_PROFILES[0]):
+            return None
+        ph = ",".join("?" * len(OFFLINE_PROFILES))
+        for row in db.q(f"SELECT * FROM optimized WHERE status = 'queued' AND profile IN ({ph}) ORDER BY created_at LIMIT 300", OFFLINE_PROFILES):
+            item = db.q1("SELECT id, path, media_info FROM items WHERE id = ?", (row["item_id"],))
+            if item and offline_plan(item, row["profile"])["fast"]:
+                db.ex("UPDATE optimized SET status = 'running', progress = 0 WHERE id = ?", (row["id"],))
+                return row
+        return None
+
+
 def _claim() -> dict | None:
     with _claim_lock:
         # the brake: queued items simply wait until there is room again - per target folder, so a full offline
@@ -355,9 +375,21 @@ _claim_lock = threading.Lock()
 _last_offline_cleanup = 0.0
 
 
-def _loop() -> None:
+def _loop(fast: bool = False) -> None:
     global _last_offline_cleanup
     while True:
+        if fast:
+            row = _claim_fast()
+            if not row:
+                _wake_fast.wait(30)
+                _wake_fast.clear()
+                continue
+            try:
+                _convert(row)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Offline-Kopie (umpacken) fehlgeschlagen")
+                db.ex("UPDATE optimized SET status = 'error', error = ? WHERE id = ?", (str(e)[:300], row["id"]))
+            continue
         if time.time() - _last_offline_cleanup > 3600:  # offline copies only need to live until the device has them
             _last_offline_cleanup = time.time()
             try:
@@ -378,30 +410,59 @@ def _loop() -> None:
             db.ex("UPDATE optimized SET status = 'error', error = ? WHERE id = ?", (str(e)[:300], row["id"]))
 
 
-def _offline_args(item: dict, max_h: int, video: list) -> tuple[list, list]:
+def _reusable_video(item_id: int, src_h: int, max_h: int | None) -> str | None:
+    """Eine fertige optimierte Version („Mobil“, „TV“, „Originalauflösung“) mit genau der Bildhöhe, die die
+    Offline-Kopie bekäme: ihr Bild (H.264, 8 Bit) wird übernommen statt das Original noch einmal zu kodieren."""
+    if not src_h:
+        return None
+    want = min(src_h, max_h or src_h)
+    best = None
+    for r in db.q("SELECT profile, path FROM optimized WHERE item_id = ? AND status = 'done'", (item_id,)):
+        p = PROFILES.get(r["profile"])
+        if not p or r["profile"] in OFFLINE_PROFILES or not r["path"] or not os.path.exists(r["path"]):
+            continue
+        if min(src_h, p[1] or src_h) == want and (best is None or p[2] < best[0]):  # bei gleicher Höhe die bessere Qualität
+            best = (p[2], r["path"])
+    return best[1] if best else None
+
+
+def offline_plan(item: dict, profile: str) -> dict:
     """Offline copy: every audio track as stereo AAC, the preferred language first and marked default (the app's player
-    can switch tracks). The picture is copied untouched when phones play it anyway (8-bit H.264 within the size),
-    which turns an hour of encoding into a minute of copying."""
+    can switch tracks). The picture is never encoded again when it can be avoided:
+    - phones play the original picture anyway (8-bit H.264/HEVC within the size): copied untouched,
+    - otherwise a finished optimised version of the same height exists: its picture is taken (second input),
+    which turns an hour of encoding into a minute of copying ("fast"). Audio tracks that are already stereo AAC are
+    copied as well. Returns {"video", "audio", "video_input" (path or None), "fast"}."""
     from . import serverconf
+    _, max_h, crf = PROFILES[profile]
     media = db.item_media_info(item)
     streams = media.get("streams", [])
     v = next((x for x in streams if x["type"] == "video"), {})
+    vf = ["-vf", f"scale=-2:'min({max_h},ih)'"] if max_h else []
+    video = ["-c:v", "libx264", "-preset", serverconf.get("background_preset"), "-crf", str(crf), "-pix_fmt", "yuv420p", *vf]
+    video_input, fast = None, False
     # phones and tablets decode H.264 and 8-bit HEVC in hardware (HEVC gets the hvc1 tag Android/iOS players expect)
     if v.get("codec") in ("h264", "hevc") and v.get("bit_depth") in (None, "8") and "10" not in (v.get("pix_fmt") or "") and not v.get("hdr") and (v.get("height") or 9999) <= max_h:
-        video = ["-c:v", "copy"] + (["-tag:v", "hvc1"] if v.get("codec") == "hevc" else [])
+        video, fast = ["-c:v", "copy"] + (["-tag:v", "hvc1"] if v.get("codec") == "hevc" else []), True
+    else:
+        video_input = _reusable_video(item["id"], v.get("height") or 0, max_h)
+        if video_input:
+            video, fast = ["-c:v", "copy"], True
     pref = (serverconf.get("default_audio_lang") or "ger").lower()
     want = {pref, pref[:2], "deu" if pref == "ger" else pref}
     auds = [x for _, x in sorted(enumerate(x for x in streams if x["type"] == "audio"),
                                  key=lambda p: (0 if (p[1].get("language") or "").lower() in want else 1, p[0]))]
-    if not auds:
-        return video, []
     audio = []
     for a in auds:
         audio += ["-map", f"0:{a['index']}"]
-    audio += ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
-    for n, a in enumerate(auds):
-        audio += [f"-disposition:a:{n}", "default" if n == 0 else "0"]
-    return video, audio
+    if auds:
+        if all(a.get("codec") == "aac" and (a.get("channels") or 0) in (1, 2) for a in auds):
+            audio += ["-c:a", "copy"]  # schon Stereo-AAC: nicht neu kodieren
+        else:
+            audio += ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
+        for n, a in enumerate(auds):
+            audio += [f"-disposition:a:{n}", "default" if n == 0 else "0"]
+    return {"video": video, "audio": audio, "video_input": video_input, "fast": fast}
 
 
 def _convert(row: dict) -> None:
@@ -414,11 +475,17 @@ def _convert(row: dict) -> None:
     vf = ["-vf", f"scale=-2:'min({max_h},ih)'"] if max_h else []
     video = ["-c:v", "libx264", "-preset", serverconf.get("background_preset"), "-crf", str(crf), "-pix_fmt", "yuv420p", *vf]
     audio = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+    inputs, vmap, how = ["-i", item["path"]], "0:v:0", ""
     if row["profile"] in OFFLINE_PROFILES:
-        video, audio = _offline_args(item, max_h, video)
-    cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-y", "-i", item["path"], "-map", "0:v:0", *audio, *video,
+        plan = offline_plan(item, row["profile"])
+        video, audio = plan["video"], plan["audio"]
+        if plan["video_input"]:  # Bild aus der vorhandenen optimierten Version, Ton aus dem Original (alle Sprachen)
+            inputs, vmap, how = inputs + ["-i", plan["video_input"]], "1:v:0", " – Bild aus der vorhandenen optimierten Version"
+        elif plan["fast"]:
+            how = " – nur umgepackt"
+    cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-y", *inputs, "-map", vmap, *audio, *video,
            "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(tmp)]
-    events.record("convert", f"Optimierung gestartet: {item['title']} ({label})")
+    events.record("convert", f"Optimierung gestartet: {item['title']} ({label}){how}")
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     _procs[row["id"]] = proc
     dur = item["duration"] or 0

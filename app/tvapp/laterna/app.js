@@ -567,7 +567,15 @@
     var model = "Samsung TV"; try { model = window.LaternaAndroid ? LaternaAndroid.deviceName() : "Samsung " + webapis.productinfo.getRealModel(); } catch (e) {}
     render("pair", '<div class="center"><h1>Laterna mit deinem Konto verbinden</h1><div class="big" id="pmsg">Code wird angefordert…</div></div>');
     api("POST", "/tv/pair/start", {device: model}, function (err, d) {
-      if (err) { $("pmsg").innerHTML = esc(err) + "<br><br>OK drücken zum Wiederholen"; handlers.retry = screens.pair; return; }
+      if (err) {
+        // Android-TV: mit einer vertippten Adresse kam man hier nicht mehr heraus (nur über die Menü-Taste, die viele Fernbedienungen nicht haben)
+        var canChange = !!(window.LaternaAndroid && LaternaAndroid.changeServer);
+        $("pmsg").innerHTML = esc(err) + (canChange ? '<div class="nbtns" style="margin-top:30px"><span class="btn primary f" data-id="pair-retry" data-pairretry="1">Erneut versuchen</span>' +
+          '<span class="btn f" data-id="pair-server" data-chserver="1">Server ändern</span></div>' : "<br><br>OK drücken zum Wiederholen");
+        handlers.retry = screens.pair;
+        if (canChange) setFocus(screen.querySelector('[data-pairretry]'), true);
+        return;
+      }
       $("pmsg").innerHTML = '<div class="pairwrap"><div class="pairleft">Öffne am Handy oder Computer<br><b style="color:#fff">' + esc(d.link) + '</b><br>und gib diesen Code ein:<div class="code">' + esc(d.code) +
         '</div><span class="muted">Der Code gilt 10 Minuten.</span></div>' +
         '<div class="pairqr"><img src="' + SERVER + '/api/tv/pair/' + encodeURIComponent(d.id) + '/qr.svg" alt=""><div class="muted">oder mit der Handy-Kamera scannen –<br>das öffnet die Seite mit dem Code</div></div></div>';
@@ -2166,6 +2174,8 @@
     var el = focused; if (!el) { if (handlers.retry) { var r = handlers.retry; handlers.retry = null; r(); } return; }
     var name = stack.length ? stack[stack.length - 1].name : "";
     if (el.getAttribute("data-exit")) return el.getAttribute("data-exit") === "yes" ? exitApp() : back();
+    if (el.getAttribute("data-pairretry")) { handlers.retry = null; return screens.pair(); }
+    if (el.getAttribute("data-chserver")) { try { LaternaAndroid.changeServer(); } catch (e) {} return; }
     if (el.getAttribute("data-rldask")) { var rlNow = el.getAttribute("data-rldask") === "now"; back(); if (rlNow) reloadApp(); return; }
     if (el.getAttribute("data-updask")) { var upNow = el.getAttribute("data-updask") === "now"; back(); if (upNow) installNow(); return; }
     if (el.getAttribute("data-hero")) return heroOpen();

@@ -22,6 +22,8 @@
   .notice .ic{font-size:1.7rem;flex:none}
   .notice b{display:block;margin-bottom:.1em}
   .notice span{color:var(--muted);font-size:.9rem}
+  .notice .srv{display:flex;flex-wrap:wrap;align-items:center;gap:.4em .8em;margin-top:.6em;color:var(--muted);font-size:.82rem}
+  .notice .srv code{color:var(--fg);word-break:break-all}
   .notice.online{border-color:#5cc98a55;background:linear-gradient(135deg,#243a30,#2a2d31)}
   h2{font-size:1.15rem;font-weight:600;margin:1.4em 0 .7em;display:flex;align-items:center;gap:.6em}
   h2 small{color:var(--muted);font-weight:400;font-size:.8rem}
@@ -140,7 +142,7 @@
     const sh = shows(), names = Object.keys(sh).sort();
     let h = notice();
     if (!data.items.length) {
-      return h + `<div class="empty"><div class="big">⤓</div>${OFFLINE ? "Auf diesem Gerät ist noch nichts gespeichert." : "Noch nichts heruntergeladen."}<br>Bei einem Film oder einer Serie auf <b>⤓ Offline verfügbar</b> tippen – dann kannst du hier auch ohne Internet schauen.</div>`;
+      return h + `<div class="empty"><div class="big">⤓</div>${OFFLINE ? "Auf diesem Gerät ist noch nichts gespeichert." : "Noch nichts heruntergeladen."}<br>Bei einem Film oder einer Serie auf <b>⤓ Offline verfügbar</b> tippen – dann kannst du hier auch ohne Internet schauen.</div>` + foot();
     }
     if (movies.length) h += `<h2>Filme <small>${movies.length}</small></h2><div class="grid">${movies.map(movieCard).join("")}</div>`;
     if (names.length) h += `<h2>Serien <small>${names.length}</small></h2><div class="grid">${names.map(n => showCard(n, sh[n])).join("")}</div>`;
@@ -148,11 +150,27 @@
   }
   function notice() {
     return OFFLINE
-      ? `<div class="notice"><div class="ic">📴</div><div><b>Du bist offline</b><span>Hier siehst du, was auf diesem Gerät gespeichert ist. Sobald wieder Internet da ist, sind automatisch alle Filme und Serien wieder verfügbar.</span></div></div>`
+      ? `<div class="notice"><div class="ic">📴</div><div><b>Du bist offline</b><span>Hier siehst du, was auf diesem Gerät gespeichert ist. Sobald wieder Internet da ist, sind automatisch alle Filme und Serien wieder verfügbar.</span>${srvLine()}</div></div>`
       : `<div class="notice online"><div class="ic">⤓</div><div><b>Deine Downloads</b><span>Diese Filme und Folgen kannst du auch ohne Internet schauen.</span></div></div>`;
   }
   function foot() {
-    return `<div class="foot"><label><input type="checkbox" ${data.wifi_only ? "checked" : ""} onchange="LaternaAndroid.setWifiOnly(this.checked)"> Nur über WLAN herunterladen</label>${LaternaAndroid.setAutoDelete ? `<label><input type="checkbox" ${data.auto_delete ? "checked" : ""} onchange="LaternaAndroid.setAutoDelete(this.checked)"> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${OFFLINE ? `<button class="pill" onclick="LaternaAndroid.changeServer()">Server ändern</button>` : ""}</div>`;
+    return `<div class="foot"><label><input type="checkbox" ${data.wifi_only ? "checked" : ""} onchange="LaternaAndroid.setWifiOnly(this.checked)"> Nur über WLAN herunterladen</label>${LaternaAndroid.setAutoDelete ? `<label><input type="checkbox" ${data.auto_delete ? "checked" : ""} onchange="LaternaAndroid.setAutoDelete(this.checked)"> Gesehene Downloads automatisch löschen</label>` : ""}${data.free ? `<span>Frei auf dem Gerät: ${gb(data.free)}</span>` : ""}${orphanBtn()}</div>`;
+  }
+  function orphanBtn() {
+    let o = {count: 0};
+    try { o = LaternaAndroid.orphanInfo ? JSON.parse(LaternaAndroid.orphanInfo()) : o; } catch (e) {}
+    return o.count ? `<button class="pill" onclick="removeOrphans(${o.count}, ${o.size || 0})">Alte Downloads entfernen (${o.count} · ${gb(o.size)})</button>` : "";
+  }
+  function removeOrphans(n, size) {
+    if (!confirm(`${n} alte Download${n === 1 ? "" : "s"} (${gb(size)}) von diesem Gerät löschen?\n\nSie stammen aus einer früheren Laterna-Datenbank und sind keinem Titel oder Profil mehr zugeordnet.`)) return;
+    toast(`Alte Downloads entfernt – ${gb(LaternaAndroid.removeOrphans())} frei`);
+    render(true);
+  }
+  // Server-Adresse klein anzeigen (Tippfehler bei der Einrichtung erkennen) und ändern; nur in der App (LaternaAndroid)
+  function srvLine() {
+    let url = "";
+    try { url = LaternaAndroid.serverUrl ? LaternaAndroid.serverUrl() : ""; } catch (e) {}
+    return `<div class="srv">${url ? `Server: <code>${esc(url)}</code>` : ""}<button class="pill" onclick="LaternaAndroid.changeServer()">Server ändern</button></div>`;
   }
 
   // ---------------------------------------------------------------- one show: its episodes
@@ -211,6 +229,7 @@
 
   function render(force) {
     try { data = JSON.parse(LaternaAndroid.offlineList()); } catch (e) { data = {items: []}; }
+    data.items = (data.items || []).filter(e => !e.orphan && !e.unassigned);  // frühere Datenbank: nur über „Alte Downloads entfernen“
     data.items = data.items || [];
     const key = JSON.stringify(data) + view;
     if (!force && key === last) return;

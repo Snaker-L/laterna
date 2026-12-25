@@ -18,6 +18,94 @@ QUALITIES = {"720": "offline720", "1080": "offline1080"}
 class OfflineBody(BaseModel):
     item_id: int
     quality: str = "720"
+    fp: dict | None = None  # „Nochmal“ in der App: die Merkmale des Downloads, damit nie ein anderer Titel angefordert wird
+
+
+# ---------------------------------------------------------------- Zuordnung nach einem Neuaufbau der Datenbank
+# Die App kennt ihre Downloads nur unter der Titelnummer von damals. Nach einem Neuaufbau (oder dem Einspielen einer
+# älteren Sicherung) gehört diese Nummer womöglich einem anderen Titel. Darum speichert die App zu jedem Download die
+# Kennung der Datenbank (db_uid) und feste Merkmale (fingerprint); der Server verwendet eine Nummer nur, wenn sie dazu
+# passt, sucht sonst den Titel über die Merkmale und übernimmt die neue Nummer nur bei einem eindeutigen Treffer.
+
+def db_uid() -> str:
+    return db.get_setting("db_uid") or ""
+
+
+def _norm(s) -> str:
+    return "".join(ch for ch in str(s or "").casefold() if ch.isalnum())
+
+
+def fingerprint(it: dict) -> dict:
+    """Feste Merkmale eines Films/einer Folge, die einen Neuaufbau der Datenbank überstehen."""
+    fp = {"type": it["type"], "title": it["title"], "year": it.get("year"), "tmdb": it.get("tmdb_id"), "imdb": it.get("imdb_id")}
+    if it["type"] == "episode":
+        season = db.q1("SELECT parent_id, season_number FROM items WHERE id = ?", (it["parent_id"],)) if it.get("parent_id") else None
+        show = db.q1("SELECT title, tmdb_id FROM items WHERE id = ?", (season["parent_id"],)) if season and season.get("parent_id") else None
+        fp.update(show=(show or {}).get("title"), show_tmdb=(show or {}).get("tmdb_id"),
+                  season=it.get("season_number") if it.get("season_number") is not None else (season or {}).get("season_number"),
+                  episode=it.get("episode_number"))
+    return fp
+
+
+def _int(v):
+    try:
+        return int(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def matches(it: dict | None, fp: dict | None) -> bool:
+    """Passt der Titel it zu den Merkmalen fp vom Gerät? Im Zweifel nein."""
+    if not it or not fp or it["type"] not in ("movie", "episode", "video"):
+        return False
+    if fp.get("type") and fp["type"] != it["type"]:
+        return False
+    mine = fingerprint(it)
+    if it["type"] == "episode":
+        s, e = _int(fp.get("season")), _int(fp.get("episode"))
+        if s is not None and e is not None and (s, e) != (_int(mine["season"]), _int(mine["episode"])):
+            return False
+        if _int(fp.get("show_tmdb")) and _int(mine["show_tmdb"]):
+            show_ok = _int(fp["show_tmdb"]) == _int(mine["show_tmdb"])
+        else:
+            show_ok = bool(_norm(fp.get("show"))) and _norm(fp.get("show")) == _norm(mine["show"])
+        if not show_ok:
+            return False
+        # ohne Staffel/Folge (sehr alte Downloads) muss zusätzlich der Folgentitel stimmen
+        return (s is not None and e is not None) or (_norm(fp.get("title")) and _norm(fp.get("title")) == _norm(mine["title"]))
+    if _int(fp.get("tmdb")) and _int(mine["tmdb"]):
+        return _int(fp["tmdb"]) == _int(mine["tmdb"])
+    if fp.get("imdb") and mine["imdb"]:
+        return fp["imdb"] == mine["imdb"]
+    if not _norm(fp.get("title")) or _norm(fp.get("title")) != _norm(mine["title"]):
+        return False
+    y1, y2 = _int(fp.get("year")), _int(mine["year"])
+    return not (y1 and y2 and abs(y1 - y2) > 1)
+
+
+def find_by_fingerprint(fp: dict | None) -> int | None:
+    """Titelnummer zu den Merkmalen, nur bei genau einem Treffer (sonst None)."""
+    if not fp or fp.get("type") not in ("movie", "episode", "video"):
+        return None
+    if fp["type"] == "episode":
+        if _int(fp.get("show_tmdb")):
+            shows = db.q("SELECT id, title, tmdb_id FROM items WHERE type = 'show' AND tmdb_id = ?", (_int(fp["show_tmdb"]),))
+        else:
+            want = _norm(fp.get("show"))
+            shows = [s for s in db.q("SELECT id, title, tmdb_id FROM items WHERE type = 'show'") if want and _norm(s["title"]) == want]
+        cands = []
+        for s in shows:
+            cands += db.q("""SELECT e.* FROM items e JOIN items se ON se.id = e.parent_id
+                             WHERE se.parent_id = ? AND e.type = 'episode' AND e.missing = 0""", (s["id"],))
+    elif _int(fp.get("tmdb")):
+        cands = db.q("SELECT * FROM items WHERE type = ? AND tmdb_id = ? AND missing = 0", (fp["type"], _int(fp["tmdb"])))
+    elif fp.get("imdb"):
+        cands = db.q("SELECT * FROM items WHERE type = ? AND imdb_id = ? AND missing = 0", (fp["type"], fp["imdb"]))
+    else:
+        want = _norm(fp.get("title"))
+        cands = [r for r in db.q("SELECT * FROM items WHERE type = ? AND missing = 0", (fp["type"],)) if want and _norm(r["title"]) == want]
+    hits = [c["id"] for c in cands if matches(c, fp)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def device_labels() -> dict:
@@ -84,6 +172,8 @@ def api_offline_request(body: OfflineBody, user: dict = Depends(auth.current_use
     if not it:
         raise HTTPException(404, "Nicht gefunden")
     _check_access(user, it)
+    if body.fp and not matches(it, body.fp):
+        raise HTTPException(409, "Dieser Download gehört auf dem Server zu keinem Titel mehr (Datenbank neu aufgebaut?). Bitte den Titel neu suchen und offline speichern.")
     profile = _profile(body.quality)
     if it["type"] in ("show", "season"):
         items = db.q("""WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT i.id FROM items i JOIN sub ON i.parent_id = sub.id)
@@ -107,8 +197,44 @@ def api_offline_request(body: OfflineBody, user: dict = Depends(auth.current_use
             db.ex("UPDATE optimized SET finished_at = ? WHERE item_id = ? AND profile = ?", (db.now(), x["id"], prof))
         db.ex("""INSERT INTO offline_requests(item_id, profile, user_id, requested_at) VALUES(?,?,?,?)
                  ON CONFLICT(item_id, profile, user_id) DO UPDATE SET requested_at = excluded.requested_at""", (x["id"], prof, user["id"], db.now()))
-        out.append({**_meta(x), **st, "quality": profile})
-    return {"items": out, "profile": profile, "user_id": user["id"]}  # the app keeps who downloaded what (per profile)
+        out.append({**_meta(x), **st, "quality": profile, "fp": fingerprint(x)})
+    # the app keeps who downloaded what (per profile), and the database id + fingerprint to every download
+    return {"items": out, "profile": profile, "user_id": user["id"], "db": db_uid()}
+
+
+class PrepareBody(BaseModel):
+    ids: list[int]
+    quality: str = "720"
+
+
+@router.post("/prepare")
+def api_offline_prepare(body: PrepareBody, user: dict = Depends(auth.admin_user)):
+    """Admin: Offline-Kopien vorab erstellen („Offline bereitstellen“) – Film, Folge, Staffel oder Serie. Wer den Titel
+    später in der App offline speichert, lädt sofort herunter. Bereitgestellte Kopien räumt Laterna nicht automatisch weg."""
+    profile, total, ready = _profile(body.quality), 0, 0
+    for item_id in body.ids[:5000]:
+        it = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+        if not it:
+            continue
+        if it["type"] in ("show", "season"):
+            eps = db.q("""WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT i.id FROM items i JOIN sub ON i.parent_id = sub.id)
+                          SELECT * FROM items WHERE id IN (SELECT id FROM sub) AND type = 'episode' AND missing = 0""", (it["id"],))
+        elif it["type"] in ("movie", "episode", "video"):
+            eps = [it]
+        else:
+            continue
+        for x in eps:
+            if x["missing"] or not x["path"]:
+                continue
+            prof = _effective(x["id"], profile)
+            st = _state(x["id"], prof)
+            if st["state"] in ("none", "error"):
+                optimize.enqueue(x["id"], prof)
+            elif st["state"] == "done":
+                ready += 1
+            db.ex("UPDATE optimized SET keep = 1 WHERE item_id = ? AND profile = ?", (x["id"], prof))
+            total += 1
+    return {"total": total, "ready": ready, "profile": profile}
 
 
 @router.get("/status")
@@ -150,6 +276,9 @@ class InvItem(BaseModel):
     pos: float | None = None
     watched: bool = False
     owners: list[int] | None = None  # profiles that downloaded it on this device (empty = from before 1.0.57)
+    db: str | None = None     # Kennung der Datenbank, aus der Nummer und Besitzer stammen (App ab 1.0.80)
+    fp: dict | None = None    # feste Merkmale (Typ, Titel, Jahr, TMDB/IMDb, Serie/Staffel/Folge)
+    title: str | None = None  # Titel, wie das Gerät ihn kennt (Anzeige, wenn nichts mehr passt)
 
 
 class Inventory(BaseModel):
@@ -171,21 +300,60 @@ def api_offline_inventory(body: Inventory, user: dict = Depends(auth.current_use
              app_version = excluded.app_version, last_seen = excluded.last_seen,
              session_id = COALESCE(excluded.session_id, offline_devices.session_id)""",
           (dev, (body.device_name or "")[:120], user["id"], (body.app_version or "")[:20], now, user.get("_session")))
-    ids = [i.id for i in body.items][:5000]
-    if ids:
-        db.ex(f"DELETE FROM offline_inventory WHERE device_id = ? AND item_id NOT IN ({','.join('?' * len(ids))})", (dev, *ids))
+    cur = db_uid()
+    users = {r["id"] for r in db.q("SELECT id FROM users")}
+    prev = {r["item_id"]: {int(x) for x in (r["owners"] or "").split(",") if x.strip().isdigit()}
+            for r in db.q("SELECT item_id, owners FROM offline_inventory WHERE device_id = ? AND unassigned = 0", (dev,))}
+    rows, result = [], []
+    for i in body.items[:5000]:
+        it = db.q1("SELECT * FROM items WHERE id = ?", (i.id,))
+        same = bool(i.db) and i.db == cur
+        new_id = None
+        if i.fp:
+            # gleiche Datenbank oder (noch) ohne Kennung: die Nummer gilt nur, wenn die Merkmale dazu passen
+            # (auch bei gleicher Kennung: nach dem Einspielen einer älteren Sicherung können Nummern neu vergeben sein)
+            if (same or not i.db) and matches(it, i.fp):
+                new_id = i.id
+            if new_id is None:
+                new_id = find_by_fingerprint(i.fp)
+        elif same and it:
+            new_id = i.id
+        elif not i.db and it and db.q1("SELECT 1 FROM offline_requests WHERE item_id = ? LIMIT 1", (i.id,)):
+            new_id = i.id  # alte App ohne Merkmale: nur, wenn dieser Titel in dieser Datenbank offline angefordert wurde
+        owners = [int(o) for o in (i.owners or [])[:20]]
+        if new_id is None:
+            ok_owners = []
+        elif same:
+            ok_owners = [o for o in owners if o in users]
+        elif not i.db and new_id == i.id:
+            # ohne Kennung: nur Profile, die diesen Titel hier angefordert haben oder schon bisher als Besitzer gemeldet waren -
+            # eine Nummer aus einer früheren Datenbank kann jetzt einer anderen Person gehören
+            ok_owners = [o for o in owners if o in users and (o in prev.get(new_id, set()) or
+                         db.q1("SELECT 1 FROM offline_requests WHERE item_id = ? AND user_id = ?", (new_id, o)))]
+        else:
+            ok_owners = []  # andere Datenbank oder neue Nummer: Besitzer von damals nicht übernehmen („ohne Besitzer“)
+        if not owners and new_id is not None and not i.db:
+            uid = user["id"]  # Downloads von vor 1.0.57 (ohne Besitzer): wie bisher
+        else:
+            uid = ok_owners[0] if ok_owners else None
+        dev_title = (i.title or (i.fp or {}).get("title") or "")[:200]
+        rows.append((dev, new_id if new_id is not None else -abs(i.id), uid, (i.state or "")[:20], (i.quality or "")[:10], i.size, i.pos,
+                     1 if i.watched else 0, now, now, ",".join(map(str, ok_owners)), i.id, dev_title, 0 if new_id is not None else 1))
+        result.append({"id": i.id, "new_id": new_id, "ok": new_id is not None, "owners": ok_owners})
+    keys = [r[1] for r in rows]
+    if keys:
+        db.ex(f"DELETE FROM offline_inventory WHERE device_id = ? AND item_id NOT IN ({','.join('?' * len(keys))})", (dev, *keys))
     else:
         db.ex("DELETE FROM offline_inventory WHERE device_id = ?", (dev,))
-    for i in body.items[:5000]:
-        owners = ",".join(str(int(o)) for o in (i.owners or [])[:20])
-        db.ex("""INSERT INTO offline_inventory(device_id, item_id, user_id, state, quality, size, pos, watched, added_at, updated_at, owners)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    for r in rows:
+        db.ex("""INSERT INTO offline_inventory(device_id, item_id, user_id, state, quality, size, pos, watched, added_at, updated_at, owners,
+                                               orig_id, dev_title, unassigned)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(device_id, item_id) DO UPDATE SET state = excluded.state, quality = excluded.quality, size = excluded.size,
-                 pos = excluded.pos, watched = excluded.watched, updated_at = excluded.updated_at,
-                 owners = COALESCE(NULLIF(excluded.owners, ''), offline_inventory.owners),
-                 user_id = CASE WHEN excluded.owners <> '' THEN excluded.user_id ELSE offline_inventory.user_id END""",
-              (dev, i.id, (i.owners or [user["id"]])[0], (i.state or "")[:20], (i.quality or "")[:10], i.size, i.pos, 1 if i.watched else 0, now, now, owners))
-    return {"ok": True}
+                 pos = excluded.pos, watched = excluded.watched, updated_at = excluded.updated_at, owners = excluded.owners,
+                 user_id = excluded.user_id, orig_id = excluded.orig_id, dev_title = excluded.dev_title, unassigned = excluded.unassigned""", r)
+    # the app (from 1.0.80) takes over new numbers, drops owners that are not valid here and marks what fits nothing any more
+    return {"ok": True, "db": cur, "items": result}
 
 
 @router.get("/admin")
@@ -195,19 +363,24 @@ def api_offline_admin(user: dict = Depends(auth.admin_user)):
                       LEFT JOIN users u ON u.id = d.user_id ORDER BY d.last_seen DESC""")
     labels = device_labels()
     for d in devices:
-        d["label"] = labels.get(d.pop("session_id", None) or "")
+        # eigener Name (hier vergeben) vor dem Namen aus „Alle Geräte“
+        d["own_label"] = d.get("label") or ""
+        d["label"] = d["own_label"] or labels.get(d.pop("session_id", None) or "")
+    # unassigned rows (item_id < 0) have no title in this database: shown with the device's title, never with another one
     rows = db.q("""SELECT v.*, i.title, i.type, i.season_number, i.episode_number, i.year,
                           s.id AS show_id, s.title AS show_title, COALESCE(u.full_name, u.username) AS user_name
-                   FROM offline_inventory v JOIN items i ON i.id = v.item_id
+                   FROM offline_inventory v LEFT JOIN items i ON i.id = v.item_id AND v.unassigned = 0
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
                    LEFT JOIN items s ON s.id = se.parent_id
                    LEFT JOIN users u ON u.id = v.user_id
-                   ORDER BY COALESCE(s.title, i.title), i.season_number, i.episode_number""")
+                   ORDER BY COALESCE(s.title, i.title, v.dev_title), i.season_number, i.episode_number""")
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
     by = {}
     for r in rows:
+        if r["title"] is None:  # nicht mehr zugeordnet (oder Titel inzwischen gelöscht)
+            r.update(unassigned=1, type="unassigned", title=r.get("dev_title") or f"Unbekannter Titel (Nr. {r.get('orig_id') or abs(r['item_id'])})")
         ids = [int(x) for x in (r.get("owners") or "").split(",") if x.strip().isdigit()]
-        r["owner_names"] = [names.get(x, "?") for x in ids] or ([r["user_name"]] if r["user_name"] else [])
+        r["owner_names"] = [names[x] for x in ids if x in names] or ([r["user_name"]] if r["user_name"] else [])
         by.setdefault(r["device_id"], []).append(r)
     for d in devices:
         d["items"] = by.get(d["device_id"], [])
@@ -226,6 +399,17 @@ def api_offline_settings(body: SharedBody, user: dict = Depends(auth.admin_user)
     return {"ok": True}
 
 
+class LabelBody(BaseModel):
+    label: str = ""
+
+
+@router.put("/admin/{device_id}/label")
+def api_offline_admin_label(device_id: str, body: LabelBody, user: dict = Depends(auth.admin_user)):
+    """Eigener Name für ein Gerät unter „Downloads auf Geräten“ (leer = automatischer Name)."""
+    db.ex("UPDATE offline_devices SET label = ? WHERE device_id = ?", (body.label.strip()[:60] or None, device_id))
+    return {"ok": True}
+
+
 @router.delete("/admin/{device_id}")
 def api_offline_admin_forget(device_id: str, user: dict = Depends(auth.admin_user)):
     """Forget a device (it reports itself again on its next sync)."""
@@ -239,7 +423,7 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
     """Admin › Offline & Downloads: the server's offline copies with title (show/season/episode), who asked for them,
     which devices have them, last download and when the server deletes them by itself."""
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
-    rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at,
+    rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at, o.keep,
                           i.title, i.type, i.year, i.season_number, i.episode_number, i.width, i.height, s.title AS show_title,
                           s.id AS show_id, i.library_id, l.name AS library_name
                    FROM optimized o JOIN items i ON i.id = o.item_id
@@ -253,10 +437,10 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
         reqs.setdefault((r["item_id"], r["profile"]), []).append(
             {"user": names.get(r["user_id"], "?"), "requested_at": r["requested_at"], "downloaded_at": r["downloaded_at"]})
     labels = device_labels()
-    for r in db.q("""SELECT v.item_id, v.state, v.owners, v.user_id, d.device_name, d.session_id FROM offline_inventory v
-                     LEFT JOIN offline_devices d ON d.device_id = v.device_id"""):
+    for r in db.q("""SELECT v.item_id, v.state, v.owners, v.user_id, d.device_name, d.session_id, d.label FROM offline_inventory v
+                     LEFT JOIN offline_devices d ON d.device_id = v.device_id WHERE v.unassigned = 0"""):
         ids = [int(x) for x in (r["owners"] or "").split(",") if x.strip().isdigit()] or ([r["user_id"]] if r["user_id"] else [])
-        name, label = r["device_name"] or "Gerät", labels.get(r["session_id"] or "")
+        name, label = r["device_name"] or "Gerät", r["label"] or labels.get(r["session_id"] or "")
         devs.setdefault(r["item_id"], []).append({"device": f"{name} ({label})" if label else name, "state": r["state"],
                                                   "owners": [names.get(x, "?") for x in ids]})
     for r in rows:
@@ -270,7 +454,7 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
                         seen.append(o)
                         r["requests"].append({"user": o, "requested_at": r["created_at"], "downloaded_at": None, "device": d["device"]})
         keep = optimize.offline_keep_seconds()
-        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and r["status"] in ("done", "error") else None
+        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and not r["keep"] and r["status"] in ("done", "error") else None
     st = optimize.space_status(optimize.OFFLINE_PROFILES[0])  # where new offline copies go, and how much room is left there
     return {"copies": rows, "keep_days": serverconf.get("offline_keep_days"), "storage": {**st, "own": optimize.offline_dir_set()},
             "move": optimize.move_offline_status()}

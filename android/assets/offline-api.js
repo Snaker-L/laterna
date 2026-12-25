@@ -80,6 +80,7 @@
     Object.keys(dl).forEach(function (id) {
       if (!ready(id)) return;
       // downloads per profile (unless the admin shares them); entries without owner (before 1.0.57) for everyone
+      if (dl[id].orphan || dl[id].unassigned) return;  // frühere Datenbank: für niemanden sichtbar, nur löschbar
       var own = dl[id].owners;
       if (!window.LATERNA_DL_SHARED && own && own.length && own.indexOf(uid) < 0) return;
       var it = M(id);
@@ -254,7 +255,8 @@
 
   // the notice at the top: offline, only downloads, everything comes back by itself
   var css = ".offbar{display:flex;align-items:center;gap:.8em;margin:.2em 1.6em 1em;padding:.75em 1em;border-radius:10px;background:linear-gradient(135deg,#2c2f45,#26292d);border:1px solid #6c5ce755;font-size:.92rem}"
-    + ".offbar .offerr{display:block;color:#f2b134;font-size:.78rem;margin-top:.2em}.offbar .i{font-size:1.4rem}.offbar span{flex:1;color:#cfd2d8}.offbar b{color:#fff}.offbar button{white-space:nowrap}"
+    + ".offbar .offerr{display:block;color:#f2b134;font-size:.78rem;margin-top:.2em}.offbar .i{font-size:1.4rem}.offbar span{flex:1;color:#cfd2d8}.offbar b{color:#fff}.offbar button{white-space:nowrap}.offbar .offsrv{display:block;color:#9ea2a8;font-size:.78rem;margin-top:.2em;word-break:break-all}"
+    + "@media (max-width:700px){.offbar{flex-wrap:wrap}.offbar span{flex-basis:calc(100% - 2.5em)}}"
     + ".offtoast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000d;color:#fff;padding:.6em 1.1em;border-radius:20px;z-index:99;opacity:0;transition:opacity .3s;pointer-events:none}.offtoast.show{opacity:1}"
     + "#offswitch{position:fixed;inset:0;z-index:200;overflow:auto;background:var(--bg,#1f2326)}#offswitch .offlock{opacity:.45}"
     + "#offswitch .offclose{margin-top:1.4em;background:#ffffff1f;color:#fff;border:0;border-radius:999px;padding:.7em 2em;font:inherit;font-weight:600}"
@@ -266,9 +268,15 @@
     if (!main) return;
     var bar = document.createElement("div");
     bar.className = "offbar";
-    bar.innerHTML = '<div class="i">📴</div><span><b>Du bist offline.</b> Du siehst nur heruntergeladene Filme und Serien – sobald wieder Internet da ist, ist automatisch alles wieder verfügbar.</span><button id="offretry">Erneut verbinden</button>';
+    // die gespeicherte Adresse klein dazu: ein Tippfehler bei der Einrichtung ist so zu sehen und mit „Server ändern“ zu beheben
+    var url = ""; try { url = A.serverUrl ? A.serverUrl() : ""; } catch (e) {}
+    var escH = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); };
+    bar.innerHTML = '<div class="i">📴</div><span><b>Du bist offline.</b> Du siehst nur heruntergeladene Filme und Serien – sobald wieder Internet da ist, ist automatisch alles wieder verfügbar.'
+      + (url ? '<span class="offsrv">Server: ' + escH(url) + '</span>' : "") + '</span><button id="offretry">Erneut verbinden</button>'
+      + (A.changeServer ? '<button id="offserver">Server ändern</button>' : "");
     main.parentNode.insertBefore(bar, main);
     document.getElementById("offretry").onclick = function () { A.openLibrary(); };
+    var cs = document.getElementById("offserver"); if (cs) cs.onclick = function () { A.changeServer(); };
     showProblems();
   });
 })();

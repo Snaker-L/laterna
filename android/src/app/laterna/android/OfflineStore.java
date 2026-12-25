@@ -90,7 +90,8 @@ final class OfflineStore {
             if (!others && e.optBoolean("dirty")) {
                 try {
                     JSONArray p = new JSONArray(prefs.getString("offline_pending", "[]"));
-                    p.put(new JSONObject().put("id", id).put("pos", e.optDouble("pos", 0)).put("duration", e.optDouble("duration", 0)).put("watched", true));
+                    if (trusted(e)) p.put(new JSONObject().put("id", id).put("pos", e.optDouble("pos", 0)).put("duration", e.optDouble("duration", 0)).put("watched", true)
+                            .put("db", e.optString("db")));
                     prefs.edit().putString("offline_pending", p.toString()).apply();
                 } catch (Exception ignored) { }
             }
@@ -152,22 +153,170 @@ final class OfflineStore {
         return new JSONObject(txt);
     }
 
+    // ------------------------------------------------------------------ database id (Neuaufbau der Datenbank)
+    // Titel- und Profilnummern gelten nur in der Datenbank, aus der sie stammen. Jeder Download trägt deren Kennung ("db")
+    // und feste Merkmale ("fp"); der Server prüft sie bei jeder Meldung (reportInventory) und sagt, welche Nummer jetzt gilt.
+
+    /** Kennung der Datenbank des Servers, zuletzt von ihm gemeldet; leer = älterer Server ohne Kennung (keine Prüfung). */
+    String serverDb() { return prefs.getString("server_db", ""); }
+
+    /** Darf mit der Nummer dieses Downloads am Server gearbeitet werden (Status, Detaildaten, Fortschritt)? */
+    private boolean trusted(JSONObject e) {
+        if (e == null || e.optBoolean("unassigned")) return false;
+        String sdb = serverDb();
+        return sdb.isEmpty() || sdb.equals(e.optString("db"));
+    }
+
+    /** Merkmale eines Downloads von vor 1.0.80 aus dem, was die App schon gespeichert hat (Titel, Serie, SxxEyy, Jahr). */
+    private static JSONObject legacyFp(JSONObject e) {
+        try {
+            JSONObject fp = new JSONObject().put("type", e.optString("kind", "movie")).put("title", e.optString("title"));
+            if (e.has("year") && !e.isNull("year")) fp.put("year", e.opt("year"));
+            if ("episode".equals(e.optString("kind"))) {
+                fp.put("show", e.optString("show"));
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("S(\\d+)E(\\d+)").matcher(e.optString("subtitle"));
+                if (m.find()) fp.put("season", Integer.parseInt(m.group(1))).put("episode", Integer.parseInt(m.group(2)));
+            }
+            return fp;
+        } catch (Exception ex) {
+            return new JSONObject();
+        }
+    }
+
+    private static String displayTitle(JSONObject e) {
+        String sub = e.optString("subtitle");
+        return sub.isEmpty() ? e.optString("title") : sub + " – " + e.optString("title");
+    }
+
+    /** Antwort des Servers auf die Meldung: neue Nummern übernehmen, ungültige Besitzer streichen, Unpassendes markieren.
+     * Dateien werden dabei nie gelöscht. */
+    private void reconcile(JSONObject res) {
+        String sdb = res.optString("db", "");
+        JSONArray list = res.optJSONArray("items");
+        if (sdb.isEmpty() || list == null) return;  // älterer Server: alles wie bisher
+        prefs.edit().putString("server_db", sdb).apply();
+        boolean changed = false;
+        synchronized (this) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject r = list.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject e = find(r.optInt("id"));
+                if (e == null) continue;
+                try {
+                    int old = e.optInt("id");
+                    boolean ok = r.optBoolean("ok");
+                    int nid = r.isNull("new_id") ? 0 : r.optInt("new_id", 0);
+                    if (ok && nid > 0 && nid != old && find(nid) != null) ok = false;  // die neue Nummer hat schon ein anderer Download
+                    boolean hadOwners = e.optJSONArray("owners") != null && e.optJSONArray("owners").length() > 0;
+                    if (!ok) {
+                        if (!e.optBoolean("unassigned")) changed = true;
+                        if (old > 0) {  // eigene negative Nummer: kollidiert nie mit einem Titel, der jetzt diese Nummer hat
+                            int neg = -old;
+                            File p = posterFile(old), q = posterFile(neg);
+                            if (p.exists() && !q.exists()) p.renameTo(q);
+                            new File(webDir, "meta/" + old + ".json").delete();
+                            if (find(neg) == null) e.put("id", neg);
+                        }
+                        e.put("unassigned", true);
+                        e.put("orphan", true);
+                        e.put("owners", new JSONArray());
+                        e.put("dirty", false);  // alte Wiedergabestände nie auf einen anderen Titel übertragen
+                    } else {
+                        if (nid > 0 && nid != old) {  // derselbe Titel hat jetzt eine andere Nummer
+                            File p = posterFile(old), q = posterFile(nid);
+                            if (p.exists() && !q.exists()) p.renameTo(q);
+                            new File(webDir, "meta/" + old + ".json").delete();  // Detaildaten der alten Nummer gehören zu einem anderen Titel
+                            e.put("id", nid);
+                            e.remove("segments");
+                        }
+                        JSONArray own = r.optJSONArray("owners");
+                        if (own == null) own = new JSONArray();
+                        if (!own.toString().equals(String.valueOf(e.optJSONArray("owners")))) changed = true;
+                        e.put("owners", own);
+                        if (own.length() == 0 && hadOwners) e.put("orphan", true);  // Profile von damals: „ohne Besitzer“
+                        e.remove("unassigned");
+                        if (nid != old) changed = true;
+                    }
+                    if (!sdb.equals(e.optString("db"))) { e.put("db", sdb); changed = true; }
+                } catch (Exception ignored) { }
+            }
+            if (changed) save();
+        }
+    }
+
+    /** Alte Downloads (nach einem Neuaufbau der Datenbank keinem Titel oder Profil mehr zugeordnet): Anzahl und Größe. */
+    synchronized String orphanInfo() {
+        int n = 0;
+        long size = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject e = items.optJSONObject(i);
+            if (e != null && (e.optBoolean("orphan") || e.optBoolean("unassigned"))) { n++; size += e.optLong("size", 0); }
+        }
+        return "{\"count\":" + n + ",\"size\":" + size + "}";
+    }
+
+    /** „Alte Downloads entfernen“ (nach Rückfrage auf der Seite): löscht nur diese, gibt die frei gewordenen Bytes zurück. */
+    long removeOrphans() {
+        long freed = 0;
+        synchronized (this) {
+            java.util.List<Integer> ids = new java.util.ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject e = items.optJSONObject(i);
+                if (e != null && (e.optBoolean("orphan") || e.optBoolean("unassigned"))) { ids.add(e.optInt("id")); freed += e.optLong("size", 0); }
+            }
+            for (int id : ids) delete(id);
+        }
+        new Thread(this::reportInventory).start();
+        return freed;
+    }
+
+    /** Profilnummern, die es auf dem Server gibt (gespeicherte Haushaltsliste); null = unbekannt. */
+    private java.util.Set<Integer> knownUsers() {
+        try {
+            File f = new File(webDir, "users.json");
+            if (!f.exists()) return null;
+            JSONArray a = new JSONArray(read(f));
+            java.util.Set<Integer> s = new java.util.HashSet<>();
+            for (int i = 0; i < a.length(); i++) s.add(a.getJSONObject(i).optInt("id"));
+            return s.isEmpty() ? null : s;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** "Offline verfügbar" pressed: ask the server to prepare film / episode / season / show. Runs in a thread. */
-    void add(final int itemId, final String quality, final Runnable onError) {
+    void add(final int itemId, final String quality, final Runnable onError) { add(itemId, quality, onError, null); }
+
+    /** fp: bei „Nochmal“ die Merkmale des Downloads - der Server lehnt ab, wenn die Nummer inzwischen ein anderer Titel ist. */
+    void add(final int itemId, final String quality, final Runnable onError, final JSONObject fp) {
         new Thread(() -> {
             try {
-                JSONObject r = call("/api/offline/request", "POST", new JSONObject().put("item_id", itemId).put("quality", quality));
+                JSONObject body = new JSONObject().put("item_id", itemId).put("quality", quality);
+                if (fp != null) body.put("fp", fp);
+                JSONObject r = call("/api/offline/request", "POST", body);
                 JSONArray list = r.getJSONArray("items");
                 final int uid = r.optInt("user_id", 0);  // the profile that downloads it (downloads are per profile)
+                final String dbId = r.optString("db", "");
+                if (!dbId.isEmpty()) prefs.edit().putString("server_db", dbId).apply();
                 java.util.List<Object[]> posters = new java.util.ArrayList<>();
                 synchronized (this) {
                     for (int i = 0; i < list.length(); i++) {
                         JSONObject x = list.getJSONObject(i);
                         JSONObject e = find(x.getInt("id"));
-                        // already on the device (another profile): this profile gets it too, the file is shared
-                        if (e != null && ("done".equals(e.optString("state")) || "downloading".equals(e.optString("state")))) { addOwner(e, uid); continue; }
+                        // already on the device (another profile, or an old download "ohne Besitzer" of the same title): this
+                        // profile gets it too without downloading again - the server has just checked that it may see it
+                        if (e != null && ("done".equals(e.optString("state")) || "downloading".equals(e.optString("state")))) {
+                            addOwner(e, uid);
+                            e.remove("orphan");
+                            if (x.has("fp")) e.put("fp", x.get("fp"));
+                            if (!dbId.isEmpty()) e.put("db", dbId);
+                            continue;
+                        }
                         if (e == null) { e = new JSONObject(); items.put(e); }
                         addOwner(e, uid);
+                        e.remove("orphan");
+                        if (x.has("fp")) e.put("fp", x.get("fp"));
+                        if (!dbId.isEmpty()) e.put("db", dbId);
                         for (String k : new String[]{"id", "title", "subtitle", "show", "kind", "duration", "year", "show_id", "segments"}) if (x.has(k)) e.put(k, x.get(k));
                         e.put("quality", quality.replace("p", ""));
                         e.put("state", "preparing");
@@ -238,7 +387,7 @@ final class OfflineStore {
         synchronized (this) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject e = items.getJSONObject(i);
-                if (!"preparing".equals(e.optString("state"))) continue;
+                if (!"preparing".equals(e.optString("state")) || !trusted(e)) continue;  // nie eine Nummer abfragen, die ein anderer Titel sein kann
                 StringBuilder b = "1080".equals(e.optString("quality")) ? ids1080 : ids720;
                 if (b.length() > 0) b.append(',');
                 b.append(e.getInt("id"));
@@ -362,6 +511,9 @@ final class OfflineStore {
             JSONObject e = items.optJSONObject(i);
             if (e == null) continue;
             JSONArray o = e.optJSONArray("owners");
+            // nicht für alte Downloads „ohne Besitzer“ (frühere Datenbank): sonst bekäme sie jedes Profil, auch ein Kinderprofil.
+            // Wer sie haben will, speichert den Titel wieder offline - dann prüft der Server die Freigabe.
+            if (e.optBoolean("orphan") || e.optBoolean("unassigned")) continue;
             if (o == null || o.length() == 0) { addOwner(e, uid); changed = true; }
         }
         if (changed) { save(); new Thread(this::reportInventory).start(); }
@@ -372,9 +524,11 @@ final class OfflineStore {
         JSONObject e = find(id);
         if (e == null) return;
         JSONArray o = e.optJSONArray("owners");
-        if (o != null && uid > 0) {
+        if (o != null && uid > 0 && !e.optBoolean("orphan") && !e.optBoolean("unassigned")) {
+            // Besitzer, die es auf dem Server nicht (mehr) gibt (z. B. nach einem Neuaufbau der Datenbank), halten die Datei nicht fest
+            java.util.Set<Integer> known = knownUsers();
             JSONArray keep = new JSONArray();
-            for (int i = 0; i < o.length(); i++) if (o.optInt(i) != uid) keep.put(o.optInt(i));
+            for (int i = 0; i < o.length(); i++) if (o.optInt(i) != uid && (known == null || known.contains(o.optInt(i)))) keep.put(o.optInt(i));
             if (keep.length() > 0) {
                 try { e.put("owners", keep); } catch (Exception ignored) { }
                 save();
@@ -402,10 +556,12 @@ final class OfflineStore {
 
     void retry(int id) {
         String q;
+        final JSONObject fp;
         synchronized (this) {
             JSONObject e = find(id);
-            if (e == null) return;
+            if (e == null || e.optBoolean("unassigned") || id <= 0) return;  // keinem Titel mehr zugeordnet: nur noch löschen
             q = e.optString("quality", "720");
+            fp = e.optJSONObject("fp") != null ? e.optJSONObject("fp") : legacyFp(e);
             if (e.has("dm")) {
                 try { ((DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).remove(e.optLong("dm")); } catch (Exception ignored) { }
                 e.remove("dm");
@@ -413,7 +569,13 @@ final class OfflineStore {
             try { e.put("state", "preparing"); e.remove("error"); } catch (Exception ignored) { }
             save();
         }
-        add(id, q, null);
+        // mit den Merkmalen: gehört die Nummer inzwischen einem anderen Titel, lehnt der Server ab, statt ihn zu laden
+        add(id, q, () -> {
+            synchronized (this) {
+                JSONObject e = find(id);
+                try { if (e != null && "preparing".equals(e.optString("state"))) { e.put("state", "error"); e.put("error", "Konnte nicht neu angefordert werden (Server nicht erreichbar oder Titel nicht mehr vorhanden)"); save(); } } catch (Exception ignored) { }
+            }
+        }, fp);
     }
 
     // ------------------------------------------------------------------ playback position
@@ -573,7 +735,7 @@ final class OfflineStore {
         synchronized (this) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject e = items.optJSONObject(i);
-                if (e == null || e.has("segments")) continue;
+                if (e == null || e.has("segments") || !trusted(e)) continue;
                 if (ids.length() > 0) ids.append(',');
                 ids.append(e.optInt("id"));
             }
@@ -628,11 +790,16 @@ final class OfflineStore {
                     if (e.has("size")) o.put("size", e.optLong("size"));
                     if (e.has("pos")) o.put("pos", e.optDouble("pos", 0));
                     if (e.has("owners")) o.put("owners", e.optJSONArray("owners"));
+                    // Kennung der Datenbank und feste Merkmale: der Server prüft damit, ob die Nummer noch zu diesem Titel gehört
+                    if (!e.optString("db").isEmpty()) o.put("db", e.optString("db"));
+                    o.put("fp", e.optJSONObject("fp") != null ? e.optJSONObject("fp") : legacyFp(e));
+                    o.put("title", displayTitle(e));
                     list.put(o);
                 }
             }
-            call("/api/offline/inventory", "POST", new JSONObject().put("device_id", deviceId())
+            JSONObject res = call("/api/offline/inventory", "POST", new JSONObject().put("device_id", deviceId())
                     .put("device_name", (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim()).put("app_version", Version.NAME).put("items", list));
+            reconcile(res);
         } catch (Exception ignored) { }
     }
 
@@ -640,13 +807,14 @@ final class OfflineStore {
     void syncProgress() {
         if (server == null || server.isEmpty()) return;
         new Thread(() -> {
+            reportInventory();  // zuerst: der Server bestätigt die Nummern (nach einem Neuaufbau der Datenbank neue Nummern)
             fetchMissingSegments();
-            reportInventory();
             java.util.List<Integer> need = new java.util.ArrayList<>();
             synchronized (this) {
                 for (int i = 0; i < items.length(); i++) {
-                    int id = items.optJSONObject(i).optInt("id");
-                    if (!new File(webDir, "meta/" + id + ".json").exists()) need.add(id);
+                    JSONObject e = items.optJSONObject(i);
+                    int id = e.optInt("id");
+                    if (id > 0 && trusted(e) && !new File(webDir, "meta/" + id + ".json").exists()) need.add(id);
                 }
             }
             if (!need.isEmpty()) captureMeta(need);
@@ -654,10 +822,14 @@ final class OfflineStore {
             try {
                 JSONArray pending;
                 synchronized (this) { pending = new JSONArray(prefs.getString("offline_pending", "[]")); }
+                String sdb = serverDb();
                 for (int i = 0; i < pending.length(); i++) {
                     JSONObject p = pending.getJSONObject(i);
-                    call("/api/items/" + p.getInt("id") + "/progress", "POST",
-                            new JSONObject().put("position", p.optDouble("pos", 0)).put("duration", p.optDouble("duration", 0)).put("watched", true));
+                    // aus einer anderen Datenbank (oder ohne Kennung, wenn der Server eine hat): verwerfen statt auf einen
+                    // womöglich anderen Titel zu schreiben
+                    if (sdb.isEmpty() || sdb.equals(p.optString("db")))
+                        call("/api/items/" + p.getInt("id") + "/progress", "POST",
+                                new JSONObject().put("position", p.optDouble("pos", 0)).put("duration", p.optDouble("duration", 0)).put("watched", true));
                     synchronized (this) {
                         JSONArray now = new JSONArray(prefs.getString("offline_pending", "[]")), keep = new JSONArray();
                         for (int j = 0; j < now.length(); j++) if (now.getJSONObject(j).optInt("id") != p.getInt("id")) keep.put(now.get(j));
@@ -671,7 +843,7 @@ final class OfflineStore {
             synchronized (this) { copy = items; }
             for (int i = 0; i < copy.length(); i++) {
                 JSONObject e = copy.optJSONObject(i);
-                if (e == null || !e.optBoolean("dirty")) continue;
+                if (e == null || !e.optBoolean("dirty") || !trusted(e)) continue;
                 try {
                     JSONObject b = new JSONObject().put("position", e.optDouble("pos", 0)).put("duration", e.optDouble("duration", 0));
                     if (e.optBoolean("watched")) b.put("watched", true);

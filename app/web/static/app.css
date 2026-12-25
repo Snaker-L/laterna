@@ -1291,3 +1291,4 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .mvroothint { color: #f2b134; }
 /* a newer Laterna on GitHub (side bar, admins) */
 #infolink .updbadge { margin-left: .4em; padding: 0 .45em; border-radius: 1em; background: #f2b134; color: #111; font-size: .78em; font-weight: 600; }
+.offeps{max-height:16em;overflow:auto;border:1px solid #ffffff1a;border-radius:8px;padding:.3em .6em}.offeps .frow-check{margin:.25em 0}  /* Offline-Dialog: einzelne Folgen */

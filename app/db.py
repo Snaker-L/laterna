@@ -286,19 +286,41 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
               "app_password_hash": "TEXT", "home_position": "INTEGER"},
     "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT"},
     "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT", "position": "INTEGER"},
-    "offline_inventory": {"owners": "TEXT"},
-    "offline_devices": {"session_id": "TEXT"},  # Anmeldung, mit der die App zuletzt gemeldet hat (Name aus „Alle Geräte“)
+    # orig_id/dev_title/unassigned: die Nummer und der Titel, wie das Gerät sie gemeldet hat; unassigned = 1, wenn die
+    # Nummer nach einem Neuaufbau der Datenbank keinem Titel sicher zuzuordnen war (dann item_id = -orig_id)
+    "offline_inventory": {"owners": "TEXT", "orig_id": "INTEGER", "dev_title": "TEXT", "unassigned": "INTEGER NOT NULL DEFAULT 0"},
+    "optimized": {"keep": "INTEGER NOT NULL DEFAULT 0"},  # vom Admin „Offline bereitgestellt“: nicht automatisch aufräumen
+    "offline_devices": {"session_id": "TEXT",  # Anmeldung, mit der die App zuletzt gemeldet hat (Name aus „Alle Geräte“)
+                        "label": "TEXT"},      # eigener Name unter „Downloads auf Geräten“
     "households": {"screensaver": "INTEGER"},  # minutes until the screensaver, NULL = default (5), 0 = off
     "items": {"content_rating": "TEXT", "extra": "TEXT", "age_rating": "INTEGER", "folder": "TEXT", "audio_langs": "TEXT", "tmdb_manual": "INTEGER NOT NULL DEFAULT 0"},
 }
 
 
+def _backup(conn: sqlite3.Connection, why: str) -> None:
+    """Copy of the database next to it (laterna.db.bak-<time>) before a migration changes it."""
+    import logging
+    backup = config.DB_PATH.with_name(f"laterna.db.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+    dst = sqlite3.connect(str(backup))
+    conn.backup(dst)
+    dst.close()
+    logging.getLogger("laterna.db").info("Datenbank wird migriert (%s), Sicherung: %s", why, backup)
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
+    todo = []
     for table, cols in MIGRATIONS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-        for col, ddl in cols.items():
-            if col not in have:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        todo += [(table, col, ddl) for col, ddl in cols.items() if col not in have]
+    if todo and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():  # an existing database (not a fresh one): copy first
+        conn.commit()
+        _backup(conn, ", ".join(f"{t}.{c}" for t, c, _ in todo))
+    for table, col, ddl in todo:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    # Kennung dieser Datenbank (zufällig, bleibt für immer): die Handy-App speichert sie zu jedem Download und erkennt so,
+    # dass Titel- und Profilnummern nach einem Neuaufbau der Datenbank nicht mehr dieselben sind
+    import uuid
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES('db_uid', ?)", (uuid.uuid4().hex,))
     # (no longer pulls every admin into Laterna Home: admins of another household stay there, user wish 2026-11-21;
     #  new admin accounts get home = 1 when they are created)
     from .ratings import refresh_all
@@ -338,13 +360,7 @@ def _rebuild_old_tables(conn: sqlite3.Connection) -> None:
         todo.append("items")
     if not todo:
         return
-    import logging
-    log = logging.getLogger("laterna.db")
-    backup = config.DB_PATH.with_name(f"laterna.db.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-    dst = sqlite3.connect(str(backup))
-    conn.backup(dst)
-    dst.close()
-    log.info("Datenbank wird migriert (%s), Sicherung: %s", ", ".join(todo), backup)
+    _backup(conn, ", ".join(todo))
     new_sql = {}
     for stmt in SCHEMA.split(";"):
         m = stmt.strip()

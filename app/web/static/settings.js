@@ -488,7 +488,7 @@
     const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round((b || 0) / 1e6) + " MB";
     const stLabel = r => r.state === "done" ? (r.watched ? "✓ gesehen" : r.pos > 30 ? "angefangen" : "bereit") : r.state === "error" ? "⚠ Fehler" : r.state === "preparing" ? "wird vorbereitet" : "lädt";
     const film = r => `${esc(r.title)}${r.year ? ` <span class="hint">(${r.year})</span>` : ""}`;
-    const owners = r => esc((r.owner_names || []).join(", ") || r.user_name || "?");
+    const owners = r => (r.owner_names || []).length ? esc(r.owner_names.join(", ")) : `<span class="hint" title="Die Profile von damals gibt es in dieser Datenbank nicht (mehr). Wer den Titel in der App wieder offline speichert, bekommt den Download ohne neues Herunterladen.">ohne Besitzer</span>`;
     const eps = n => `${n} Folge${n === 1 ? "" : "n"}`;
     // Geräte und Serien sind zugeklappt; was aufgeklappt ist, übersteht das Neuzeichnen alle 30 s und das Neuladen der Seite
     const opened = new Set((() => { try { return JSON.parse(localStorage.getItem("laterna.dlopen") || "[]"); } catch (e) { return []; } })());
@@ -502,7 +502,7 @@
     };
     const grp = (key, head, rows, inner, cls = "") => `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${sum(rows)}</div></div></summary><div class="offin">${inner}</div></details>`;
     const content = d => {
-      const films = d.items.filter(r => r.type !== "episode"), shows = new Map();
+      const films = d.items.filter(r => r.type !== "episode" && !r.unassigned), lost = d.items.filter(r => r.unassigned), shows = new Map();
       d.items.filter(r => r.type === "episode").forEach(r => { const k = r.show_id || r.show_title || "?"; if (!shows.has(k)) shows.set(k, []); shows.get(k).push(r); });
       const showHtml = [...shows.entries()].map(([sid, rows]) => {
         const seasons = new Map(), name = rows[0].show_title || "Serie", base = `${d.device_id}:show:${sid}`;
@@ -514,7 +514,12 @@
         return grp(base, head(`${sl.length} Staffeln · ${eps(rows.length)}`), rows, sl.map(s => grp(`${base}:${s}`,
           `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s).length)}</div></div>`, seasons.get(s), table(seasons.get(s), true), "offseason")).join(""));
       }).join("");
-      return showHtml + (films.length ? (shows.size ? `<h4 class="dlfilms">Filme</h4>` : "") + table(films, false) : "");
+      // nach einem Neuaufbau der Datenbank: Downloads, deren Nummer zu keinem Titel mehr sicher passt - mit dem Titel vom Gerät
+      const lostHtml = lost.length ? grp(`${d.device_id}:lost`, `<div class="offname"><b>Nicht mehr zugeordnet</b><div class="hint">${lost.length} Download${lost.length === 1 ? "" : "s"} · Titel wie auf dem Gerät</div></div>`, lost,
+        `<p class="hint">Diese Downloads stammen aus einer früheren Datenbank (z. B. nach einem Neuaufbau). Ihre Nummer gehört hier zu keinem oder einem anderen Titel, darum steht hier der Titel, den das Gerät kennt. In der App lassen sie sich unter Downloads › „Alte Downloads entfernen“ löschen.</p>
+        <div class="tblwrap"><table class="tvtable dltable"><tr><th>Titel auf dem Gerät</th><th>Qualität</th><th>Größe</th><th>Status</th></tr>
+        ${lost.map(r => `<tr><td>${esc(r.title)} <span class="hint">· nicht mehr zugeordnet</span></td><td>${r.quality ? esc(r.quality) + "p" : ""}</td><td>${r.size ? gb(r.size) : ""}</td><td>${stLabel(r)}</td></tr>`).join("")}</table></div>`, "offseason") : "";
+      return showHtml + (films.length ? (shows.size ? `<h4 class="dlfilms">Filme</h4>` : "") + table(films, false) : "") + lostHtml;
     };
     const render = async () => {
       const {devices, shared} = await api("/offline/admin");
@@ -523,12 +528,19 @@
       <p class="hint">Was die Laterna-App auf Handys und Tablets offline gespeichert hat. Die App meldet ihren Stand beim Start, beim Zurückkehren in die App, nach jedem fertigen oder gelöschten Download und wenn sie wieder online ist; auf dem Gerät gelöschte Downloads verschwinden dann hier. In Klammern steht der Name, den das Gerät unter „Alle Geräte“ bekommen hat (✎).</p>
       ${devices.map(d => {
         const key = "dev:" + d.device_id;
-        return `<details class="offgrp dlbox" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary><div class="offname"><b>${esc(d.device_name || "Unbekanntes Gerät")}</b>${d.label ? ` <span class="dllabel">(${esc(d.label)})</span>` : ""}</div>
+        return `<details class="offgrp dlbox" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary><div class="offname"><b>${esc(d.device_name || "Unbekanntes Gerät")}</b>${d.label ? ` <span class="dllabel">(${esc(d.label)})</span>` : ""}<button class="linkbtn" data-dlren="${esc(d.device_id)}" data-cur="${esc(d.own_label || "")}" title="Eigenen Namen für dieses Gerät vergeben">✎</button></div>
           <div class="offsum"><div class="offmeta">${d.items.length} Titel · ${gb(d.total_size)} · zuletzt ${fmtAgo(d.last_seen)} · angemeldet: ${esc(d.user_name || "?")}${d.app_version ? " · App " + esc(d.app_version) : ""}</div></div>
           <button data-forget="${esc(d.device_id)}" title="Gerät aus der Liste entfernen (meldet sich bei der nächsten Synchronisierung wieder)">Entfernen</button></summary>
           <div class="offin">${d.items.length ? content(d) : `<p class="hint">Keine Downloads auf diesem Gerät.</p>`}</div></details>`;
       }).join("") || `<p class="hint">Noch keine Geräte gemeldet. Die Handy-/Tablet-App ab Version 1.0.51 meldet (Besitzer pro Profil ab 1.0.57) ihre Downloads.</p>`}`;
       el.querySelector("#dlshared").onchange = async e => { await api("/offline/settings", {method: "PUT", body: {shared: e.target.checked}}); toast(e.target.checked ? "Downloads für alle Profile sichtbar" : "Jedes Profil sieht nur seine Downloads"); };
+      el.querySelectorAll("[data-dlren]").forEach(b => b.onclick = async e => {
+        e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
+        const v = prompt("Name für dieses Gerät (leer = automatischer Name):", b.dataset.cur);
+        if (v === null) return;
+        try { await api(`/offline/admin/${encodeURIComponent(b.dataset.dlren)}/label`, {method: "PUT", body: {label: v}}); toast(v.trim() ? "Name gespeichert" : "Automatischer Name"); } catch (err) { toast(err.message); }
+        render();
+      });
       el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async e => { e.preventDefault(); if (!confirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
     };
     el.addEventListener("toggle", e => {
@@ -1097,9 +1109,9 @@
     const keepOpen = () => localStorage.setItem("laterna.offopen", JSON.stringify([...opened].slice(-200)));
     const devHint = "Was die Handy/Tablet-App diesem Server gemeldet hat. Die App meldet sich beim Start, nach „Offline verfügbar“ und wenn ein Download fertig ist (ältere App-Versionen nur beim Start).";
     const lastOf = r => r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
-    const delCell = (r, keep) => r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !keep && r.status === "done" ? `<span class="hint">nie</span>` : "";
+    const delCell = (r, keep) => r.keep ? `<span class="ok" title="Vom Admin offline bereitgestellt: wird nicht automatisch gelöscht">bereitgestellt</span>` : r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !keep && r.status === "done" ? `<span class="hint">nie</span>` : "";
     const row = (r, keep, inShow) => {
-      const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : `<span class="hint">unbekannt</span>`;
+      const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : r.keep ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
       const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
       return `<tr><td>${t}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(lastOf(r))}</td><td>${stat(r)}${r.status === "error" ? errWhy(r) : ""}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
