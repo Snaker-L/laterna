@@ -1090,7 +1090,7 @@
       <div class="row" style="align-items:center;gap:.6em;margin:.4em 0 1em"><label for="offkeep" style="margin:0">Kopien auf dem Server behalten</label>
         <input id="offkeep" type="number" min="0" max="3650" step="1" inputmode="numeric" value="${c0.keep_days}" style="width:6em"><span>Tage</span>
         <button id="offkeepsave" disabled>Speichern</button><span class="hint">0 = für immer behalten</span></div>
-      <div id="offbody"></div>`;
+      <div id="offbody"></div><div id="offbar" class="offbar" hidden></div>`;
     const kin = $("#offkeep", el), ksave = $("#offkeepsave", el);
     kin.oninput = () => { ksave.disabled = !/^\d+$/.test(kin.value.trim()); };
     kin.onkeydown = e => { if (e.key === "Enter" && !ksave.disabled) ksave.click(); };
@@ -1115,6 +1115,11 @@
     const titles = rows => new Set(rows.map(r => r.item_id)).size;
     // Kopien desselben Titels (720p und 1080p) zusammen, in der Reihenfolge der Liste
     const byItem = rows => { const m = new Map(); rows.forEach(r => { if (!m.has(r.item_id)) m.set(r.item_id, []); m.get(r.item_id).push(r); }); return [...m.values()].map(v => v.sort((a, b) => a.profile.localeCompare(b.profile, "de", {numeric: true}))); };
+    // Auswahl zum gemeinsamen Löschen: überlebt das Neuzeichnen alle 15 s
+    const sel = new Set();
+    let byId = new Map(), shown = [];
+    const selBox = v => `<input type="checkbox" class="offsel" data-sel="${v.id}" title="Auswählen" ${sel.has(v.id) ? "checked" : ""}>`;
+    const grpBox = (rows, title) => `<input type="checkbox" class="offgsel" data-gsel="${rows.map(r => r.id).join(",")}" title="${esc(title)}">`;
     const row = (vs, keep, inShow) => {
       const r = vs[0], many = vs.length > 1, tag = v => many ? ` <span class="hint">· ${qual(v)}</span>` : "";
       const line = f => vs.map(v => `<div class="vl">${f(v)}</div>`).join("");
@@ -1125,7 +1130,7 @@
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
       const q = v => qual(v) + (v.direct ? ` <span class="hint" title="Das Original passt schon für das Gerät (Bild, Ton, Größe): es wird ohne Umwandlung heruntergeladen">Original</span>` : "");
       const sz = v => v.size ? (v.direct ? `<span class="hint" title="Originaldatei – belegt keinen zusätzlichen Platz">${fmtBytes(v.size)}</span>` : fmtBytes(v.size)) : "";
-      const act = v => `${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : many ? `title="Die ${qual(v)}-Kopie löschen"` : ""}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}${many ? " " + qual(v) : ""}</button>`;
+      const act = v => `${selBox(v)} ${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : many ? `title="Die ${qual(v)}-Kopie löschen"` : ""}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}${many ? " " + qual(v) : ""}</button>`;
       return `<tr><td>${t}</td><td>${orig(r)}</td><td>${line(q)}</td><td>${req}</td><td>${dev}</td><td>${when(vs.map(lastOf).reduce((a, b) => Math.max(a, b), 0))}</td><td>${line(v => stat(v) + (v.status === "error" ? errWhy(v) : ""))}</td><td>${line(sz)}</td>
         <td>${line(v => delCell(v, keep))}</td><td class="offact">${line(act)}</td></tr>`;
     };
@@ -1134,7 +1139,7 @@
       const lines = String(r.error || "").split("\n").map(s => s.trim()).filter(Boolean), last = lines[lines.length - 1] || "";
       return last ? `<div class="hint offerr" title="${esc(r.error)}">${esc(last.length > 90 ? "…" + last.slice(-89) : last)}</div>` : "";
     };
-    const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
+    const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th class="offact">${grpBox(rows, "Alle in dieser Liste auswählen")}</th></tr>
       ${byItem(rows).map(vs => row(vs, keep, inShow)).join("")}</table></div>`;
     // Zusammenfassung einer Gruppe (Serie oder Staffel) für die zugeklappte Zeile
     const summary = rows => {
@@ -1156,7 +1161,7 @@
       const s = summary(rows);
       const failed = rows.filter(r => r.status === "error");
       const again = failed.length ? `<button data-retry="${failed.map(r => r.id).join(",")}" title="Alle fehlgeschlagenen Kopien von ${esc(label)} noch einmal erstellen">${failed.length === 1 ? "1 Fehler" : failed.length + " Fehler"} nochmal</button>` : "";
-      return `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${head}<div class="offsum"><div class="offmeta">${s.html}</div></div>${again}${rmBtn(rows, label)}</summary><div class="offin">${inner}</div></details>`;
+      return `<details class="offgrp ${cls}" data-k="${esc(key)}" ${opened.has(key) ? "open" : ""}><summary>${grpBox(rows, "Alle von " + label + " auswählen")}${head}<div class="offsum"><div class="offmeta">${s.html}</div></div>${again}${rmBtn(rows, label)}</summary><div class="offin">${inner}</div></details>`;
     };
     const showsHtml = (eps, keep) => {
       const shows = new Map();
@@ -1179,7 +1184,39 @@
       const d = e.target; if (!d.matches || !d.matches("details.offgrp")) return;
       d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k); keepOpen();
     }, true);
+    const ids = s => String(s || "").split(",").filter(Boolean).map(Number);
+    const sync = () => {
+      el.querySelectorAll(".offsel").forEach(c => { c.checked = sel.has(+c.dataset.sel); });
+      el.querySelectorAll(".offgsel").forEach(c => { const l = ids(c.dataset.gsel), n = l.filter(i => sel.has(i)).length; c.checked = !!l.length && n === l.length; c.indeterminate = n > 0 && n < l.length; });
+      const bar = $("#offbar", el), list = [...sel].map(i => byId.get(i)).filter(Boolean);
+      const q720 = shown.filter(r => r.profile === "offline720"), q1080 = shown.filter(r => r.profile === "offline1080");
+      bar.hidden = !shown.length;
+      bar.innerHTML = `<span class="hint">Auswählen:</span>${q720.length ? `<button data-pick="offline720">alle 720p <span class="hint">${q720.length}</span></button>` : ""}${q1080.length ? `<button data-pick="offline1080">alle 1080p <span class="hint">${q1080.length}</span></button>` : ""}
+        ${list.length ? `<span class="offbarsel"><b>${list.length} ausgewählt</b> · ${fmtBytes(list.reduce((a, r) => a + own(r), 0))}</span><button class="danger" data-bulkdel="1">Auswahl löschen</button><button data-unpick="1">Auswahl aufheben</button>` : `<span class="hint">Kästchen anhaken, um mehrere auf einmal zu löschen</span>`}`;
+    };
+    $("#offbar", el).addEventListener("click", async e => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.pick) { const l = shown.filter(r => r.profile === b.dataset.pick), all = l.every(r => sel.has(r.id)); l.forEach(r => all ? sel.delete(r.id) : sel.add(r.id)); sync(); return; }
+      if (b.dataset.unpick) { sel.clear(); sync(); return; }
+      const list = [...sel].map(i => byId.get(i)).filter(Boolean); if (!list.length) return;
+      const direct = list.filter(r => r.direct).length;
+      if (!confirm(`${list.length === 1 ? "Diese Kopie" : `Diese ${list.length} Kopien`} (${fmtBytes(list.reduce((a, r) => a + own(r), 0))}) vom Server löschen?${direct ? `\n\n${direct} davon ${direct === 1 ? "ist ein Eintrag" : "sind Einträge"} für die Originaldatei – dort wird nur der Eintrag entfernt, die Datei bleibt.` : ""}\n\nDownloads auf den Geräten bleiben.`)) return;
+      b.disabled = true;
+      let n = 0;
+      for (const r of list) { try { await api(`/conversions/${r.id}`, {method: "DELETE"}); n++; sel.delete(r.id); } catch (err) { /* nächste */ } }
+      toast(n === list.length ? (n === 1 ? "1 Kopie gelöscht" : `${n} Kopien gelöscht`) : `${n} von ${list.length} gelöscht`);
+      render();
+    });
     el.addEventListener("click", async e => {
+      const cb = e.target.closest(".offsel,.offgsel");
+      if (cb) {
+        if (cb.classList.contains("offsel")) { cb.checked ? sel.add(+cb.dataset.sel) : sel.delete(+cb.dataset.sel); sync(); return; }
+        e.preventDefault();  // sitzt in der Klappzeile: nicht auf-/zuklappen, Häkchen setzt sync()
+        const l = ids(cb.dataset.gsel), all = l.every(i => sel.has(i));
+        l.forEach(i => all ? sel.delete(i) : sel.add(i));
+        setTimeout(sync);
+        return;
+      }
       const t = e.target.closest("[data-offtab],[data-rmids],[data-offmove],[data-retry]"); if (!t) return;
       e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
       if (t.dataset.offtab) { tab = t.dataset.offtab; localStorage.setItem("laterna.offtab", tab); render(); return; }
@@ -1232,6 +1269,10 @@
       ${eps.length ? `<h3 class="offh">Serien <span class="hint">${sum(eps)}</span></h3>${showsHtml(eps, c.keep_days)}` : ""}`
       : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
       ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
+      byId = new Map(c.copies.map(r => [r.id, r]));
+      shown = rows;
+      [...sel].forEach(i => { if (!byId.has(i)) sel.delete(i); });  // inzwischen gelöscht
+      sync();
       el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm(b.dataset.direct ? "Diesen Eintrag entfernen? Die Originaldatei in der Mediathek bleibt, Downloads auf den Geräten auch." : "Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
     };
     await render();
