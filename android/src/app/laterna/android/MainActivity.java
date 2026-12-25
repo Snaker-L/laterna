@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -55,6 +56,8 @@ public class MainActivity extends Activity {
     FrameLayout root;
     View fullscreenView;
     WebChromeClient.CustomViewCallback fullscreenCallback;
+    ValueCallback<Uri[]> fileCallback;  // <input type="file"> der Seite (Profilbild, Poster, Hochladen) wartet auf die Auswahl
+    static final int PICK_FILE = 4711;
     SharedPreferences prefs;
     String server;
     boolean tv;
@@ -550,6 +553,47 @@ public class MainActivity extends Activity {
             fullscreenCallback = null;
             if (!tv) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         }
+
+        /** Datei-Auswahl für die Seite: ohne das passiert in einer App-WebView bei „Datei auswählen“ gar nichts. */
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);  // eine offene Auswahl abschließen
+            fileCallback = cb;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            String[] types = params.getAcceptTypes();
+            String type = types != null && types.length == 1 && types[0] != null && types[0].contains("/") ? types[0] : "*/*";
+            pick.setType(type);
+            if (type.equals("*/*") && types != null) {
+                java.util.List<String> mimes = new java.util.ArrayList<>();
+                for (String t : types) if (t != null && t.contains("/")) mimes.add(t);
+                if (!mimes.isEmpty()) pick.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+            }
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(Intent.createChooser(pick, "Datei auswählen"), PICK_FILE);
+                return true;
+            } catch (Exception e) {
+                fileCallback = null;
+                Toast.makeText(MainActivity.this, "Keine App zur Dateiauswahl gefunden", Toast.LENGTH_LONG).show();
+                return false;
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != PICK_FILE) { super.onActivityResult(requestCode, resultCode, data); return; }
+        if (fileCallback == null) return;
+        Uri[] res = null;
+        if (resultCode == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                res = new Uri[data.getClipData().getItemCount()];
+                for (int i = 0; i < res.length; i++) res[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) res = new Uri[]{data.getData()};
+        }
+        fileCallback.onReceiveValue(res);  // null = abgebrochen: die Seite darf danach wieder auswählen
+        fileCallback = null;
     }
 
     /** Called from JavaScript (TV interface and offline page). */

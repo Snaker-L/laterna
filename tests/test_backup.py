@@ -1,0 +1,263 @@
+"""Sicherung und Wiederherstellung: Verschlüsselung (falsches Passwort, abgeschnitten), Teile (ohne Mediathek werden
+die Inhalte geleert), Ziel Ordner mit Aufbewahrung, Wiederherstellen inkl. Dateien; dazu der Abspiel-Check."""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+os.environ.setdefault("CONFIG_DIR", tempfile.mkdtemp(prefix="laterna-test-"))
+os.environ.setdefault("TRANSCODE_DIR", tempfile.mkdtemp(prefix="laterna-test-tr-"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest  # noqa: E402
+
+from app import backup, config, db, playcheck  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _db():
+    db.init()
+
+
+def _lib_item(title="Beispielfilm", path="/m/beispiel.mkv", media=None, size=5 * 1024 * 1024, duration=5400.0):
+    lib = db.ex("INSERT INTO libraries (name, type, path, created_at) VALUES (?, 'movie', ?, ?)", (f"Lib {time.time_ns()}", f"/x/{time.time_ns()}", db.now()))
+    return db.ex("""INSERT INTO items(library_id, type, title, sort_title, path, size, duration, media_info, added_at, updated_at)
+                    VALUES(?, 'movie', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (lib, title, title, path, size, duration, json.dumps(media if media is not None else
+                  {"streams": [{"type": "video", "codec": "h264"}, {"type": "audio", "codec": "aac"}]}), db.now(), db.now()))
+
+
+def test_encryption_roundtrip_wrong_password_and_truncation(tmp_path):
+    src = tmp_path / "a.bin"
+    src.write_bytes(os.urandom(backup.CHUNK * 2 + 123))
+    enc, out = tmp_path / "a.enc", tmp_path / "a.out"
+    backup.encrypt_file(src, enc, "geheim1234")
+    assert backup.is_encrypted(enc) and src.read_bytes()[:64] not in enc.read_bytes()
+    backup.decrypt_file(enc, out, "geheim1234")
+    assert out.read_bytes() == src.read_bytes()
+    with pytest.raises(ValueError, match="Passwort"):
+        backup.decrypt_file(enc, out, "falsch12345")
+    cut = tmp_path / "cut.enc"
+    data = enc.read_bytes()
+    cut.write_bytes(data[:len(backup.MAGIC) + 16 + 4 + 12 + backup.CHUNK + 16])  # nur der erste Block
+    with pytest.raises(ValueError, match="unvollständig|Passwort"):
+        backup.decrypt_file(cut, out, "geheim1234")
+
+
+def test_settings_only_backup_empties_the_library(tmp_path):
+    _lib_item()
+    db.set_setting("server_name", "Testserver")
+    arc = backup.create_archive(["settings"])
+    try:
+        with zipfile.ZipFile(arc) as z:
+            man = json.loads(z.read("manifest.json"))
+            assert man["parts"] == ["settings"] and not man["encrypted"]
+            (tmp_path / "x.db").write_bytes(z.read("laterna.db"))
+        c = sqlite3.connect(str(tmp_path / "x.db"))
+        assert c.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM libraries").fetchone()[0] > 0
+        assert c.execute("SELECT value FROM settings WHERE key = 'server_name'").fetchone()[0] == "Testserver"
+        c.close()
+    finally:
+        arc.unlink(missing_ok=True)
+    # Mediathek gewählt -> Einstellungen sind immer dabei
+    arc = backup.create_archive(["library"])
+    try:
+        with zipfile.ZipFile(arc) as z:
+            assert json.loads(z.read("manifest.json"))["parts"] == ["settings", "library"]
+    finally:
+        arc.unlink(missing_ok=True)
+
+
+def test_folder_target_keeps_only_the_newest(tmp_path):
+    db.set_setting("backup", json.dumps({"parts": ["settings"], "keep": 2, "auto": True, "every_days": 3,
+                                         "target": {"type": "folder", "path": str(tmp_path / "ziel")}}))
+    names = []
+    for _ in range(3):
+        names.append(backup.run_backup()["name"])
+        time.sleep(1.1)  # Name enthält die Sekunde
+    left = sorted(x["name"] for x in backup.target().list())
+    assert left == sorted(names[-2:])
+    assert json.loads(db.get_setting("backup_last"))["ok"] is True
+    assert not backup.due()
+
+
+def test_encrypted_backup_restores_database_and_files(tmp_path):
+    (config.CONFIG_DIR / "avatars").mkdir(parents=True, exist_ok=True)
+    (config.CONFIG_DIR / "avatars" / "7.jpg").write_bytes(b"bild")
+    db.set_setting("server_name", "Vorher")
+    arc = backup.create_archive(["settings", "library", "avatars"], "geheim1234")
+    keep = tmp_path / arc.name
+    arc.replace(keep)
+    with pytest.raises(ValueError, match="Passwort"):
+        backup.inspect(keep)
+    assert backup.inspect(keep, "geheim1234")["parts"] == ["settings", "library", "avatars"]
+    # danach geändert: das Wiederherstellen bringt den Stand der Sicherung zurück
+    db.set_setting("server_name", "Nachher")
+    (config.CONFIG_DIR / "avatars" / "7.jpg").unlink()
+    r = backup.restore(keep, "geheim1234")
+    assert r["restart"] and db.get_setting("server_name") == "Vorher"
+    assert (config.CONFIG_DIR / "avatars" / "7.jpg").read_bytes() == b"bild"
+
+
+def test_archive_paths_outside_the_config_are_never_written(tmp_path):
+    bad = tmp_path / "boese.laterna"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("manifest.json", json.dumps({"app": "laterna", "parts": ["avatars"], "created": 0, "version": "x"}))
+        z.writestr("files/avatars/../../ausbruch.txt", "x")
+        z.writestr("files/andere/datei.txt", "x")
+    backup.restore(bad, "", ["avatars"])
+    assert not (config.CONFIG_DIR.parent / "ausbruch.txt").exists() and not (config.CONFIG_DIR / "andere").exists()
+
+
+def test_password_rules(tmp_path):
+    with pytest.raises(ValueError):
+        backup.set_password("kurz")
+    backup.set_password("langesPasswort")
+    assert backup.password() == "langesPasswort" and backup.public_settings()["password_set"]
+    backup.set_password("")
+    assert backup.password() == ""
+
+
+# ---------------------------------------------------------------- Abspiel-Check
+
+def test_playcheck_finds_disc_images_broken_and_empty_files():
+    iso = _lib_item("Disc", "/m/disc.iso")
+    broken = _lib_item("Kaputt", "/m/kaputt.mkv", media={})
+    empty = _lib_item("Leer", "/m/leer.mkv", size=10)
+    silent = _lib_item("Stumm", "/m/stumm.mkv", media={"streams": [{"type": "video", "codec": "h264"}]})
+    ok = _lib_item("Gut", "/m/gut.mkv")
+    found = {r["id"]: [p["kind"] for p in r["problems"]] for r in playcheck.report()["items"]}
+    assert found[iso] == ["disc"] and found[broken] == ["unreadable"] and found[empty] == ["empty"] and found[silent] == ["noaudio"]
+    assert ok not in found
+
+
+def test_playcheck_deep_result_counts_only_while_the_file_is_unchanged():
+    it = _lib_item("Abgebrochen", "/m/abgebrochen.mkv")
+    row = db.q1("SELECT size, mtime FROM items WHERE id = ?", (it,))
+    db.ex("INSERT INTO playcheck(item_id, problem, size, mtime, checked_at) VALUES(?, 'Invalid data found', ?, ?, ?)", (it, row["size"], row["mtime"], db.now()))
+    assert [p["kind"] for r in playcheck.report()["items"] if r["id"] == it for p in r["problems"]] == ["damaged"]
+    db.ex("UPDATE items SET size = size + 1 WHERE id = ?", (it,))  # Datei ersetzt: alte Prüfung gilt nicht mehr
+    assert not [r for r in playcheck.report()["items"] if r["id"] == it]
+
+
+def test_deep_check_reports_a_missing_file():
+    assert playcheck.deep_check(str(Path(tempfile.gettempdir()) / "gibt-es-nicht.mkv"), 100) == "Datei nicht gefunden"
+
+
+# ---------------------------------------------------------------- Zeitplan und Cloud-Speicher
+
+def test_fixed_time_waits_for_the_hour_and_the_maintenance_skips_it(monkeypatch):
+    db.set_setting("backup", json.dumps({**backup.DEFAULTS, "auto": True, "every_days": 1, "at": "03:30"}))
+    slot = 1_000_000_000.0
+    monkeypatch.setattr(backup, "_slot_today", lambda at: slot)
+    db.set_setting("backup_last", json.dumps({"at": int(slot - 86400)}))
+    monkeypatch.setattr(backup.time, "time", lambda: slot - 60)   # 03:29: noch nicht
+    started = []
+    monkeypatch.setattr(backup.threading, "Thread", lambda **kw: type("T", (), {"start": lambda self: started.append(kw)})())
+    backup.tick()
+    assert not started
+    monkeypatch.setattr(backup.time, "time", lambda: slot + 60)   # 03:31: jetzt
+    backup.tick()
+    assert started and started[0]["kwargs"] == {"maintenance": False}
+    assert backup.run_scheduled(maintenance=True) is None          # nächtliche Wartung lässt die feste Uhrzeit in Ruhe
+    db.set_setting("backup_last", json.dumps({"at": int(slot + 30)}))
+    assert not backup.due()                                        # heute schon gesichert
+    with pytest.raises(ValueError):
+        backup.save_settings({"at": "25:00"})
+    db.set_setting("backup", "{}")
+
+
+def test_cloud_login_is_swapped_for_its_token_and_secrets_stay_per_provider(monkeypatch):
+    from app import cloud
+    tok = {"access_token": "a", "refresh_token": "r", "expires": time.time() + 3600}
+    monkeypatch.setitem(cloud._flows, "f1", {"provider": "dropbox", "state": "done", "token": tok, "account": "konto@example.org", "expires": time.time() + 600})
+    t = backup.complete_target({"type": "cloud", "provider": "dropbox", "login": "f1"}, {})
+    assert t["token"] == tok and t["account"] == "konto@example.org" and "login" not in t
+    with pytest.raises(ValueError):
+        backup.complete_target({"type": "cloud", "provider": "onedrive", "login": "f1"}, {})
+    cur = {"type": "cloud", "provider": "dropbox", "token": tok, "account": "konto@example.org"}
+    assert backup.complete_target({"type": "cloud", "provider": "dropbox"}, cur)["token"] == tok
+    assert "token" not in backup.complete_target({"type": "cloud", "provider": "gdrive"}, cur)
+    pub = dict(cur)
+    monkeypatch.setattr(backup, "settings", lambda: {**backup.DEFAULTS, "target": pub})
+    assert backup.public_settings()["target"]["token"] == "" and backup.public_settings()["target"]["token_set"]
+
+
+class _Resp:
+    def __init__(self, data=None, status=200, headers=None):
+        self.status_code, self._d, self.headers, self.text = status, data or {}, headers or {}, json.dumps(data or {})
+
+    def json(self):
+        return self._d
+
+
+class _FakeHttp:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def post(self, url, content=None, json=None, data=None, headers=None, params=None):
+        self.calls.append(("POST", url, content, json, headers or {}))
+        if url.endswith("/upload_session/start"):
+            return _Resp({"session_id": "S"})
+        if url.endswith("createUploadSession"):
+            return _Resp({"uploadUrl": "https://upload.example/u"})
+        return _Resp({})
+
+    def put(self, url, content=None, headers=None):
+        self.calls.append(("PUT", url, content, None, headers or {}))
+        return _Resp({})
+
+
+@pytest.mark.parametrize("size", [3, 10])
+def test_dropbox_uploads_in_sessions_with_the_right_offsets(monkeypatch, tmp_path, size):
+    from app import cloud
+    calls = []
+    monkeypatch.setattr(cloud, "CHUNK", 4)
+    monkeypatch.setattr(cloud, "_http", lambda: _FakeHttp(calls))
+    f = tmp_path / "x"
+    f.write_bytes(bytes(range(size)))
+    t = cloud.CloudTarget({"type": "cloud", "provider": "dropbox", "token": {"access_token": "a", "refresh_token": "r", "expires": time.time() + 3600}})
+    t.put(f, "laterna-backup-x.laterna")
+    steps = [(c[1].rsplit("/", 1)[-1], c[2], json.loads(c[4]["Dropbox-API-Arg"]).get("cursor", {}).get("offset")) for c in calls]
+    got = b"".join(c[1] for c in steps)
+    assert got == f.read_bytes() and steps[0][0] == "start" and steps[-1][0] == "finish"
+    pos = len(steps[0][1])
+    for name, body, off in steps[1:]:   # jede Fortsetzung beginnt genau dort, wo die vorige aufgehört hat
+        assert off == pos
+        pos += len(body)
+    assert json.loads(calls[-1][4]["Dropbox-API-Arg"])["commit"]["path"] == "/laterna-backup-x.laterna"
+
+
+def test_onedrive_upload_sends_byte_ranges_without_the_login(monkeypatch, tmp_path):
+    from app import cloud
+    calls = []
+    monkeypatch.setattr(cloud, "CHUNK", 4)
+    monkeypatch.setattr(cloud, "_http", lambda: _FakeHttp(calls))
+    f = tmp_path / "x"
+    f.write_bytes(b"0123456789")
+    cloud.CloudTarget({"type": "cloud", "provider": "onedrive", "token": {"access_token": "a", "expires": time.time() + 3600}}).put(f, "n")
+    puts = [c for c in calls if c[0] == "PUT"]
+    assert [p[4]["Content-Range"] for p in puts] == ["bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"]
+    assert all("Authorization" not in p[4] for p in puts)
+
+
+def test_expired_access_is_renewed_and_saved(monkeypatch):
+    from app import cloud
+    old = {"access_token": "alt", "refresh_token": "r1", "expires": 0}
+    monkeypatch.setattr(cloud, "refresh", lambda p, tok, t=None: {**tok, "access_token": "neu", "refresh_token": "r2", "expires": time.time() + 3600})
+    db.set_setting("backup", json.dumps({"target": {"type": "cloud", "provider": "onedrive", "token": old}}))
+    tg = backup.target({"type": "cloud", "provider": "onedrive", "token": dict(old)})
+    assert tg._access() == "neu"
+    assert json.loads(db.get_setting("backup"))["target"]["token"]["refresh_token"] == "r2"
+    db.set_setting("backup", "{}")

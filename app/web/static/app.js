@@ -725,7 +725,7 @@ const pages = {
     // live: results and suggestions (titles, people) appear while typing, the field keeps the focus
     const q0 = new URLSearchParams(location.search).get("q") || "";
     app.innerHTML = `<form class="msearch" action="/search" method="get"><input name="q" type="search" placeholder="Titel, Genre oder Schauspieler suchen…" value="${esc(q0)}" autocomplete="off"><button type="submit" aria-label="Suchen">⌕</button></form>
-      <div class="tsug" id="tsug"></div><div id="sres"></div>`;
+      <div class="tsug" id="tsug"></div><div id="sres"></div><div id="sdisc"></div>`;
     const inp = $(".msearch input", app), sug = $("#tsug", app), res = $("#sres", app);
     let timer = null, seq = 0;
     const run = async q => {
@@ -737,7 +737,8 @@ const pages = {
       sug.innerHTML = [...ta.titles.map(t => `<a class="sgch" href="/item/${t.id}">${t.type === "show" ? "📺" : "🎬"} ${esc(t.title)}${t.year ? ` <span class="muted">${t.year}</span>` : ""}</a>`),
         ...ta.people.map(p => p.id ? `<a class="sgch person" href="/person/${p.id}">👤 ${esc(p.name)}</a>` : `<a class="sgch person" href="/search?q=${encodeURIComponent(p.name)}">👤 ${esc(p.name)}</a>`)].join("");
       const groups = [["movie", "Filme"], ["show", "Serien"], ["episode", "Episoden"], ["artist", "Künstler"], ["album", "Alben"], ["track", "Titel"], ["video", "Videos"]].map(([t, label]) => section(label, items.filter(i => i.type === t), {play: t === "episode"})).join("");
-      res.innerHTML = `<div class="toolbar"><h1>Suche: ${esc(q)}</h1><span class="muted">${items.length} Treffer</span></div>` + (groups || "<div class='empty'><b>⌕</b>Keine Treffer.</div>");
+      res.innerHTML = `<div class="toolbar"><h1>Suche: ${esc(q)}</h1><span class="muted">${items.length} Treffer</span></div>` + (groups || "<div class='empty'><b>⌕</b>Keine Treffer in Laterna.</div>");
+      discoverInto($("#sdisc", app), q, () => my === seq);
     };
     inp.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(inp.value), 300); };
     addClearButton(inp, () => { clearTimeout(timer); run(""); });
@@ -751,6 +752,76 @@ const pages = {
     return window.SettingsPage(app);
   },
 };
+
+// Suche & Anfragen: Titel, die (noch) nicht in Laterna sind – TMDB/Lidarr, Status in Radarr/Sonarr/Lidarr und Seerr,
+// anfordern über Seerr oder direkt, Links zum Öffnen dort
+let discoverKind = "all";
+async function discoverInto(box, q, current) {
+  if (!box) return;
+  box.innerHTML = `<h2 class="dsch">Nicht in Laterna – anfordern</h2><p class="muted">Suche bei TMDB${"…"}</p>`;
+  let d;
+  try { d = await api(`/discover?q=${encodeURIComponent(q)}&kind=${discoverKind}`); }
+  catch (e) { if (current()) box.innerHTML = `<h2 class="dsch">Nicht in Laterna – anfordern</h2><p class="muted">${esc(e.message)}</p>`; return; }
+  if (!current()) return;
+  const tabs = [["all", "Alle"], ["movie", "Filme"], ["tv", "Serien"], ...(d.arr.music ? [["music", "Musik"]] : [])];
+  const kindName = {movie: "Film", tv: "Serie", music: "Künstler"};
+  const canRequest = it => !it.laterna_id && !(it.arr && it.arr.monitored) && !it.seerr && (d.mode !== "off" || LATERNA.user.is_admin || (d.seerr && it.kind !== "music")) && (d.arr[it.kind] || (d.seerr && it.kind !== "music"));
+  const card = (it, i) => {
+    const chips = [it.laterna_id ? `<a class="dchip ok" href="/item/${it.laterna_id}">In Laterna ›</a>` : "",
+      it.arr ? `<span class="dchip ${it.arr.have ? "ok" : ""}">${esc(it.arr.service)}: ${it.arr.have ? "Datei da" : it.arr.monitored ? "überwacht, wird gesucht" : "nicht überwacht"}</span>` : "",
+      it.seerr ? `<span class="dchip">Seerr: ${esc(it.seerr)}</span>` : "",
+      it.langs ? `<span class="dchip dlangs" title="Tonspuren der vorhandenen Datei">${langsLine(it.langs)}</span>` : ""].join("");
+    return `<div class="dcard"><div class="dposter">${it.poster ? `<img src="${esc(it.poster)}" alt="" loading="lazy">` : `<div class="ph">${it.kind === "music" ? "♫" : "🎬"}</div>`}</div>
+      <div class="dinfo"><div class="dt"><b>${esc(it.title)}</b>${it.year ? ` <span class="muted">${it.year}</span>` : ""} <span class="dkind">${kindName[it.kind]}</span></div>
+      ${it.subtitle ? `<div class="muted">${esc(it.subtitle)}</div>` : ""}<div class="dov">${esc(it.overview || "")}</div>
+      <div class="dchips">${chips}</div>
+      <div class="dact">${canRequest(it) ? `<button class="primary" data-dreq="${i}">${ICON.download || ""} Anfordern</button>` : ""}${it.links.map(l => `<a class="btnlike" href="${esc(l.url)}" target="_blank" rel="noopener">In ${esc(l.label)} öffnen ↗</a>`).join("")}</div></div></div>`;
+  };
+  box.innerHTML = `<h2 class="dsch">Nicht in Laterna – anfordern</h2><div class="segtabs dtabs">${tabs.map(([k, l]) => `<button class="${discoverKind === k ? "primary" : ""}" data-dkind="${k}">${l}</button>`).join("")}</div>
+    ${d.error ? `<p class="bad">${esc(d.error)}</p>` : ""}${d.items.length ? `<div class="dgrid">${d.items.map(card).join("")}</div>` : d.error ? "" : `<p class="muted">Nichts gefunden.</p>`}
+    ${!d.seerr && !d.arr.movie && !d.arr.tv ? `<p class="hint">Zum Anfordern ${LATERNA.user.is_admin ? `unter <a href="/settings#agenten" style="color:var(--accent)">Metadaten &amp; Dienste</a> Seerr, Radarr oder Sonarr eintragen` : "muss der Admin Seerr, Radarr oder Sonarr eintragen"}.</p>` : ""}`;
+  box.querySelectorAll("[data-dkind]").forEach(b => b.onclick = () => { discoverKind = b.dataset.dkind; discoverInto(box, q, current); });
+  box.querySelectorAll("[data-dreq]").forEach(b => b.onclick = () => requestDialog(d.items[+b.dataset.dreq], d, () => discoverInto(box, q, current)));
+}
+
+async function requestDialog(it, d, done) {
+  const admin = LATERNA.user.is_admin, svcName = {movie: "Radarr", tv: "Sonarr", music: "Lidarr"}[it.kind];
+  const ways = [...(d.seerr && it.kind !== "music" ? [["seerr", "Über Seerr", "Seerr kümmert sich um Freigabe und Benachrichtigung"]] : []),
+    ...(d.arr[it.kind] ? [["arr", `Direkt in ${svcName}`, admin || d.mode === "auto" ? "wird gleich angelegt und gesucht" : "der Admin gibt die Anfrage frei"]] : [])];
+  const m = modal(`<h2>Anfordern: ${esc(it.title)}${it.year ? ` (${it.year})` : ""}</h2>
+    ${ways.length > 1 ? ways.map(([k, l, h], i) => `<label class="chk"><input type="radio" name="rqway" value="${k}" ${i === 0 ? "checked" : ""}> <b>${l}</b> <span class="muted">– ${h}</span></label>`).join("") : `<p class="muted">${ways[0][1]} – ${ways[0][2]}</p>`}
+    <div id="rqopts"></div><p class="hint rqmsg"></p>
+    <div class="row" style="gap:.5em;margin-top:1em"><button class="primary" id="rqgo">Anfordern</button><button id="rqx">Abbrechen</button></div>`);
+  const way = () => (m.querySelector("[name=rqway]:checked") || {value: ways[0][0]}).value;
+  const optsBox = $("#rqopts", m);
+  let inst = [];
+  const drawOpts = async () => {
+    optsBox.innerHTML = "";
+    if (!admin || way() !== "arr") return;
+    optsBox.innerHTML = `<p class="muted">Lade Einstellungen aus ${svcName} …</p>`;
+    try { const o = await api(`/discover/options?kind=${it.kind}`); inst = o.instances; const df = o.defaults || {};
+      const sel = (id, label, list) => `<label>${label}</label><select id="${id}">${list}</select>`;
+      const cur = inst.find(x => x.id === df.service) || inst[0];
+      const fill = c => `${sel("rqprof", "Qualitätsprofil", (c.profiles || []).map(p => `<option value="${p.id}" ${String(p.id) === String(df.profile) ? "selected" : ""}>${esc(p.name)}</option>`).join(""))}
+        ${sel("rqroot", "Ordner", (c.roots || []).map(r => `<option ${r === df.root ? "selected" : ""}>${esc(r)}</option>`).join(""))}
+        ${c.metadata && c.metadata.length ? sel("rqmeta", "Metadatenprofil", c.metadata.map(p => `<option value="${p.id}" ${String(p.id) === String(df.metadata) ? "selected" : ""}>${esc(p.name)}</option>`).join("")) : ""}`;
+      optsBox.innerHTML = (inst.length > 1 ? sel("rqsvc", "Instanz", inst.map(x => `<option value="${esc(x.id)}" ${x === cur ? "selected" : ""}>${esc(x.name)}</option>`).join("")) : "") + `<div id="rqfill">${cur.error ? `<p class="bad">${esc(cur.error)}</p>` : fill(cur)}</div>`;
+      const s = $("#rqsvc", m); if (s) s.onchange = () => { const c = inst.find(x => x.id === s.value); $("#rqfill", m).innerHTML = c.error ? `<p class="bad">${esc(c.error)}</p>` : fill(c); };
+    } catch (e) { optsBox.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+  };
+  m.querySelectorAll("[name=rqway]").forEach(r => r.onchange = drawOpts);
+  drawOpts();
+  $("#rqx", m).onclick = () => m.remove();
+  $("#rqgo", m).onclick = async () => {
+    const b = $("#rqgo", m); b.disabled = true;
+    const v = id => { const e = $("#" + id, m); return e ? e.value : null; };
+    try {
+      const r = await api("/discover/request", {method: "POST", body: {kind: it.kind, key: String(it.tmdb_id || it.mbid), title: it.title, year: it.year, poster: it.poster, via: way(),
+        opts: admin ? {service: v("rqsvc") || (inst[0] || {}).id, profile: v("rqprof"), root: v("rqroot"), metadata: v("rqmeta")} : null}});
+      m.remove(); toast(r.message); if (done) done();
+    } catch (e) { $(".rqmsg", m).textContent = e.message; $(".rqmsg", m).className = "hint rqmsg bad"; b.disabled = false; }
+  };
+}
 
 function sessionsTable(sessions) {
   if (!sessions || !sessions.length) return "<p class='hint'>Keine aktiven Wiedergaben.</p>";

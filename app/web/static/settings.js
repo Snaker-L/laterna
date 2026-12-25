@@ -67,14 +67,15 @@
     {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", "hhadmin"], ["bildschirmschoner", "Bildschirmschoner", "lantern", "hhadmin"]]},
     {id: "apps", title: "Apps & Fernseher", items: [["geraete", "Alle Geräte", "devices"], ["desktop", "Desktop-App", "desktop"], ["mobile", "Handy & Tablet", "phone"], ["samsungtv", "Samsung TV", "tv"], ["androidtv", "Android TV & Fire TV", "tv"]]},
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
-    {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"]]},
+    {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"], ["anfragen", "Anfragen", "search"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"]]},
+      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["abspielcheck", "Abspiel-Check", "wrench"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
-    {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["email", "E-Mail", "mail"],
+    {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["sicherung", "Sicherung", "lock"], ["email", "E-Mail", "mail"],
       ["webhooks", "Webhooks", "hook"], ["fehlerbehebung", "Fehlerbehebung", "wrench"], ["konsole", "Konsole", "terminal"]]},
   ];
+  if (LATERNA.user && !LATERNA.user.is_admin) NAV[0].items.push(["anfragen", "Meine Anfragen", "search"]);  // Suche & Anfragen
   // household admins (not server admins) get their household's dashboard and devices inside "Haushalt"
   if (LATERNA.user && !LATERNA.user.is_admin && LATERNA.user.household_admin)
     NAV[1].items.push(["dashboard", "Dashboard & Statistik", "chart", "hhadmin"], ["allegeraete", "Geräte im Haushalt", "devices", "hhadmin"]);
@@ -228,7 +229,7 @@
   // ------------------------------------------------------------ Konto
   const SECTIONS = {};
   const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder", "dienste",
-    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres"]);
+    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres", "abspielcheck", "sicherung"]);
 
   SECTIONS.konto = async el => {
     const me = await api("/me/profile"), full = await api("/auth/me");
@@ -1237,6 +1238,71 @@
     timers.push(setInterval(() => render().catch(() => {}), 15000));
   };
 
+  // Abspiel-Check: Dateien, die sich nicht abspielen lassen (ISO, kaputt, abgebrochen) – schnell aus den Scan-Daten,
+  // gründlich im Hintergrund (Anfang und Ende jeder Datei anspielen)
+  SECTIONS.abspielcheck = async el => {
+    let filter = "all", timer = 0;
+    el.innerHTML = `<p class="hint">Findet Dateien, die sich nicht oder nicht richtig abspielen lassen: Disc-Abbilder (ISO), beschädigte und abgebrochene Downloads, Dateien ohne Bild oder Ton. Die schnelle Prüfung nutzt die Daten des letzten Scans. Die gründliche spielt jede Datei am Anfang und am Ende kurz an – das findet auch Dateien, die mitten im Film abbrechen, dauert bei großen Mediatheken aber Stunden (läuft im Hintergrund, schon geprüfte Dateien werden übersprungen, solange sie sich nicht ändern).</p><div id="pcbody"><div class="empty">Prüfe …</div></div>`;
+    const body = $("#pcbody", el);
+    const name = r => r.type === "episode" ? `<b>${esc(r.show_title || "")}</b> <span class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</span>` : `<b>${esc(r.title)}</b>`;
+    const render = async () => {
+      const d = await api("/playcheck");
+      if (!document.body.contains(body)) return;
+      const dp = d.deep, counts = {};
+      d.items.forEach(r => r.problems.forEach(p => counts[p.kind] = (counts[p.kind] || 0) + 1));
+      if (filter !== "all" && !counts[filter]) filter = "all";
+      const rows = filter === "all" ? d.items : d.items.filter(r => r.problems.some(p => p.kind === filter));
+      const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> <span class="hint">${esc(dp.current || "")}</span><div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
+        : `<div class="row" style="gap:.5em;flex-wrap:wrap;margin:.6em 0"><button class="primary" data-pcdeep="new">Gründlich prüfen${d.deep_checked ? " (nur neue/geänderte)" : ""}</button>${d.deep_checked ? `<button data-pcdeep="all">Alles noch einmal</button>` : ""}<span class="hint">${d.deep_checked} von ${d.total} Dateien gründlich geprüft${dp.finished_at ? ` · zuletzt ${new Date(dp.finished_at * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}` : ""}</span></div>`;
+      const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${d.items.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}</div>` : "";
+      body.innerHTML = `${run}${d.items.length ? `<p class="hint">${d.items.length} von ${d.total} Dateien mit Problemen</p>${chips}
+        <div class="tblwrap"><table class="tvtable offtable"><tr><th>Titel</th><th>Mediathek</th><th>Problem</th><th>Größe</th><th>Datei</th></tr>
+        ${rows.map(r => `<tr><td><a href="/item/${r.id}">${name(r)}</a></td><td>${esc(r.library)}</td><td>${r.problems.map(p => `<div><span class="bad" title="${esc(p.hint)}">${esc(p.label)}</span>${p.detail ? `<div class="hint offerr" title="${esc(p.detail)}">${esc(p.detail.length > 90 ? p.detail.slice(0, 89) + "…" : p.detail)}</div>` : ""}</div>`).join("")}</td>
+          <td>${fmtBytes(r.size)}</td><td><code class="pcpath" title="${esc(r.path)}">${esc(r.path.split("/").pop())}</code> <button data-pccopy="${esc(r.path)}" title="Vollständigen Pfad kopieren">Pfad</button></td></tr>`).join("")}</table></div>
+        <p class="hint">Fahre mit der Maus über ein Problem für den Hinweis, was zu tun ist. Ist eine Datei repariert oder ersetzt, erscheint sie nach dem nächsten Scan (bzw. der nächsten gründlichen Prüfung) nicht mehr.</p>`
+        : `<div class="empty"><b>✓</b>Keine Probleme gefunden${d.deep_checked < d.total ? " – für beschädigte Dateien mitten im Film „Gründlich prüfen“ starten." : "."}</div>`}`;
+      clearTimeout(timer);
+      if (dp.running) timer = setTimeout(() => render().catch(() => {}), 4000);
+    };
+    el.addEventListener("click", async e => {
+      const t = e.target.closest("[data-pcf],[data-pcdeep],[data-pcstop],[data-pccopy]"); if (!t) return;
+      if (t.dataset.pcf) { filter = t.dataset.pcf; render(); return; }
+      if (t.dataset.pccopy) { try { await navigator.clipboard.writeText(t.dataset.pccopy); toast("Pfad kopiert"); } catch (err) { prompt("Pfad:", t.dataset.pccopy); } return; }
+      t.disabled = true;
+      try {
+        if (t.dataset.pcstop) { await api("/playcheck/deep", {method: "DELETE"}); toast("Prüfung wird angehalten"); }
+        else { await api("/playcheck/deep", {method: "POST", body: {all: t.dataset.pcdeep === "all"}}); toast("Gründliche Prüfung gestartet – läuft im Hintergrund weiter"); }
+      } catch (err) { toast(err.message); }
+      render();
+    });
+    await render();
+  };
+
+  // Anfragen aus „Suche & Anfragen“: Admins geben frei / lehnen ab und stellen ein, wer direkt anfordern darf
+  SECTIONS.anfragen = async el => {
+    const d = await api("/requests"), kindName = {movie: "Film", tv: "Serie", music: "Künstler"};
+    const st = r => ({pending: "<span class='bad'>wartet auf Freigabe</span>", approved: "<span class='ok'>angefordert</span>", declined: "abgelehnt"})[r.status] || esc(r.status);
+    const modes = [["approve", "Anfragen zur Freigabe (der Admin entscheidet)"], ["auto", "Jeder darf direkt anfordern"], ["off", "Nur Admins dürfen anfordern"]];
+    el.innerHTML = `<p class="hint">Filme, Serien und Musik findest du über die normale Suche: unter den Treffern steht „Nicht in Laterna – anfordern“.${d.admin ? " Anfragen über Seerr verwaltet Seerr selbst." : ""}</p>
+      ${d.admin ? `<label>Anfragen der anderen Profile (direkt über Radarr/Sonarr/Lidarr)</label><select id="rqmode">${modes.map(([k, l]) => `<option value="${k}" ${d.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+      ${d.items.length ? `<table class="tvtable" style="margin-top:1em"><tr><th></th><th>Titel</th>${d.admin ? "<th>Von</th>" : ""}<th>Angefragt</th><th>Status</th><th></th></tr>
+      ${d.items.map(r => `<tr><td>${r.poster ? `<img src="${esc(r.poster)}" alt="" style="width:2.6em;border-radius:4px">` : ""}</td><td><b>${esc(r.title)}</b>${r.year ? ` <span class="muted">${r.year}</span>` : ""}<div class="hint">${kindName[r.kind] || ""}</div></td>
+        ${d.admin ? `<td>${esc(r.user)}</td>` : ""}<td>${fmtDate(r.created_at)}</td><td>${st(r)}${r.note ? `<div class="hint">${esc(r.note)}</div>` : ""}</td>
+        <td style="white-space:nowrap">${d.admin && r.status === "pending" ? `<button class="primary" data-rqok="${r.id}">Freigeben</button> <button data-rqno="${r.id}">Ablehnen</button> ` : ""}${r.status === "pending" || d.admin ? `<button class="danger" data-rqdel="${r.id}" title="Entfernen">✕</button>` : ""}</td></tr>`).join("")}</table>`
+      : `<div class="empty">Noch keine Anfragen.</div>`}`;
+    const m = $("#rqmode", el); if (m) m.onchange = async () => { await api("/requests/mode", {method: "PUT", body: {mode: m.value}}); toast("Gespeichert"); };
+    el.onclick = async e => {
+      const ok = e.target.closest("[data-rqok]"), no = e.target.closest("[data-rqno]"), del = e.target.closest("[data-rqdel]");
+      try {
+        if (ok) { ok.disabled = true; toast((await api(`/requests/${ok.dataset.rqok}/approve`, {method: "POST", body: {}})).message); }
+        else if (no) { const note = prompt("Begründung (optional):", ""); if (note === null) return; await api(`/requests/${no.dataset.rqno}/decline`, {method: "POST", body: {note}}); toast("Abgelehnt"); }
+        else if (del) { if (!confirm("Anfrage entfernen?")) return; await api(`/requests/${del.dataset.rqdel}`, {method: "DELETE"}); }
+        else return;
+      } catch (err) { toast(err.message); }
+      SECTIONS.anfragen(el);
+    };
+  };
+
   SECTIONS.probleme = async el => {
     const d = await api("/reports");
     el.innerHTML = d.reports.length ? `<table><tr><th>Titel</th><th>Problem</th><th>Beschreibung</th><th>Von</th><th>Datum</th><th>Status</th>${admin() ? "<th></th>" : ""}</tr>
@@ -1306,6 +1372,7 @@
     lidarr: "Künstlerfotos und -hintergründe, fehlende Alben/Titel (gelbes Dreieck)",
     whisparr: "Titel, Poster und Beschreibung für Inhalte, die TMDB nicht kennt – immer ab 18",
     listenarr: "Cover und Beschreibung von Hörbüchern (Mediatheken mit Hörbuch-Symbol)",
+    seerr: "Suche & Anfragen: zeigt, was schon angefragt oder verfügbar ist, und schickt Anfragen an Seerr",
   };
   SECTIONS.agenten = async el => {
     const st = await api("/settings");
@@ -1407,6 +1474,7 @@
           <div class="frow" style="flex:0 1 10em;margin:0"><label for="sv_type">Typ</label><select id="sv_type">${Object.entries(types).map(([k, t]) => `<option value="${k}" ${k === s.type ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
           <div class="frow" style="flex:1 1 10em;margin:0"><label for="sv_name">Name</label><input id="sv_name" value="${esc(s.name || "")}" placeholder="z. B. Sonarr Anime"></div>
           <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_url">Adresse</label><input id="sv_url" value="${esc(s.url || "")}" placeholder=""></div>
+          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_web">Adresse im Browser <span class="muted">(optional)</span></label><input id="sv_web" value="${esc(s.web_url || "")}" placeholder="nur wenn anders als die Adresse, z. B. https://sonarr.example.org"></div>
           <div class="frow" style="flex:2 1 14em;margin:0"><label for="sv_key">API-Key</label><input id="sv_key" class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="${s.key_set ? "gespeichert – leer lassen = unverändert" : "aus dem Dienst: Settings › General › API Key"}"></div>
         </div>
         <p class="hint sv_use" style="margin:.5em 0"></p>
@@ -1415,7 +1483,7 @@
       const typeSel = $("#sv_type", host), urlIn = $("#sv_url", host), use = $(".sv_use", host);
       const syncType = () => { const t = types[typeSel.value] || {}; urlIn.placeholder = `z. B. http://192.168.1.10:${t.port || ""}`; use.textContent = "Laterna nutzt: " + (SERVICE_USE[typeSel.value] || ""); };
       typeSel.onchange = syncType; syncType();
-      const body = () => ({id: isNew ? null : s.id, type: typeSel.value, name: $("#sv_name", host).value, url: urlIn.value, api_key: $("#sv_key", host).value});
+      const body = () => ({id: isNew ? null : s.id, type: typeSel.value, name: $("#sv_name", host).value, url: urlIn.value, web_url: $("#sv_web", host).value, api_key: $("#sv_key", host).value});
       $(".sv_cancel", host).onclick = () => { host.hidden = true; host.innerHTML = ""; if (cancel) cancel(); };
       $(".sv_test", host).onclick = async () => { const r = await runTest(body(), $(".sv_icon", host)); $(".sv_msg", host).textContent = r.ok ? "" : r.error; };
       $(".sv_save", host).onclick = async () => {
@@ -2303,9 +2371,6 @@
     form(el, [
       {k: "maint_start", type: "select", label: "Startzeit für Wartungsmaßnahmen", options: hours, hint: "Uhrzeit, zu der die automatische Wartung startet (einmal täglich)."},
       {k: "maint_end", type: "select", label: "Uhrzeit, zu der laufende Wartungsmaßnahmen unterbrochen werden", options: hours},
-      {k: "backup_db", type: "check", label: "Alle 3 Tage Sicherungskopie der Datenbank erstellen"},
-      {k: "backup_dir", label: "Sicherungsverzeichnis", hint: "Verzeichnis im Container, in dem die Sicherheitskopien der Datenbank gespeichert werden."},
-      {k: "backup_keep", type: "number", label: "Anzahl aufbewahrter Sicherungen"},
       {k: "optimize_db_weekly", type: "check", label: "Datenbank wöchentlich optimieren"},
       {k: "clean_packages_weekly", type: "check", label: "Alte Pakete wöchentlich entfernen", hint: "Poster und Standbilder von Einträgen, die es nicht mehr gibt."},
       {k: "clean_cache_weekly", type: "check", label: "Alte Cache-Dateien wöchentlich entfernen"},
@@ -2320,8 +2385,178 @@
     ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));
     el.insertAdjacentHTML("beforeend", `<hr><h3 class="fhead">Letzte Ausführung</h3><table>${Object.entries(m.tasks).map(([k, l]) => `<tr><td>${esc(l)}</td><td>${m.last[k] ? fmtDate(m.last[k]) : "<span class='muted'>noch nie</span>"}</td></tr>`).join("")}</table>
       <p><button id="runnow" ${m.running ? "disabled" : ""}>${m.running ? "Wartung läuft…" : "Wartung jetzt ausführen"}</button></p>
-      ${m.backups.length ? `<h3 class="fhead">Sicherungen</h3><table>${m.backups.map(b => `<tr><td><code>${esc(b.name)}</code></td><td>${fmtBytes(b.size)}</td><td>${fmtDate(b.mtime)}</td></tr>`).join("")}</table>` : ""}`);
+      <p class="hint">Sicherungen (was, wohin, wie oft, mit Passwort) stellst du unter <a href="#sicherung" style="color:var(--accent)">System › Sicherung</a> ein.</p>`);
     $("#runnow", el).onclick = async () => { await api("/maintenance/run", {method: "POST"}); toast("Wartung gestartet"); setTimeout(() => SECTIONS.aufgaben(el.parentElement ? el : el), 1500); };
+  };
+
+  // System › Sicherung: was, wohin (Ordner/NAS, OneDrive/Google Drive/Dropbox, WebDAV, S3, rclone), wann, mit Passwort; sichern,
+  // herunterladen und wiederherstellen (Ablauf in restore.js, auch für die Ersteinrichtung)
+  const loadRestore = () => window.LaternaRestore ? Promise.resolve() : new Promise((ok, fail) => { const sc = document.createElement("script"); sc.src = "/static/restore.js?v=" + (LATERNA.version || ""); sc.onload = ok; sc.onerror = () => fail(new Error("restore.js nicht ladbar")); document.head.appendChild(sc); });
+  const TARGET_FIELDS = {
+    folder: [["path", "Ordner", "z. B. /mnt/shares/nas/Sicherungen", "text", "Ordner auf dem Server oder einer eingebundenen NAS-Freigabe – über „Durchsuchen…“ auswählen oder dort eine NAS neu einbinden."]],
+    webdav: [["url", "WebDAV-Adresse", "https://cloud.example.org/remote.php/dav/files/NAME/Laterna", "text", "Nextcloud/ownCloud: Einstellungen › WebDAV; Synology: WebDAV-Server; die meisten Cloud-Speicher bieten WebDAV."], ["user", "Benutzer", "", "text"], ["password", "Passwort / App-Passwort", "", "password"]],
+    s3: [["endpoint", "Endpunkt", "https://s3.eu-central-1.amazonaws.com", "text", "AWS: https://s3.<region>.amazonaws.com · Backblaze B2: https://s3.<region>.backblazeb2.com · MinIO: Adresse des Servers"], ["region", "Region", "eu-central-1", "text"], ["bucket", "Bucket", "", "text"], ["prefix", "Ordner im Bucket (optional)", "laterna", "text"], ["access_key", "Access Key", "", "text"], ["secret_key", "Secret Key", "", "password"]],
+    cloud: [["client_id", "App-Kennung (Client-ID)", "", "text"], ["client_secret", "App-Geheimnis (nur Google Drive)", "", "password"]],
+    rclone: [["remote", "Ziel", "mega:Laterna", "text", "Name des Eintrags aus der Konfiguration, Doppelpunkt, Ordner."], ["rclone_conf", "rclone-Konfiguration", "[mega]\ntype = mega\nuser = …\npass = …", "textarea", ""]],
+  };
+  const TARGET_OPTS = [["folder", "Ordner / NAS"], ["cloud:onedrive", "OneDrive"], ["cloud:gdrive", "Google Drive"], ["cloud:dropbox", "Dropbox"],
+    ["webdav", "WebDAV (Nextcloud, pCloud, Koofr, MagentaCLOUD, GMX, WEB.DE, Synology …)"], ["s3", "S3 (Amazon, Backblaze B2, Wasabi, Cloudflare R2, Hetzner, MinIO …)"],
+    ["rclone", "Andere Anbieter (mit rclone)"]];
+  SECTIONS.sicherung = async el => {
+    let d = await api("/backup"), timer = 0;
+    const t = d.target, when = ts => ts ? new Date(ts * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"}) : "–";
+    let login = null;  // eben abgeschlossene Cloud-Anmeldung {provider, flow, account}
+    const selOf = x => x.type === "cloud" ? "cloud:" + x.provider : x.type;
+    const fieldsHtml = (type, sel) => TARGET_FIELDS[type].filter(([k]) => k !== "client_secret" || sel === "cloud:gdrive").map(([k, l, ph, kind, hint]) => {
+      const v = selOf(t) === sel ? (t[k] || "") : "", set = selOf(t) === sel && t[k + "_set"];
+      const inp = kind === "textarea" ? `<textarea id="bt_${k}" rows="6" placeholder="${esc(set ? "(gespeichert – leer lassen, um sie zu behalten)" : ph)}" style="width:100%;font-family:monospace">${esc(v)}</textarea>`
+        : `<input id="bt_${k}" type="${kind}" value="${esc(v)}" placeholder="${esc(set ? "(gespeichert – leer lassen, um es zu behalten)" : ph)}" autocomplete="off" style="flex:1;min-width:16em">`;
+      return `<label>${l}</label><div class="row" style="gap:.5em">${inp}${k === "path" ? `<button type="button" id="btbrowse">Durchsuchen…</button>` : ""}</div>${hint ? `<p class="hint">${hint}</p>` : ""}`;
+    }).join("");
+    const targetHtml = sel => {
+      const type = sel.split(":")[0], R = window.LaternaRestore || {};
+      if (type === "cloud") {
+        const prov = sel.split(":")[1], info = d.cloud[prov], mine = selOf(t) === sel;
+        const logged = login && login.provider === prov ? login : (mine && t.token_set ? {account: t.account} : null);
+        return `<div class="bkcloud"><p>${logged ? `<span class="ok">✓ Angemeldet${logged.account ? " als " + esc(logged.account) : ""}</span>` : "Noch nicht angemeldet."} Sicherungen landen im ${esc(info.where)}.</p>
+          <button type="button" class="${logged ? "" : "primary"}" id="btlogin">${logged ? "Neu anmelden" : "Bei " + esc(info.label) + " anmelden"}</button> <span id="btloginmsg" class="hint"></span></div>
+          <details class="bkapp" ${info.builtin || (mine && t.client_id) ? "" : "open"}><summary>Eigene App ${info.builtin ? "(optional)" : "(nötig)"}</summary>
+          <p class="hint">${info.builtin ? "Nur nötig, wenn du statt der App von Laterna eine eigene verwenden willst." : `In diesem Laterna ist für ${esc(info.label)} noch keine App-Kennung eingebaut.`} Eine eigene App legst du einmalig beim Anbieter an (<a href="${esc(info.app_help)}" target="_blank" rel="noopener" style="color:var(--accent)">Anleitung ↗</a>) und trägst ihre Kennung hier ein.</p>
+          ${fieldsHtml("cloud", sel)}</details>`;
+      }
+      const pre = (R.PRESETS || {})[type];
+      return (pre ? `<label>Anbieter</label><select id="btpreset">${pre.map(([k, l]) => `<option value="${k}" ${t.type === type && (t.preset || "") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><p class="hint" id="btprehint"></p>` : "")
+        + fieldsHtml(type, sel) + (type === "rclone" ? `<p class="hint">${R.RCLONE_HELP || ""}</p>` : "");
+    };
+    const parts = Object.entries(d.parts_info);
+    el.innerHTML = `<p class="hint">Eine Sicherung enthält alles, was du zum Weitermachen brauchst – für den Umzug auf ein anderes System oder nach einem Totalausfall. Wiederherstellen geht hier oder gleich bei der Ersteinrichtung eines neuen Laterna („Aus einer Sicherung wiederherstellen“).</p>
+      <div id="bkstatus"></div>
+      <h3 class="fhead">Was wird gesichert?</h3>
+      <div class="bkparts">${parts.map(([k, p]) => `<label class="chk bkpart"><input type="checkbox" data-part="${k}" ${d.parts.includes(k) ? "checked" : ""}> <b>${esc(p.label)}</b> <span class="hint">${d.sizes[k] ? "ca. " + fmtBytes(d.sizes[k]) : ""}</span><div class="hint">${esc(p.hint)}</div></label>`).join("")}</div>
+      <h3 class="fhead">Wohin?</h3>
+      <label>Ziel</label><select id="bttype">${TARGET_OPTS.map(([v, l]) => `<option value="${v}" ${v === "rclone" && !d.rclone ? "disabled" : ""}>${esc(l)}${v === "rclone" && !d.rclone ? " – kommt mit dem nächsten Update des Laterna-Containers" : ""}</option>`).join("")}</select>
+      <div id="btfields"></div>
+      <div class="row" style="gap:.5em;align-items:center;margin:.6em 0"><button id="bttest">Verbindung testen</button><span id="bttestmsg" class="hint"></span></div>
+      <h3 class="fhead">Passwort</h3>
+      <p class="hint">${d.password_set ? "<span class='ok'>Sicherungen werden mit Passwort verschlüsselt (AES-256).</span>" : "Ohne Passwort kann jeder, der die Datei hat, sie öffnen – sie enthält Benutzer, Einstellungen und (mit „Zugangsdaten“) auch die Passwörter deiner NAS."} Das Passwort gut aufheben: ohne es lässt sich eine verschlüsselte Sicherung nicht wiederherstellen.</p>
+      <div class="row" style="gap:.5em;flex-wrap:wrap"><input type="password" id="bkpw1" placeholder="${d.password_set ? "Neues Passwort (leer = behalten)" : "Passwort (mind. 8 Zeichen)"}" autocomplete="new-password"><input type="password" id="bkpw2" placeholder="Passwort wiederholen" autocomplete="new-password">${d.password_set ? `<label class="chk"><input type="checkbox" id="bkpwoff"> Passwort entfernen</label>` : ""}</div>
+      <h3 class="fhead">Automatisch</h3>
+      <label class="chk"><input type="checkbox" id="bkauto" ${d.auto ? "checked" : ""}> Automatisch sichern</label>
+      <div class="row" style="gap:.5em;align-items:center;flex-wrap:wrap;margin-top:.4em"><span>Wann:</span><select id="bkwhen"><option value="">Während der nächtlichen Wartung (empfohlen)</option><option value="fixed" ${d.at ? "selected" : ""}>Zu einer festen Uhrzeit</option></select><input type="time" id="bkat" value="${esc(d.at || "03:00")}" style="width:7em;${d.at ? "" : "display:none"}"></div>
+      <p class="hint" id="bkwhenhint">Empfohlen ist die nächtliche Wartung (Zeitfenster unter <a href="#aufgaben" style="color:var(--accent)">Geplante Aufgaben</a>): Dann schaut kaum jemand, und Laterna erledigt die Sicherung vor dem Aufräumen und Neu-Einlesen.</p>
+      <div class="row" style="gap:.5em;align-items:center;flex-wrap:wrap;margin-top:.4em"><span>alle</span><select id="bkevery">${[1, 2, 3, 7, 14, 30].map(n => `<option value="${n}" ${d.every_days === n ? "selected" : ""}>${n === 1 ? "Tage (täglich)" : n + " Tage"}</option>`).join("")}</select><span>· die letzten</span><input type="number" id="bkkeep" min="1" max="100" value="${d.keep}" style="width:5em"><span>Sicherungen behalten</span></div>
+      <div class="row" style="gap:.5em;margin-top:1.2em"><button class="primary" id="bksave">Speichern</button></div>
+      <hr><h3 class="fhead">Sichern &amp; Wiederherstellen</h3>
+      <div class="row" style="gap:.5em;flex-wrap:wrap"><button class="primary" id="bkrun">Jetzt sichern</button><button id="bkdl">Sicherung herunterladen…</button><label class="btnlike">Sicherungsdatei hochladen und wiederherstellen…<input type="file" id="bkup" accept=".laterna,.zip,application/octet-stream" hidden></label></div>
+      <div id="bklist" style="margin-top:1em"></div>`;
+    $("#bttype", el).value = selOf(t);
+    $("#bkwhen", el).onchange = () => { $("#bkat", el).style.display = $("#bkwhen", el).value ? "" : "none"; };
+    const fieldsEl = $("#btfields", el);
+    await loadRestore().catch(() => {});
+    const curTarget = () => {
+      const sel = $("#bttype", el).value, [type, provider] = sel.split(":"), o = {type};
+      TARGET_FIELDS[type].forEach(([k]) => { const i = $("#bt_" + k, el); o[k] = i ? i.value.trim() : ""; });
+      if (provider) { o.provider = provider; if (login && login.provider === provider) o.login = login.flow; }
+      const p = $("#btpreset", el); if (p) o.preset = p.value;
+      return o;
+    };
+    const showFields = () => {
+      const sel = $("#bttype", el).value;
+      fieldsEl.innerHTML = targetHtml(sel);
+      const b = $("#btbrowse", el); if (b) b.onclick = () => browseDialog($("#bt_path", el), {title: "Ordner für Sicherungen wählen"});
+      const pre = $("#btpreset", el);
+      if (pre) {
+        const list = LaternaRestore.PRESETS[sel], hint = () => { const x = list.find(p => p[0] === pre.value); $("#btprehint", el).textContent = x && x[3] ? x[3] + (/[A-Z]{3,}/.test(x[2]) ? " Groß geschriebene Teile der Adresse ersetzen." : "") : ""; };
+        pre.onchange = () => {
+          const x = list.find(p => p[0] === pre.value); hint(); if (!x || !x[2]) return;
+          const [addr, region] = x[2].split("|");
+          if (sel === "webdav") $("#bt_url", el).value = addr; else { $("#bt_endpoint", el).value = addr; $("#bt_region", el).value = region || ""; }
+        };
+        hint();
+      }
+      const lb = $("#btlogin", el);
+      if (lb) lb.onclick = async () => {
+        const provider = sel.split(":")[1], c = curTarget();
+        try {
+          const r = await LaternaRestore.cloudLogin(provider, {client_id: c.client_id, client_secret: c.client_secret});
+          login = {provider, flow: r.flow, account: r.account};
+          await api("/backup", {method: "PUT", body: {target: curTarget()}});
+          toast(`Bei ${d.cloud[provider].label} angemeldet${r.account ? " als " + r.account : ""} – gespeichert`);
+          SECTIONS.sicherung(el);
+        } catch (e) { if (e.message !== "Anmeldung abgebrochen") toast(e.message); }
+      };
+    };
+    showFields();
+    $("#bttype", el).onchange = showFields;
+    const curParts = () => [...el.querySelectorAll("[data-part]:checked")].map(c => c.dataset.part);
+    el.querySelectorAll("[data-part=library]").forEach(c => c.onchange = () => { if (c.checked) $("[data-part=settings]", el).checked = true; });
+    el.querySelectorAll("[data-part=settings]").forEach(c => c.onchange = () => { if (!c.checked) $("[data-part=library]", el).checked = false; });
+    $("#bttest", el).onclick = async () => { const m = $("#bttestmsg", el); m.textContent = "Wird geprüft …"; m.className = "hint";
+      try { const r = await api("/backup/test", {method: "POST", body: {target: curTarget()}}); m.textContent = r.message; m.className = "hint " + (r.ok ? "ok" : "bad"); } catch (e) { m.textContent = e.message; m.className = "hint bad"; } };
+    $("#bksave", el).onclick = async () => {
+      const p1 = $("#bkpw1", el).value, p2 = $("#bkpw2", el).value, off = $("#bkpwoff", el) && $("#bkpwoff", el).checked;
+      if (p1 !== p2) { toast("Die Passwörter stimmen nicht überein"); return; }
+      const body = {parts: curParts(), target: curTarget(), auto: $("#bkauto", el).checked, every_days: +$("#bkevery", el).value, keep: +$("#bkkeep", el).value,
+        at: $("#bkwhen", el).value ? ($("#bkat", el).value || "03:00") : ""};
+      if (off) body.new_password = ""; else if (p1) body.new_password = p1;
+      try { await api("/backup", {method: "PUT", body}); toast("Sicherung gespeichert"); SECTIONS.sicherung(el); } catch (e) { toast(e.message); }
+    };
+    const status = async () => {
+      const s = await api("/backup/status").catch(() => null); if (!s || !document.body.contains(el)) return;
+      const last = s.last || {};
+      $("#bkstatus", el).innerHTML = s.running ? `<div class="offmove"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"} … ${esc(s.step || "")}${s.total ? " · " + Math.round(s.done / s.total * 100) + " %" : ""}</span></div>`
+        : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
+      el.querySelectorAll("#bkrun,#bkdl").forEach(b => b.disabled = s.running);
+      clearTimeout(timer);
+      if (s.running) timer = setTimeout(status, 2000);
+      return s;
+    };
+    const list = async () => {
+      const box = $("#bklist", el); box.innerHTML = `<p class="hint">Sicherungen im Ziel werden geladen …</p>`;
+      try {
+        const r = await api("/backup/list", {method: "POST", body: {}});
+        box.innerHTML = r.items.length ? `<table class="tvtable"><tr><th>Sicherung</th><th>Erstellt</th><th>Größe</th><th></th></tr>${r.items.map(x => `<tr><td><code>${esc(x.name)}</code></td><td>${when(x.mtime)}</td><td>${fmtBytes(x.size)}</td><td style="white-space:nowrap"><button data-bkrestore="${esc(x.name)}">Wiederherstellen</button> <button class="danger" data-bkdel="${esc(x.name)}">Löschen</button></td></tr>`).join("")}</table>` : `<p class="hint">Im Ziel liegt noch keine Sicherung.</p>`;
+      } catch (e) { box.innerHTML = `<p class="hint bad">${esc(e.message)}</p>`; }
+    };
+    const waitJob = async () => { for (;;) { await new Promise(r => setTimeout(r, 1500)); const s = await status(); if (!s || !s.running) return s; } };
+    $("#bkrun", el).onclick = async () => {
+      try { await api("/backup/run", {method: "POST"}); status(); const s = await waitJob(); if (s && s.error) toast(s.error); else { toast("Sicherung erstellt"); list(); } } catch (e) { toast(e.message); }
+    };
+    $("#bkdl", el).onclick = async () => {
+      const parts = curParts(); if (!parts.length) { toast("Bitte mindestens einen Teil auswählen"); return; }
+      const m = modal(`<h2>Sicherung herunterladen</h2><p class="muted">${parts.map(k => esc(d.parts_info[k].label)).join(", ")}</p>
+        <label class="chk"><input type="radio" name="dlpw" value="saved" ${d.password_set ? "checked" : "disabled"}> Mit dem gespeicherten Passwort verschlüsseln${d.password_set ? "" : " (keins gespeichert)"}</label>
+        <label class="chk"><input type="radio" name="dlpw" value="new" ${d.password_set ? "" : "checked"}> Mit diesem Passwort: <input type="password" id="dlpw" autocomplete="new-password" placeholder="mind. 8 Zeichen"></label>
+        <label class="chk"><input type="radio" name="dlpw" value="none"> Ohne Passwort</label>
+        <div class="row" style="gap:.5em;margin-top:1em"><button class="primary" id="dlgo">Erstellen &amp; herunterladen</button><button id="dlx">Abbrechen</button></div>`);
+      $("#dlx", m).onclick = () => m.remove();
+      $("#dlgo", m).onclick = async () => {
+        const mode = m.querySelector("[name=dlpw]:checked").value, pw = $("#dlpw", m).value;
+        if (mode === "new" && pw.length < 8) { toast("Das Passwort muss mindestens 8 Zeichen haben"); return; }
+        m.remove();
+        try {
+          await api("/backup/download", {method: "POST", body: {parts, password: mode === "new" ? pw : "", use_saved_password: mode === "saved"}});
+          status(); const s = await waitJob();
+          if (s.error) { toast(s.error); return; }
+          const f = JSON.parse(s.result || "{}").file;
+          if (f) { const a = document.createElement("a"); a.href = "/api/backup/fetch/" + encodeURIComponent(f); a.download = f; document.body.appendChild(a); a.click(); a.remove(); }
+        } catch (e) { toast(e.message); }
+      };
+    };
+    $("#bkup", el).onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      await loadRestore();
+      const st = $("#bkstatus", el);
+      try { await LaternaRestore.fromFile(f, p => { st.innerHTML = `<div class="offmove"><span class="ok">Wird hochgeladen … ${Math.round(p * 100)} %</span></div>`; }); }
+      catch (err) { toast(err.message); }
+      status();
+    };
+    el.addEventListener("click", async e => {
+      const r = e.target.closest("[data-bkrestore]"), x = e.target.closest("[data-bkdel]");
+      if (r) { await loadRestore(); LaternaRestore.fromTarget(r.dataset.bkrestore); }
+      if (x) { if (!confirm(`${x.dataset.bkdel} im Ziel löschen?`)) return; try { await api("/backup/file/" + encodeURIComponent(x.dataset.bkdel), {method: "DELETE"}); list(); } catch (err) { toast(err.message); } }
+    });
+    status(); list();
   };
 
   SECTIONS.extras = async el => {

@@ -138,6 +138,27 @@ CREATE TABLE IF NOT EXISTS reports (
     status TEXT NOT NULL DEFAULT 'open',
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    ext_id TEXT NOT NULL,
+    title TEXT,
+    year INTEGER,
+    poster TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    note TEXT,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decided_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS playcheck (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    problem TEXT,
+    size INTEGER,
+    mtime INTEGER,
+    checked_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS plays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,

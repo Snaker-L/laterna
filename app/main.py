@@ -22,6 +22,8 @@ from .api.tizen import router as tizen_router
 from .api.desktop import router as desktop_router
 from .api.jellyfin import router as jellyfin_router
 from .api.offline import router as offline_router
+from .api.backup import router as backup_router
+from .api.discover import router as discover_router
 
 logging.basicConfig(level=getattr(logging, config.LOG_LEVEL.upper(), logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -50,6 +52,11 @@ def _scheduler() -> None:
             maintenance.tick()
         except Exception:  # noqa: BLE001
             log.exception("Wartung")
+        try:
+            from . import backup
+            backup.tick()
+        except Exception:  # noqa: BLE001
+            log.exception("Sicherung")
         try:
             hours = serverconf.get("scan_interval_hours")
             if serverconf.get("scan_periodic") and hours > 0 and time.time() - last_scan > hours * 3600:
@@ -113,6 +120,9 @@ async def lifespan(app: FastAPI):
     optimize.start_worker()
     from . import dlna
     threading.Thread(target=dlna.start, daemon=True, name="laterna-dlna-start").start()
+    if db.get_setting("restore_rescan") == "1":  # aus einer Sicherung ohne Mediathek-Inhalte: einmal alles einlesen
+        db.set_setting("restore_rescan", "0")
+        threading.Thread(target=scanner.scan_all, daemon=True, name="laterna-restore-scan").start()
     yield
     try:
         from . import dlna
@@ -133,6 +143,8 @@ app.include_router(dlna_router)
 app.include_router(tizen_router)
 app.include_router(desktop_router)
 app.include_router(offline_router)
+app.include_router(backup_router)
+app.include_router(discover_router)
 app.include_router(jellyfin_router)  # Jellyfin-compatible subset for Seerr
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 

@@ -1294,3 +1294,26 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 /* a newer Laterna on GitHub (side bar, admins) */
 #infolink .updbadge { margin-left: .4em; padding: 0 .45em; border-radius: 1em; background: #f2b134; color: #111; font-size: .78em; font-weight: 600; }
 .offeps{max-height:16em;overflow:auto;border:1px solid #ffffff1a;border-radius:8px;padding:.3em .6em}.offeps .frow-check{margin:.25em 0}  /* Offline-Dialog: einzelne Folgen */
+/* Sicherung: Teile zum Ankreuzen, Wiederherstellen (Einrichtung und Einstellungen) */
+.bkparts{display:grid;gap:.5em;margin:.4em 0 1em}.bkpart{display:block;padding:.5em .7em;border:1px solid #ffffff14;border-radius:8px;background:#ffffff06}.bkpart .hint{margin:.15em 0 0 1.7em}
+.rstparts{display:grid;gap:.4em;margin:.6em 0}.rstmodal .box{max-width:34em}
+.rstsetup{margin-top:1.6em;border-top:1px solid #ffffff1c;padding-top:1em}.rstsetup summary{cursor:pointer;color:var(--muted)}.rstsetup summary b{color:var(--fg)}
+.rstsetup label{display:block;margin-top:.6em}.rstsetup input,.rstsetup select{width:100%}.rstbtn{display:block;text-align:center;margin-top:.8em;cursor:pointer}
+.rstpick{display:block;width:100%;text-align:left;margin-top:.4em;background:#ffffff0d;border:1px solid #ffffff1c;color:var(--fg);border-radius:8px;padding:.6em .8em;cursor:pointer}
+/* Suche & Anfragen: Titel, die nicht in Laterna sind */
+.dsch{margin-top:2em}.dtabs{margin:.4em 0 1em}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,30em),1fr));gap:1em}
+.dcard{display:flex;gap:.9em;padding:.7em;border:1px solid #ffffff14;border-radius:10px;background:#ffffff06}
+.dposter{flex:0 0 6.5em}.dposter img,.dposter .ph{width:6.5em;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:#ffffff10;display:flex;align-items:center;justify-content:center;font-size:1.8em}
+.dinfo{flex:1;min-width:0;display:flex;flex-direction:column;gap:.35em}.dkind{font-size:.75rem;color:var(--muted);border:1px solid #ffffff24;border-radius:10px;padding:0 .5em;margin-left:.3em}
+.dov{font-size:.85rem;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dchips{display:flex;flex-wrap:wrap;gap:.35em}.dchip{font-size:.78rem;padding:.15em .6em;border-radius:12px;background:#ffffff12;color:var(--fg);text-decoration:none}.dchip.ok{background:#2ecc7126;color:#7be0a5}
+.dact{display:flex;flex-wrap:wrap;gap:.4em;margin-top:auto}.dact .btnlike,.dact button{font-size:.85rem}
+/* Sicherung: Cloud-Anmeldung */
+.bkcloud{margin:.6em 0}
+.bkapp{margin:.6em 0}
+.bkapp summary{cursor:pointer;color:var(--muted)}
+.clcode{font:600 2em/1.2 ui-monospace,Consolas,monospace;letter-spacing:.15em;text-align:center;padding:.4em;margin:.4em 0;border:1px dashed var(--border,#555);border-radius:8px;user-select:all}
+.dchip.dlangs{display:inline-flex;gap:.5em;align-items:center}
+.dchip.dlangs .lang{display:inline-flex;gap:.25em;align-items:center}
+.dchip.dlangs svg{width:1.2em;height:auto;border-radius:2px}

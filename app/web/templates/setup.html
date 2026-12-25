@@ -17,6 +17,68 @@
     {% include "partials/pwrules.html" %}
     <button type="submit" class="abtn" id="signupbtn" disabled>Konto erstellen</button>
   </form>
+  <details class="rstsetup">
+    <summary>Umzug oder Neuinstallation? <b>Aus einer Sicherung wiederherstellen</b></summary>
+    <p class="asub">Holt Einstellungen, Benutzer, Mediatheken und Gesehen-Status aus einer Laterna-Sicherung zurück – du musst nicht bei null anfangen.</p>
+    <label class="abtn rstbtn">Sicherungsdatei auswählen…<input type="file" id="rstfile" accept=".laterna,.zip,application/octet-stream" hidden></label>
+    <p class="asub" id="rstprog"></p>
+    <p class="asub" style="margin-top:1em">Oder aus einem Ordner bzw. einer Cloud holen:</p>
+    <select id="rsttype" style="width:100%"><option value="folder">Ordner im Container (z. B. eingebundene Platte)</option><option value="cloud:onedrive">OneDrive</option><option value="cloud:gdrive">Google Drive</option><option value="cloud:dropbox">Dropbox</option><option value="webdav">WebDAV (Nextcloud, pCloud, Koofr, MagentaCLOUD, GMX, WEB.DE …)</option><option value="s3">S3 (Amazon, Backblaze B2, Wasabi, Cloudflare R2 …)</option><option value="rclone">Andere Anbieter (mit rclone)</option></select>
+    <div id="rstfields"></div>
+    <button type="button" class="abtn" id="rstsearch" style="margin-top:.6em">Sicherungen suchen</button>
+    <div id="rstlist"></div>
+  </details>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/auth.js?v={{ version }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/auth.js?v={{ version }}"></script><script src="/static/restore.js?v={{ version }}"></script>
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"})[c]);
+  const F = {
+    folder: [["path", "Ordner", "/backups"]],
+    webdav: [["url", "WebDAV-Adresse", "https://…/Laterna"], ["user", "Benutzer", ""], ["password", "Passwort", "", "password"]],
+    s3: [["endpoint", "Endpunkt", "https://s3.eu-central-1.amazonaws.com"], ["region", "Region", "eu-central-1"], ["bucket", "Bucket", ""], ["prefix", "Ordner im Bucket", ""], ["access_key", "Access Key", ""], ["secret_key", "Secret Key", "", "password"]],
+    cloud: [["client_id", "Eigene App-Kennung (nur falls nötig)", ""], ["client_secret", "App-Geheimnis (nur Google Drive)", "", "password"]],
+    rclone: [["remote", "Ziel", "mega:Laterna"], ["rclone_conf", "rclone-Konfiguration", "[mega]\ntype = mega\n…", "textarea"]],
+  };
+  let login = null, cloudInfo = {};
+  fetch("/api/backup/cloud").then(r => r.json()).then(d => { cloudInfo = d.providers || {}; show(); }).catch(() => {});
+  const show = () => {
+    const sel = $("#rsttype").value, [type, prov] = sel.split(":"), info = cloudInfo[prov] || {};
+    const pre = LaternaRestore.PRESETS[type];
+    $("#rstfields").innerHTML = (prov ? `<p class="asub" id="rstlogged">${login && login.provider === prov ? "✓ Angemeldet" + (login.account ? " als " + esc(login.account) : "") : ""}</p><button type="button" class="abtn" id="rstlogin">Bei ${esc(info.label || prov)} anmelden</button>` : "")
+      + (pre ? `<label for="rf_preset">Anbieter</label><select id="rf_preset" style="width:100%">${pre.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>` : "")
+      + F[type].filter(([k]) => !prov || info.builtin === false || false).filter(([k]) => k !== "client_secret" || prov === "gdrive").map(([k, l, ph, t]) => `<label for="rf_${k}">${l}</label>` +
+      (t === "textarea" ? `<textarea id="rf_${k}" rows="5" placeholder="${esc(ph)}" style="width:100%;font-family:monospace"></textarea>` : `<input id="rf_${k}" type="${t || "text"}" placeholder="${esc(ph)}" autocomplete="off">`)).join("")
+      + (type === "rclone" ? `<p class="asub">${LaternaRestore.RCLONE_HELP}</p>` : "");
+    const p = $("#rf_preset");
+    if (p) p.onchange = () => { const x = pre.find(q => q[0] === p.value); if (!x || !x[2]) return; const [a, reg] = x[2].split("|");
+      if (type === "webdav") $("#rf_url").value = a; else { $("#rf_endpoint").value = a; $("#rf_region").value = reg || ""; } };
+    const lb = $("#rstlogin");
+    if (lb) lb.onclick = async () => {
+      const c = tgt();
+      try { const r = await LaternaRestore.cloudLogin(prov, {client_id: c.client_id, client_secret: c.client_secret}); login = {provider: prov, flow: r.flow, account: r.account};
+        $("#rstlogged").textContent = "✓ Angemeldet" + (r.account ? " als " + r.account : ""); $("#rstsearch").click(); }
+      catch (e) { if (e.message !== "Anmeldung abgebrochen") $("#rstlogged").textContent = e.message; }
+    };
+  };
+  const tgt = () => { const [type, prov] = $("#rsttype").value.split(":"), o = {type};
+    F[type].forEach(([k]) => { const i = $("#rf_" + k); o[k] = i ? i.value.trim() : ""; });
+    if (prov) { o.provider = prov; if (login && login.provider === prov) o.login = login.flow; }
+    return o; };
+  $("#rsttype").onchange = show; show();
+  $("#rstfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    LaternaRestore.fromFile(f, p => { $("#rstprog").textContent = `Wird hochgeladen … ${Math.round(p * 100)} %`; })
+      .then(() => { $("#rstprog").textContent = ""; }).catch(err => { $("#rstprog").textContent = err.message; }); };
+  $("#rstsearch").onclick = async () => {
+    const box = $("#rstlist"); box.innerHTML = `<p class="asub">Wird gesucht …</p>`;
+    try {
+      const r = await fetch("/api/backup/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({target: tgt()})});
+      const d = await r.json(); if (!r.ok) throw new Error(d.detail || "Fehler");
+      box.innerHTML = d.items.length ? d.items.map(x => `<button type="button" class="rstpick" data-n="${esc(x.name)}">${esc(x.name)} <span class="asub">${LaternaRestore.size(x.size)}</span></button>`).join("") : `<p class="asub">Dort liegt keine Laterna-Sicherung.</p>`;
+      box.querySelectorAll(".rstpick").forEach(b => b.onclick = () => LaternaRestore.fromTarget(b.dataset.n, tgt()));
+    } catch (e) { box.innerHTML = `<p class="aerror">${esc(e.message)}</p>`; }
+  };
+})();
+</script>{% endblock %}

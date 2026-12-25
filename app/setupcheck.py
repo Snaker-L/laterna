@@ -77,9 +77,10 @@ def checklist() -> list[dict]:
         f"Transcoding läuft über {hw}." if hw != "software" else
         "Transcoding läuft auf der CPU. Mit Grafikchip (Intel/AMD: /dev/dri in den Container einhängen, NVIDIA: GPU freigeben) geht es schneller und stromsparender.",
         "#transcoder")
-    add("backup", "Automatische Datenbank-Sicherung", serverconf.get("backup_db"), "recommended",
-        f"Sicherungen in {serverconf.get('backup_dir')}." if serverconf.get("backup_db") else
-        "Die Datenbank enthält Benutzer, Fortschritt und Einstellungen: Sicherung einschalten.", "#aufgaben")
+    from . import backup as _bk
+    add("backup", "Automatische Sicherung", _bk.settings()["auto"], "recommended",
+        "Laterna sichert regelmäßig Einstellungen, Benutzer und Gesehen-Status." if _bk.settings()["auto"] else
+        "Die Datenbank enthält Benutzer, Fortschritt und Einstellungen: automatische Sicherung einschalten.", "#sicherung")
     svc = services.all_()
     add("services", "Dienste (Sonarr, Radarr …)", svc, "optional",
         ", ".join(s.get("name") or s["type"] for s in svc) if svc else

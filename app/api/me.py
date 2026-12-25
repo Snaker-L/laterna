@@ -1388,6 +1388,34 @@ def api_conversion_delete(opt_id: int, user: dict = Depends(auth.admin_user)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Abspiel-Check (kaputte Dateien, ISO)
+
+@router.get("/playcheck")
+def api_playcheck(user: dict = Depends(auth.admin_user)):
+    from .. import playcheck
+    return playcheck.report()
+
+
+class PlaycheckStart(BaseModel):
+    all: bool = False  # True = auch schon geprüfte Dateien noch einmal
+
+
+@router.post("/playcheck/deep")
+def api_playcheck_deep(body: PlaycheckStart, user: dict = Depends(auth.admin_user)):
+    from .. import playcheck
+    try:
+        return playcheck.start_deep(only_new=not body.all)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.delete("/playcheck/deep")
+def api_playcheck_stop(user: dict = Depends(auth.admin_user)):
+    from .. import playcheck
+    playcheck.stop_deep()
+    return playcheck.status()
+
+
 # ---------------------------------------------------------------- server settings pages
 
 @router.get("/server/settings")

@@ -12,7 +12,7 @@ from . import config, db, events, serverconf
 log = logging.getLogger("laterna.maintenance")
 _lock = threading.Lock()
 TASKS = {"auto_optimize": "Automatisch optimieren (nicht direkt abspielbare Dateien einreihen)", 
-    "backup": "Sicherungskopie der Datenbank (alle 3 Tage)",
+    "backup": "Sicherung (Einstellungen unter System › Sicherung)",
     "optimize_db": "Datenbank optimieren (wöchentlich)",
     "clean_packages": "Alte Pakete entfernen (wöchentlich)",
     "clean_cache": "Alte Cache-Dateien entfernen (wöchentlich)",
@@ -40,16 +40,9 @@ def _due(task: str, days: float) -> bool:
 
 
 def backup_db() -> Path:
-    d = Path(serverconf.get("backup_dir"))
-    d.mkdir(parents=True, exist_ok=True)
-    target = d / f"laterna-{time.strftime('%Y%m%d-%H%M%S')}.db"
-    src = sqlite3.connect(str(config.DB_PATH))
-    dst = sqlite3.connect(str(target))
-    src.backup(dst)
-    dst.close(), src.close()
-    for old in sorted(d.glob("laterna-*.db"))[:-max(1, serverconf.get("backup_keep"))]:
-        old.unlink(missing_ok=True)
-    return target
+    """Sofort sichern wie unter System › Sicherung eingestellt (gibt den Namen im Ziel zurück)."""
+    from . import backup
+    return Path(backup.run_backup()["name"])
 
 
 def optimize_db() -> None:
@@ -129,8 +122,11 @@ def run(force: bool = False) -> dict:
     done = {}
     try:
         events.record("server", "Geplante Wartung gestartet")
-        if serverconf.get("backup_db") and (force or _due("backup", 3)):
-            done["backup"] = str(backup_db()); _mark("backup")
+        from . import backup
+        name = backup.run_scheduled()
+        if name:
+            done["backup"] = name; _mark("backup")
+        backup.cleanup_work()
         if serverconf.get("optimize_db_weekly") and (force or _due("optimize_db", 7)):
             optimize_db(); done["optimize_db"] = True; _mark("optimize_db")
         if serverconf.get("clean_packages_weekly") and (force or _due("clean_packages", 7)):
@@ -173,7 +169,4 @@ def tick() -> None:
 
 
 def status() -> dict:
-    return {"tasks": TASKS, "last": _last(), "running": _lock.locked(),
-            "backups": [{"name": p.name, "size": p.stat().st_size, "mtime": int(p.stat().st_mtime)}
-                        for p in sorted(Path(serverconf.get("backup_dir")).glob("laterna-*.db"), reverse=True)]
-            if Path(serverconf.get("backup_dir")).exists() else []}
+    return {"tasks": TASKS, "last": _last(), "running": _lock.locked(), "backups": []}  # Sicherungen: System › Sicherung

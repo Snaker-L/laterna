@@ -8,6 +8,8 @@ Was Laterna je Typ damit macht:
   lidarr     Künstlerfotos, fehlende Alben/Titel
   whisparr   Titel, Poster, Beschreibung direkt aus Whisparr (TMDB kennt diese Inhalte nicht)
   listenarr  Cover, Autor, Beschreibung von Hörbüchern
+  seerr      Suche & Anfragen: Status (angefragt/verfügbar) und Anfragen über Seerr
+web_url (optional): Adresse für den Browser, wenn Laterna den Dienst intern anders erreicht (Links „In … öffnen“).
 
 Die alten Einzel-Einstellungen (sonarr_url/…_api_key usw.) werden beim ersten Zugriff übernommen."""
 import asyncio
@@ -34,6 +36,8 @@ TYPES = {
     "lidarr": {"label": "Lidarr", "port": 8686, "status": "/api/v1/system/status", "list": ("/api/v1/artist", "Künstler")},
     "whisparr": {"label": "Whisparr", "port": 6969, "status": "/api/v3/system/status", "list": ("/api/v3/movie", "Titel")},
     "listenarr": {"label": "Listenarr", "port": 5000, "status": None, "list": ("/api/v1/library", "Hörbücher")},
+    # Suche & Anfragen: Status „angefragt/verfügbar“ und Anfragen über Seerr (Jellyseerr/Overseerr)
+    "seerr": {"label": "Seerr", "port": 5055, "status": "/api/v1/status", "list": ("/api/v1/request?take=100", "Anfragen")},
 }
 LEGACY = ("sonarr", "radarr", "lidarr")
 
@@ -119,6 +123,11 @@ def upsert(data: dict) -> dict:
             raise ValueError("API-Key eintragen")
         entry = {"id": cur["id"] if cur else _new_id(), "type": t, "name": (data.get("name") or "").strip() or TYPES[t]["label"],
                  "url": url, "api_key": key}
+        web = (data.get("web_url") or "").strip().rstrip("/")
+        if web:
+            if not web.startswith(("http://", "https://")):
+                raise ValueError("Adresse im Browser muss mit http:// oder https:// beginnen")
+            entry["web_url"] = web
         if cur:
             items[items.index(cur)] = entry
         else:
@@ -189,7 +198,7 @@ def test(data: dict) -> dict:
                 return {"ok": False, "error": f"Das ist {st.get('appName')}, nicht {spec['label']}"}
             version = st.get("version")
         items = get_json(svc, spec["list"][0], timeout=30)
-        n = len(items) if isinstance(items, list) else len((items or {}).get("items") or [])
+        n = len(items) if isinstance(items, list) else len((items or {}).get("items") or (items or {}).get("results") or [])
         return {"ok": True, "version": version, "count": n, "unit": spec["list"][1]}
     except urllib.error.HTTPError as e:
         return {"ok": False, "error": "API-Key falsch" if e.code == 401 else f"HTTP {e.code}"}
