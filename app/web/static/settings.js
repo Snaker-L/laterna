@@ -1120,26 +1120,30 @@
     let byId = new Map(), shown = [];
     const selBox = v => `<input type="checkbox" class="offsel" data-sel="${v.id}" title="Auswählen" ${sel.has(v.id) ? "checked" : ""}>`;
     const grpBox = (rows, title) => `<input type="checkbox" class="offgsel" data-gsel="${rows.map(r => r.id).join(",")}" title="${esc(title)}">`;
+    // Ein Titel, eine oder mehrere Versionen: jede Version (720p/1080p) eine eigene Tabellenzeile – Anforderung, Gerät,
+    // Status, Größe und Knopf stehen so genau bei ihrer Version; Titel und Original gelten für alle und stehen einmal links
     const row = (vs, keep, inShow) => {
-      const r = vs[0], many = vs.length > 1, tag = v => many ? ` <span class="hint">· ${qual(v)}</span>` : "";
-      const line = f => vs.map(v => `<div class="vl">${f(v)}</div>`).join("");
-      const reqs = vs.flatMap(v => v.requests.map(q => ({...q, v})));
-      const req = reqs.length ? reqs.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span>${tag(q.v)}</div>`).join("") : vs.some(v => v.keep) ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
-      const devs = vs.flatMap(v => v.devices.map(d => ({...d, v})));
-      const dev = devs.length ? devs.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}${tag(d.v)}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
+      const r = vs[0], n = vs.length, anyDev = vs.some(v => v.devices.length);
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
       const q = v => qual(v) + (v.direct ? ` <span class="hint" title="Das Original passt schon für das Gerät (Bild, Ton, Größe): es wird ohne Umwandlung heruntergeladen">Original</span>` : "");
       const sz = v => v.size ? (v.direct ? `<span class="hint" title="Originaldatei – belegt keinen zusätzlichen Platz">${fmtBytes(v.size)}</span>` : fmtBytes(v.size)) : "";
-      const act = v => `${selBox(v)} ${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : many ? `title="Die ${qual(v)}-Kopie löschen"` : ""}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}${many ? " " + qual(v) : ""}</button>`;
-      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${line(q)}</td><td>${req}</td><td>${dev}</td><td>${when(vs.map(lastOf).reduce((a, b) => Math.max(a, b), 0))}</td><td>${line(v => stat(v) + (v.status === "error" ? errWhy(v) : ""))}</td><td>${line(sz)}</td>
-        <td>${line(v => delCell(v, keep))}</td><td class="offact">${line(act)}</td></tr>`;
+      const act = v => `${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button>` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : `title="Die ${qual(v)}-Kopie vom Server löschen"`}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}</button>`;
+      return vs.map((v, i) => {
+        const req = v.requests.length ? v.requests.map(x => `<div>${esc(x.user)} <span class="hint">${when(x.requested_at)}</span></div>`).join("")
+          : v.keep ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
+        const dev = v.devices.length ? v.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("")
+          : `<span class="hint" title="${esc(devHint)}">${anyDev ? "–" : "nicht gemeldet"}</span>`;
+        return `<tr class="${i === n - 1 ? "offlast" : "offmid"}">${i ? "" : `<td rowspan="${n}" class="offt">${t}</td><td rowspan="${n}" class="offt">${orig(r)}</td>`}
+          <td class="offq"><label>${selBox(v)}${q(v)}</label></td><td>${req}</td><td>${dev}</td><td>${when(lastOf(v))}</td>
+          <td class="offst offst-${v.status}">${stat(v)}${v.status === "error" ? errWhy(v) : ""}</td><td>${sz(v)}</td><td>${delCell(v, keep)}</td><td class="offact">${act(v)}</td></tr>`;
+      }).join("");
     };
     // Fehlergrund lesbar unter „Fehler“: die letzte Zeile der ffmpeg-Ausgabe (dort steht, was schiefging), gekürzt; ganz beim Darüberfahren
     const errWhy = r => {
       const lines = String(r.error || "").split("\n").map(s => s.trim()).filter(Boolean), last = lines[lines.length - 1] || "";
       return last ? `<div class="hint offerr" title="${esc(r.error)}">${esc(last.length > 90 ? "…" + last.slice(-89) : last)}</div>` : "";
     };
-    const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th class="offact">${grpBox(rows, "Alle in dieser Liste auswählen")}</th></tr>
+    const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th class="offq"><label>${grpBox(rows, "Alle in dieser Liste auswählen")}Qualität</label></th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
       ${byItem(rows).map(vs => row(vs, keep, inShow)).join("")}</table></div>`;
     // Zusammenfassung einer Gruppe (Serie oder Staffel) für die zugeklappte Zeile
     const summary = rows => {

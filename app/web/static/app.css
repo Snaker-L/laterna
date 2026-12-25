@@ -1025,7 +1025,7 @@ details.offgrp.dlbox{padding:0;margin:0 0 .7em;background:var(--bg2)}details.off
 .dlbox .offname b{font-size:1.1rem}.dlbox .dllabel{color:var(--accent);font-weight:600}
 .dlbox .dltable td:not(:first-child),.dlbox .dltable th:not(:first-child){white-space:nowrap}
 .dlfilms{margin:.9em 0 .2em;color:var(--muted);font-weight:600}
-.setmain.wide{max-width:none}main:has(.setmain.wide){max-width:none}.offtable td:first-child{min-width:22em}  /* breite Tabellen (Offline & Downloads, Downloads auf Geräten): ganze Fensterbreite */
+.setmain.wide{max-width:none}main:has(.setmain.wide){max-width:none}.offtable td:first-child:not(.offq){min-width:22em}  /* breite Tabellen (Offline & Downloads, Downloads auf Geräten): ganze Fensterbreite */
 .dlboxhead{display:flex;align-items:center;gap:.8em;flex-wrap:wrap;margin-bottom:.6em}.dlboxhead b{font-size:1.1rem}
 .dltable{width:100%}.dltable td,.dltable th{text-align:left;padding:.35em .6em .35em 0;vertical-align:top}
 .offtable td:not(:first-child),.offtable th:not(:first-child){white-space:nowrap}  /* Offline-Kopien: ab „Original“ alles in einer Zeile, nur der Titel bricht um */
@@ -1322,8 +1322,17 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .offgrp>summary>.offgsel{flex:none;margin-right:.6em}
 .offbar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:.5em;align-items:center;padding:.6em .8em;margin-top:1em;background:var(--panel,#1f2226);border:1px solid var(--border,#3a3f45);border-radius:10px;box-shadow:0 -4px 16px rgba(0,0,0,.35)}
 .offbar .offbarsel{margin-left:auto}
-/* Offline-Tabelle: alle Zellen auf derselben Textlinie wie die Knöpfe (Zellen ohne Versionszeilen etwas tiefer, Versionszeilen oben ausgerichtet) */
-.offtable td:not(:has(> .vl)){padding-top:.85em}
-.offtable td > .vl{justify-content:flex-start;padding-top:.5em;box-sizing:border-box}
-.offtable td.offact > .vl{padding-top:0;align-items:center;min-height:2.6em}
-.offtable td.offact > .vl .offsel{margin-right:.2em}
+/* Offline-Tabelle: eine Zeile je Version, Titel/Original über alle Versionen; alles mittig auf einer Linie */
+.offtable td{vertical-align:middle;padding-top:.45em;padding-bottom:.45em}
+.offtable td.offt{vertical-align:top;padding-top:.75em}
+.offtable tr.offmid > td:not(.offt){border-bottom:1px dashed #ffffff0d}
+.offtable tr.offlast > td,.offtable td.offt{border-bottom:1px solid #ffffff1f}
+.offtable tbody tr:hover > td:not(.offt){background:#ffffff05}
+.offtable td.offq{white-space:nowrap}
+.offtable .offq label{display:inline-flex;align-items:center;gap:.15em;cursor:pointer;margin:0;font-weight:inherit;color:inherit}
+.offtable th.offq label{font-weight:inherit;color:inherit}
+.offtable .offst-queued{color:var(--muted,#9aa0a6)}
+.offtable td.offact{text-align:right}
+.offtable td.offact button{padding:.28em .8em;font-size:.85rem;border-radius:7px;margin-left:.3em}
+.offtable td.offact button.danger{background:transparent;color:#ff8a80;border:1px solid #ff6b5e8c}
+.offtable td.offact button.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
