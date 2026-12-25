@@ -145,6 +145,38 @@ def test_playcheck_deep_result_counts_only_while_the_file_is_unchanged():
     assert not [r for r in playcheck.report()["items"] if r["id"] == it]
 
 
+def test_timestamp_complaints_of_the_check_are_no_damage_and_false_alarms_can_be_hidden():
+    it = _lib_item("Zeitstempel", "/m/zeitstempel.mkv")
+    row = db.q1("SELECT size, mtime FROM items WHERE id = ?", (it,))
+    msg = "[null @ 0x1] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 2 >= 2"
+    db.ex("INSERT INTO playcheck(item_id, problem, size, mtime, checked_at) VALUES(?, ?, ?, ?, ?)", (it, msg, row["size"], row["mtime"], db.now()))
+    assert not [r for r in playcheck.report()["items"] if r["id"] == it]
+    assert it in playcheck._stale_harmless()  # wird bei der nächsten Prüfung mit dem neuen Filter noch einmal angesehen
+    bad = _lib_item("Stumm2", "/m/stumm2.mkv", media={"streams": [{"type": "video", "codec": "h264"}]})
+    entry = next(r for r in playcheck.report()["items"] if r["id"] == bad)
+    assert not entry["ignored"] and entry["problems"][0]["todo"]
+    playcheck.set_ignored(bad, True)
+    assert next(r for r in playcheck.report()["items"] if r["id"] == bad)["ignored"]
+    db.ex("UPDATE items SET size = size + 1 WHERE id = ?", (bad,))  # Datei geändert: wieder sichtbar
+    assert not next(r for r in playcheck.report()["items"] if r["id"] == bad)["ignored"]
+
+
+def test_redownload_deletes_only_the_file_radarr_really_has(monkeypatch):
+    from app import arr, services
+    it = _lib_item("Ersatz", "/m/Ersatz (2001)/Ersatz (2001).mkv")
+    svc = {"name": "Radarr", "url": "http://radarr.invalid", "api_key": "k"}
+    rec = {"id": 7, "_svc": svc, "movieFile": {"id": 70, "relativePath": "Ersatz (2001) andere.mkv"}}
+    monkeypatch.setattr(arr, "_maps", lambda: {"movies": {arr._norm("Ersatz (2001)"): rec}})
+    calls = []
+    monkeypatch.setattr(services, "send_json", lambda s, m, p, b=None, timeout=60: calls.append((m, p, b)))
+    with pytest.raises(LookupError):
+        playcheck.redownload(it)
+    assert calls == []
+    rec["movieFile"]["relativePath"] = "Ersatz (2001).mkv"
+    assert "sucht" in playcheck.redownload(it)
+    assert calls == [("DELETE", "/api/v3/moviefile/70", None), ("POST", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [7]})]
+
+
 def test_deep_check_reports_a_missing_file():
     assert playcheck.deep_check(str(Path(tempfile.gettempdir()) / "gibt-es-nicht.mkv"), 100) == "Datei nicht gefunden"
 

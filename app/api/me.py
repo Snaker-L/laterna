@@ -1416,6 +1416,28 @@ def api_playcheck_stop(user: dict = Depends(auth.admin_user)):
     return playcheck.status()
 
 
+class PlaycheckAction(BaseModel):
+    action: str  # recheck | ignore | unignore | redownload
+
+
+@router.post("/playcheck/{item_id}")
+def api_playcheck_action(item_id: int, body: PlaycheckAction, user: dict = Depends(auth.admin_user)):
+    from .. import playcheck
+    try:
+        if body.action == "recheck":
+            return playcheck.recheck(item_id)
+        if body.action in ("ignore", "unignore"):
+            playcheck.set_ignored(item_id, body.action == "ignore")
+            return {"message": "Ausgeblendet – erscheint wieder, wenn sich die Datei ändert" if body.action == "ignore" else "Wieder eingeblendet"}
+        if body.action == "redownload":
+            return {"message": playcheck.redownload(item_id)}
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+    raise HTTPException(400, "Unbekannte Aktion")
+
+
 # ---------------------------------------------------------------- server settings pages
 
 @router.get("/server/settings")

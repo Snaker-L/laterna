@@ -1293,25 +1293,39 @@
     const render = async () => {
       const d = await api("/playcheck");
       if (!document.body.contains(body)) return;
-      const dp = d.deep, counts = {};
-      d.items.forEach(r => r.problems.forEach(p => counts[p.kind] = (counts[p.kind] || 0) + 1));
-      if (filter !== "all" && !counts[filter]) filter = "all";
-      const rows = filter === "all" ? d.items : d.items.filter(r => r.problems.some(p => p.kind === filter));
-      const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> <span class="hint">${esc(dp.current || "")}</span><div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
+      const dp = d.deep, counts = {}, open = d.items.filter(r => !r.ignored), hidden = d.items.length - open.length;
+      open.forEach(r => r.problems.forEach(p => counts[p.kind] = (counts[p.kind] || 0) + 1));
+      if (filter !== "all" && filter !== "ignored" && !counts[filter]) filter = "all";
+      if (filter === "ignored" && !hidden) filter = "all";
+      const rows = filter === "ignored" ? d.items.filter(r => r.ignored) : filter === "all" ? open : open.filter(r => r.problems.some(p => p.kind === filter));
+      const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> <span class="hint">${dp.skipped ? `${dp.skipped} schon geprüft, übersprungen · ` : ""}${esc(dp.current || "")}</span><div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
         : `<div class="row" style="gap:.5em;flex-wrap:wrap;margin:.6em 0"><button class="primary" data-pcdeep="new">Gründlich prüfen${d.deep_checked ? " (nur neue/geänderte)" : ""}</button>${d.deep_checked ? `<button data-pcdeep="all">Alles noch einmal</button>` : ""}<span class="hint">${d.deep_checked} von ${d.total} Dateien gründlich geprüft${dp.finished_at ? ` · zuletzt ${new Date(dp.finished_at * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}` : ""}</span></div>`;
-      const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${d.items.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}</div>` : "";
-      body.innerHTML = `${run}${d.items.length ? `<p class="hint">${d.items.length} von ${d.total} Dateien mit Problemen</p>${chips}
-        <div class="tblwrap"><table class="tvtable offtable"><tr><th>Titel</th><th>Mediathek</th><th>Problem</th><th>Größe</th><th>Datei</th></tr>
-        ${rows.map(r => `<tr><td><a href="/item/${r.id}">${name(r)}</a></td><td>${esc(r.library)}</td><td>${r.problems.map(p => `<div><span class="bad" title="${esc(p.hint)}">${esc(p.label)}</span>${p.detail ? `<div class="hint offerr" title="${esc(p.detail)}">${esc(p.detail.length > 90 ? p.detail.slice(0, 89) + "…" : p.detail)}</div>` : ""}</div>`).join("")}</td>
-          <td>${fmtBytes(r.size)}</td><td><code class="pcpath" title="${esc(r.path)}">${esc(r.path.split("/").pop())}</code> <button data-pccopy="${esc(r.path)}" title="Vollständigen Pfad kopieren">Pfad</button></td></tr>`).join("")}</table></div>
-        <p class="hint">Fahre mit der Maus über ein Problem für den Hinweis, was zu tun ist. Ist eine Datei repariert oder ersetzt, erscheint sie nach dem nächsten Scan (bzw. der nächsten gründlichen Prüfung) nicht mehr.</p>`
+      const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${open.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}${hidden ? `<button class="${filter === "ignored" ? "primary" : ""}" data-pcf="ignored">Ausgeblendet <span class="hint">${hidden}</span></button>` : ""}</div>` : "";
+      const acts = r => `<a href="/play/${r.id}" target="_blank" rel="noopener"><button title="In einem neuen Tab abspielen und prüfen, ob sie wirklich hakt">▶ Abspielen</button></a>
+        <button data-pcact="recheck" data-id="${r.id}" title="Diese Datei jetzt noch einmal gründlich prüfen, z. B. nachdem du sie ersetzt hast">Erneut prüfen</button>
+        ${r.arr ? `<button class="danger" data-pcact="redownload" data-id="${r.id}" data-arr="${esc(r.arr)}" title="${esc(r.arr)} löscht diese Datei und sucht sofort einen neuen Download">Neu laden über ${esc(r.arr)}</button>` : ""}
+        <button data-pcact="${r.ignored ? "unignore" : "ignore"}" data-id="${r.id}" title="${r.ignored ? "Wieder in der Liste zeigen" : "Fehlalarm: aus der Liste nehmen. Ändert sich die Datei, wird sie wieder geprüft."}">${r.ignored ? "Einblenden" : "Ausblenden"}</button>`;
+      body.innerHTML = `${run}${d.items.length ? `<p class="hint">${open.length} von ${d.total} Dateien mit Problemen${hidden ? ` · ${hidden} ausgeblendet` : ""}</p>${chips}
+        ${rows.length ? `<div class="tblwrap"><table class="tvtable offtable pctable"><tr><th>Titel</th><th>Problem und was du tun kannst</th><th>Größe</th><th>Datei</th></tr>
+        ${rows.map(r => `<tr><td><a href="/item/${r.id}">${name(r)}</a><div class="hint">${esc(r.library)}</div></td><td>${r.problems.map(p => `<div class="pcprob"><span class="bad" title="${esc(p.hint)}">${esc(p.label)}</span>${p.detail ? ` <span class="hint offerr" title="${esc(p.detail)}">${esc(p.detail.length > 90 ? p.detail.slice(0, 89) + "…" : p.detail)}</span>` : ""}<div class="pctodo">${esc(p.todo || p.hint)}</div></div>`).join("")}
+          <div class="pcacts">${acts(r)}</div></td>
+          <td>${fmtBytes(r.size)}</td><td><code class="pcpath" title="${esc(r.path)}">${esc(r.path.split("/").pop())}</code> <button class="pccopy" data-pccopy="${esc(r.path)}" title="Vollständigen Pfad kopieren">Pfad</button></td></tr>`).join("")}</table></div>` : ""}
+        <p class="hint">„Neu laden“ löscht die Datei über Radarr/Sonarr (landet in deren Papierkorb, falls dort eingerichtet) und lässt sofort nach einem Ersatz suchen – nur wenn Radarr/Sonarr genau diese Datei führen. Ersetzte oder geänderte Dateien prüft Laterna von selbst neu.</p>`
         : `<div class="empty"><b>✓</b>Keine Probleme gefunden${d.deep_checked < d.total ? " – für beschädigte Dateien mitten im Film „Gründlich prüfen“ starten." : "."}</div>`}`;
       clearTimeout(timer);
       if (dp.running) timer = setTimeout(() => render().catch(() => {}), 4000);
     };
     el.addEventListener("click", async e => {
-      const t = e.target.closest("[data-pcf],[data-pcdeep],[data-pcstop],[data-pccopy]"); if (!t) return;
+      const t = e.target.closest("[data-pcf],[data-pcdeep],[data-pcstop],[data-pccopy],[data-pcact]"); if (!t) return;
       if (t.dataset.pcf) { filter = t.dataset.pcf; render(); return; }
+      if (t.dataset.pcact) {
+        const a = t.dataset.pcact;
+        if (a === "redownload" && !confirm(`${t.dataset.arr} löscht diese Datei und sucht sofort einen neuen Download.\n\nBis der Ersatz da ist, ist der Titel nicht abspielbar. Fortfahren?`)) return;
+        const label = t.textContent; t.disabled = true; if (a === "recheck") t.textContent = "Prüfe …";
+        try { const r = await api(`/playcheck/${t.dataset.id}`, {method: "POST", body: {action: a}}); toast(r.message); }
+        catch (err) { toast(err.message); t.disabled = false; t.textContent = label; return; }
+        render(); return;
+      }
       if (t.dataset.pccopy) { try { await navigator.clipboard.writeText(t.dataset.pccopy); toast("Pfad kopiert"); } catch (err) { prompt("Pfad:", t.dataset.pccopy); } return; }
       t.disabled = true;
       try {

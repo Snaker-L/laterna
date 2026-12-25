@@ -1336,3 +1336,11 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .offtable td.offact button{padding:.28em .8em;font-size:.85rem;border-radius:7px;margin-left:.3em}
 .offtable td.offact button.danger{background:transparent;color:#ff8a80;border:1px solid #ff6b5e8c}
 .offtable td.offact button.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
+.pctable .pcprob{margin-bottom:.35em}
+.pctable .pctodo{font-size:.88rem;color:var(--muted,#aab);margin-top:.15em}
+.pctable .pctodo::before{content:"Was tun: ";color:inherit;font-weight:600}
+.pctable .pcacts{display:flex;flex-wrap:wrap;gap:.35em;margin-top:.45em}
+.pctable .pcacts button,.pctable button.pccopy{padding:.25em .75em;font-size:.84rem;border-radius:7px}
+.pctable .pcacts button.danger{background:transparent;color:#ff8a80;border:1px solid #ff6b5e8c}
+.pctable .pcacts button.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
+.offtable.pctable td:first-child:not(.offq){min-width:14em}

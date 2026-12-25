@@ -58,6 +58,11 @@ def _scheduler() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Sicherung")
         try:
+            from . import playcheck
+            playcheck.resume()  # gründliche Prüfung, die ein Neustart/Update unterbrochen hat, fortsetzen
+        except Exception:  # noqa: BLE001
+            log.exception("Abspiel-Check fortsetzen")
+        try:
             hours = serverconf.get("scan_interval_hours")
             if serverconf.get("scan_periodic") and hours > 0 and time.time() - last_scan > hours * 3600:
                 last_scan = time.time()
