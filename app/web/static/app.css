@@ -1036,6 +1036,8 @@ details.offgrp.dlbox{padding:0;margin:0 0 .7em;background:var(--bg2)}details.off
 .offmove .hbt{flex-basis:100%;max-width:420px}
 .offtable .offerr{white-space:normal;max-width:22em;font-size:.82rem;color:#e8a29b}  /* Fehlergrund unter „Fehler“ */
 .offtable td.offact{white-space:nowrap}
+.offtable .vl{min-height:2.6em;display:flex;flex-direction:column;justify-content:center}.offtable .vl+.vl{border-top:1px dashed rgba(255,255,255,.08)}  /* 720p und 1080p desselben Titels: untereinander in einer Zeile, Zellen auf gleicher Höhe */
+.offtable td.offact .vl{flex-direction:row;align-items:center;justify-content:flex-start;gap:.3em}
 .offgrp{border:1px solid #ffffff14;border-radius:10px;margin:.5em 0;background:#ffffff06}
 .offgrp>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.9em;padding:.6em .9em;flex-wrap:wrap;border-radius:10px}
 .offgrp>summary::-webkit-details-marker{display:none}

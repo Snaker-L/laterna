@@ -102,9 +102,11 @@
 
   function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("show"), 2600); }
   const posterImg = e => `<img src="/dlposter/${e.id}" alt="" onerror="this.outerHTML='<div class=ph>🎬</div>'">`;
+  const DLWHY = {1006: "Zu wenig Speicherplatz", 1007: "Speicher nicht verfügbar", 1001: "Datei konnte nicht gespeichert werden", 1004: "Verbindung unterbrochen", 1008: "Download konnte nicht fortgesetzt werden", 404: "Auf dem Server nicht mehr vorhanden"};
+  const errTxt = e => String(e.error || "Fehler").replace(/\(Fehler (\d+)\)$/, (m, n) => DLWHY[n] ? `(Fehler ${n} – ${DLWHY[n]})` : m);  // auch ältere Einträge ohne Grund
   function stateOf(e) {
     if (e.state === "done") return {done: true};
-    if (e.state === "error") return {err: e.error || "Fehler"};
+    if (e.state === "error") return {err: errTxt(e)};
     if (e.state === "preparing") return {pct: e.server_state === "running" ? e.progress || 0 : 0, txt: e.server_state === "running" ? "Wird vorbereitet" : "Wartet auf Server"};
     return {pct: e.progress || 0, txt: e.paused === "wlan" ? "Wartet auf WLAN" : e.paused ? "Wartet auf Netz" : "Lädt"};
   }
@@ -198,7 +200,7 @@
     if (selecting) return pick(id);
     const e = data.items.find(x => x.id === id); if (!e) return;
     if (e.state === "done") LaternaAndroid.offlinePlay(String(id));
-    else if (e.state === "error") { if (confirm(`${e.error}\n\nNochmal versuchen?`)) LaternaAndroid.offlineRetry(String(id)); }
+    else if (e.state === "error") { if (confirm(`${errTxt(e)}\n\nNochmal versuchen?`)) LaternaAndroid.offlineRetry(String(id)); }
     else if (confirm("Download abbrechen und löschen?")) { LaternaAndroid.offlineDelete(String(id)); render(true); }
   }
   function tapShow(name) { if (selecting) return pickMany(shows()[name].map(e => e.id)); openView(name); }

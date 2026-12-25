@@ -123,10 +123,13 @@ def _effective(item_id: int, profile: str) -> str:
     return "offline720" if it and (it["height"] or 0) and it["height"] <= 720 else profile
 
 
-def _drop_other_queued(item_id: int, profile: str) -> None:
-    """A new quality was chosen: copies of the other quality that have not started yet are not needed any more."""
-    for r in db.q("SELECT id FROM optimized WHERE item_id = ? AND profile != ? AND profile LIKE 'offline%' AND status = 'queued'", (item_id, profile)):
-        optimize.remove(r["id"])
+def _drop_other_queued(item_id: int, profile: str, user_id: int) -> None:
+    """Jemand wählt eine andere Qualität: noch nicht begonnene Kopien der anderen Qualität fallen weg - aber nur, wenn sonst
+    niemand sie angefordert hat und der Admin sie nicht bereitgestellt hat (sonst stünde ein anderer Benutzer ohne da)."""
+    for r in db.q("SELECT id, profile FROM optimized WHERE item_id = ? AND profile != ? AND profile LIKE 'offline%' AND status = 'queued' AND keep = 0",
+                  (item_id, profile)):
+        if not db.q1("SELECT 1 FROM offline_requests WHERE item_id = ? AND profile = ? AND user_id != ?", (item_id, r["profile"], user_id)):
+            optimize.remove(r["id"])
 
 
 def _segments(item_id: int) -> dict:
@@ -157,9 +160,14 @@ def _meta(it: dict) -> dict:
 
 
 def _state(item_id: int, profile: str) -> dict:
-    r = db.q1("SELECT status, progress, size, error, path FROM optimized WHERE item_id = ? AND profile = ?", (item_id, profile))
+    r = db.q1("SELECT id, status, progress, size, error, path, direct FROM optimized WHERE item_id = ? AND profile = ?", (item_id, profile))
     if not r:
         return {"state": "none", "progress": 0}
+    if r["direct"]:  # Original direkt: gilt nur, solange die Mediathek noch genau diese passende Datei hat
+        it = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+        if not it or it["path"] != r["path"] or not optimize.direct_ok(dict(it), profile):
+            db.ex("DELETE FROM optimized WHERE id = ? AND direct = 1", (r["id"],))  # nur der Eintrag, die Datei bleibt
+            return {"state": "none", "progress": 0}
     if r["status"] == "done" and not (r["path"] and os.path.exists(r["path"])):
         return {"state": "none", "progress": 0}
     return {"state": r["status"], "progress": round(r["progress"] or 0, 1), "size": r["size"], "error": r["error"]}
@@ -188,7 +196,7 @@ def api_offline_request(body: OfflineBody, user: dict = Depends(auth.current_use
         if x["missing"] or not x["path"]:
             continue
         prof = _effective(x["id"], profile)
-        _drop_other_queued(x["id"], prof)
+        _drop_other_queued(x["id"], prof, user["id"])
         st = _state(x["id"], prof)
         if st["state"] in ("none", "error"):
             optimize.enqueue(x["id"], prof)
@@ -257,13 +265,16 @@ def api_offline_file(item_id: int, quality: str = "720", user: dict = Depends(au
         raise HTTPException(404, "Nicht gefunden")
     _check_access(user, it)
     profile = _effective(item_id, _profile(quality))
-    r = db.q1("SELECT path FROM optimized WHERE item_id = ? AND profile = ? AND status = 'done'", (item_id, profile))
+    if _state(item_id, profile)["state"] != "done":
+        raise HTTPException(404, "Offline-Version noch nicht fertig")
+    r = db.q1("SELECT path, direct FROM optimized WHERE item_id = ? AND profile = ? AND status = 'done'", (item_id, profile))
     if not r or not r["path"] or not os.path.exists(r["path"]):
         raise HTTPException(404, "Offline-Version noch nicht fertig")
     db.ex("UPDATE optimized SET finished_at = ? WHERE item_id = ? AND profile = ?", (db.now(), item_id, profile))
     db.ex("""INSERT INTO offline_requests(item_id, profile, user_id, requested_at, downloaded_at) VALUES(?,?,?,?,?)
              ON CONFLICT(item_id, profile, user_id) DO UPDATE SET downloaded_at = excluded.downloaded_at""", (item_id, profile, user["id"], db.now(), db.now()))
-    return FileResponse(r["path"], media_type="video/mp4", filename=f"laterna-{item_id}.mp4")
+    mkv = r["direct"] and r["path"].lower().endswith((".mkv", ".webm"))  # Original direkt: die App erkennt MKV am Inhalt
+    return FileResponse(r["path"], media_type="video/x-matroska" if mkv else "video/mp4", filename=f"laterna-{item_id}.{'mkv' if mkv else 'mp4'}")
 
 
 # ---------------------------------------------------------------- what is on which device (admin overview)
@@ -423,7 +434,7 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
     """Admin › Offline & Downloads: the server's offline copies with title (show/season/episode), who asked for them,
     which devices have them, last download and when the server deletes them by itself."""
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
-    rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at, o.keep,
+    rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.status, o.progress, o.error, o.size, o.created_at, o.finished_at, o.keep, o.direct,
                           i.title, i.type, i.year, i.season_number, i.episode_number, i.width, i.height, s.title AS show_title,
                           s.id AS show_id, i.library_id, l.name AS library_name
                    FROM optimized o JOIN items i ON i.id = o.item_id
@@ -437,15 +448,25 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
         reqs.setdefault((r["item_id"], r["profile"]), []).append(
             {"user": names.get(r["user_id"], "?"), "requested_at": r["requested_at"], "downloaded_at": r["downloaded_at"]})
     labels = device_labels()
-    for r in db.q("""SELECT v.item_id, v.state, v.owners, v.user_id, d.device_name, d.session_id, d.label FROM offline_inventory v
+    for r in db.q("""SELECT v.item_id, v.state, v.quality, v.owners, v.user_id, d.device_name, d.session_id, d.label FROM offline_inventory v
                      LEFT JOIN offline_devices d ON d.device_id = v.device_id WHERE v.unassigned = 0"""):
         ids = [int(x) for x in (r["owners"] or "").split(",") if x.strip().isdigit()] or ([r["user_id"]] if r["user_id"] else [])
         name, label = r["device_name"] or "Gerät", r["label"] or labels.get(r["session_id"] or "")
-        devs.setdefault(r["item_id"], []).append({"device": f"{name} ({label})" if label else name, "state": r["state"],
+        devs.setdefault(r["item_id"], []).append({"device": f"{name} ({label})" if label else name, "state": r["state"], "quality": r["quality"] or "",
                                                   "owners": [names.get(x, "?") for x in ids]})
+    versions = {}
+    for r in rows:
+        versions.setdefault(r["item_id"], set()).add(r["profile"])
     for r in rows:
         r["requests"] = reqs.get((r["item_id"], r["profile"]), [])
-        r["devices"] = devs.get(r["item_id"], [])
+        # je Version nur die Geräte, die genau diese Qualität gemeldet haben (gibt es nur eine Version, alle)
+        alld = devs.get(r["item_id"], [])
+        mine = [d for d in alld if d["quality"] and f"offline{d['quality']}" == r["profile"]]
+        if len(versions.get(r["item_id"], ())) <= 1:
+            mine = alld
+        elif r["profile"] == min(versions[r["item_id"]]):  # Meldung ohne passende Version (z. B. 1080 gewählt, Quelle 720p)
+            mine += [d for d in alld if f"offline{d['quality']}" not in versions[r["item_id"]]]
+        r["devices"] = mine
         if not r["requests"]:  # copies from before the request log: the profiles that have it on a device asked for it
             seen = []
             for d in r["devices"]:
@@ -454,7 +475,7 @@ def api_offline_copies(user: dict = Depends(auth.admin_user)):
                         seen.append(o)
                         r["requests"].append({"user": o, "requested_at": r["created_at"], "downloaded_at": None, "device": d["device"]})
         keep = optimize.offline_keep_seconds()
-        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and not r["keep"] and r["status"] in ("done", "error") else None
+        r["delete_at"] = ((r["finished_at"] or r["created_at"]) + keep) if keep and not r["keep"] and not r["direct"] and r["status"] in ("done", "error") else None
     st = optimize.space_status(optimize.OFFLINE_PROFILES[0])  # where new offline copies go, and how much room is left there
     return {"copies": rows, "keep_days": serverconf.get("offline_keep_days"), "storage": {**st, "own": optimize.offline_dir_set()},
             "move": optimize.move_offline_status()}

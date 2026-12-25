@@ -612,6 +612,14 @@ public class MainActivity extends Activity {
             handler.postDelayed(reportLater, 3000);  // several deletes in a row: report once
         }
         @JavascriptInterface public void offlineRetry(String id) { store.server = server; store.retry(Integer.parseInt(id)); }
+        /** Qualität fertiger Downloads tauschen ("720"/"1080"), ids durch Komma getrennt; gibt zurück, wie viele getauscht werden. */
+        @JavascriptInterface public int offlineSwitch(String ids, String quality) {
+            store.server = server;
+            java.util.List<Integer> l = new java.util.ArrayList<>();
+            for (String s : ids.split(",")) { try { l.add(Integer.parseInt(s.trim())); } catch (NumberFormatException ignored) { } }
+            return store.switchQuality(l, quality);
+        }
+        @JavascriptInterface public void offlineSwitchCancel(String id) { store.cancelSwap(Integer.parseInt(id)); }
         @JavascriptInterface public void setWifiOnly(boolean on) { store.setWifiOnly(on); }
         /** "Gesehene Downloads automatisch löschen" on the downloads page. */
         @JavascriptInterface public void setAutoDelete(boolean on) { store.setAutoDelete(on); }

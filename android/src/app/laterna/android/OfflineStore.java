@@ -387,8 +387,10 @@ final class OfflineStore {
         synchronized (this) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject e = items.getJSONObject(i);
-                if (!"preparing".equals(e.optString("state")) || !trusted(e)) continue;  // nie eine Nummer abfragen, die ein anderer Titel sein kann
-                StringBuilder b = "1080".equals(e.optString("quality")) ? ids1080 : ids720;
+                JSONObject nx = e.optJSONObject("next");  // Qualität tauschen: die neue Version wird vorbereitet
+                boolean swap = nx != null && "preparing".equals(nx.optString("state"));
+                if ((!"preparing".equals(e.optString("state")) && !swap) || !trusted(e)) continue;  // nie eine Nummer abfragen, die ein anderer Titel sein kann
+                StringBuilder b = "1080".equals(swap ? nx.optString("quality") : e.optString("quality")) ? ids1080 : ids720;
                 if (b.length() > 0) b.append(',');
                 b.append(e.getInt("id"));
             }
@@ -402,7 +404,17 @@ final class OfflineStore {
                 JSONObject s = st.getJSONObject(i);
                 synchronized (this) {
                     JSONObject e = find(s.getInt("id"));
-                    if (e == null || !"preparing".equals(e.optString("state"))) continue;
+                    if (e == null) continue;
+                    JSONObject nx = e.optJSONObject("next");
+                    if (nx != null && "preparing".equals(nx.optString("state")) && q.equals(nx.optString("quality"))) {
+                        String state = s.optString("state");
+                        nx.put("server_state", state);
+                        nx.put("progress", s.optDouble("progress", 0));
+                        if ("done".equals(state)) startDownload(e, nx, q);
+                        else if ("error".equals(state) || "none".equals(state)) { nx.put("state", "error"); nx.put("error", "Neue Version konnte am Server nicht erstellt werden"); }
+                        continue;
+                    }
+                    if (!"preparing".equals(e.optString("state"))) continue;
                     String state = s.optString("state");
                     e.put("server_state", state);
                     e.put("progress", s.optDouble("progress", 0));
@@ -416,9 +428,11 @@ final class OfflineStore {
         return true;
     }
 
-    private void startDownload(JSONObject e) throws Exception {
+    private void startDownload(JSONObject e) throws Exception { startDownload(e, e, e.optString("quality", "720")); }
+
+    /** target: der Download selbst oder beim Qualitätstausch seine neue Version (e.next) - die bisherige Datei bleibt bis dahin. */
+    private void startDownload(JSONObject e, JSONObject target, String q) throws Exception {
         int id = e.getInt("id");
-        String q = e.optString("quality", "720");
         String name = "laterna-" + id + "-" + q + ".mp4";
         File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
         if (dir != null) new File(dir, name).delete();
@@ -433,10 +447,10 @@ final class OfflineStore {
         r.setAllowedOverMetered(!wifiOnly());
         r.setAllowedOverRoaming(false);
         long dm = ((DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
-        e.put("dm", dm);
-        e.put("file", dir != null ? new File(dir, name).getAbsolutePath() : "");
-        e.put("state", "downloading");
-        e.put("progress", 0);
+        target.put("dm", dm);
+        target.put("file", dir != null ? new File(dir, name).getAbsolutePath() : "");
+        target.put("state", "downloading");
+        target.put("progress", 0);
     }
 
     // ------------------------------------------------------------------ list for the downloads page
@@ -463,6 +477,8 @@ final class OfflineStore {
         boolean changed = false;
         for (int i = 0; i < items.length(); i++) {
             JSONObject e = items.optJSONObject(i);
+            if (e != null && e.optJSONObject("next") != null && "downloading".equals(e.optJSONObject("next").optString("state")))
+                changed |= updateSwap(dmgr, e, e.optJSONObject("next"));
             if (e == null || !"downloading".equals(e.optString("state"))) continue;
             try (Cursor c = dmgr.query(new DownloadManager.Query().setFilterById(e.optLong("dm")))) {
                 if (c == null || !c.moveToFirst()) { e.put("state", "error"); e.put("error", "Download abgebrochen"); changed = true; continue; }
@@ -477,7 +493,9 @@ final class OfflineStore {
                     if (f.exists()) e.put("size", f.length());
                     changed = true;
                 } else if (status == DownloadManager.STATUS_FAILED) {
-                    e.put("state", "error"); e.put("error", "Download fehlgeschlagen (Fehler " + c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON)) + ")");
+                    int why = c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON));
+                    String txt = failReason(why);
+                    e.put("state", "error"); e.put("error", "Download fehlgeschlagen (Fehler " + why + (txt != null ? " – " + txt : "") + ")");
                     changed = true;
                 } else if (status == DownloadManager.STATUS_PAUSED) {
                     e.put("paused", c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON)) == DownloadManager.PAUSED_QUEUED_FOR_WIFI ? "wlan" : "netz");
@@ -486,6 +504,119 @@ final class OfflineStore {
         }
         if (changed) save();
         return changed;
+    }
+
+    /** Neue Version beim Qualitätstausch: fertig geladen -> ersetzt die bisherige Datei (die erst jetzt gelöscht wird). */
+    private boolean updateSwap(DownloadManager dmgr, JSONObject e, JSONObject nx) {
+        try (Cursor c = dmgr.query(new DownloadManager.Query().setFilterById(nx.optLong("dm")))) {
+            if (c == null || !c.moveToFirst()) { nx.put("state", "error"); nx.put("error", "Download abgebrochen"); return true; }
+            int status = c.getInt(c.getColumnIndex(DownloadManager.COLUMN_STATUS));
+            long got = c.getLong(c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            long total = c.getLong(c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            if (total > 0) { nx.put("size", total); nx.put("progress", got * 100.0 / total); }
+            if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                String old = e.optString("file", ""), neu = nx.optString("file", "");
+                File f = new File(neu);
+                if (!f.exists() || f.length() == 0) { nx.put("state", "error"); nx.put("error", "Neue Version unvollständig"); return true; }
+                if (!old.isEmpty() && !old.equals(neu)) new File(old).delete();
+                e.put("file", neu);
+                e.put("size", f.length());
+                e.put("dm", nx.optLong("dm"));
+                e.put("quality", nx.optString("quality"));
+                e.remove("next");
+                return true;
+            } else if (status == DownloadManager.STATUS_FAILED) {
+                int why = c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON));
+                String txt = failReason(why);
+                nx.put("state", "error"); nx.put("error", "Download fehlgeschlagen (Fehler " + why + (txt != null ? " – " + txt : "") + ")");
+                return true;
+            } else if (status == DownloadManager.STATUS_PAUSED) {
+                nx.put("paused", c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON)) == DownloadManager.PAUSED_QUEUED_FOR_WIFI ? "wlan" : "netz");
+            } else nx.remove("paused");
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    /**
+     * Qualität fertiger Downloads tauschen (z. B. 1080p -> 720p, um Platz zu sparen): die neue Version wird angefordert
+     * und geladen, die bisherige bleibt abspielbar und wird erst gelöscht, wenn die neue vollständig da ist.
+     * Gibt die Zahl der Downloads zurück, die getauscht werden. Läuft der Server nicht, passiert nichts.
+     */
+    int switchQuality(java.util.List<Integer> ids, String quality) {
+        final String q = quality.replace("p", "");
+        final java.util.List<Object[]> todo = new java.util.ArrayList<>();
+        synchronized (this) {
+            for (int id : ids) {
+                JSONObject e = find(id);
+                if (e == null || id <= 0 || !"done".equals(e.optString("state")) || !trusted(e) || e.optBoolean("orphan")) continue;
+                if (q.equals(e.optString("quality", "720"))) { cancelSwap(e); continue; }  // zurück zur vorhandenen Qualität
+                JSONObject nx = e.optJSONObject("next");
+                if (nx != null && q.equals(nx.optString("quality")) && !"error".equals(nx.optString("state"))) continue;  // läuft schon
+                cancelSwap(e);
+                try { e.put("next", new JSONObject().put("quality", q).put("state", "preparing").put("progress", 0)); } catch (Exception ignored) { }
+                todo.add(new Object[]{id, e.optJSONObject("fp") != null ? e.optJSONObject("fp") : legacyFp(e)});
+            }
+            save();
+        }
+        if (todo.isEmpty()) return 0;
+        new Thread(() -> {
+            for (Object[] t : todo) {
+                int id = (Integer) t[0];
+                String err = null;
+                try {
+                    JSONObject body = new JSONObject().put("item_id", id).put("quality", q);
+                    if (t[1] != null) body.put("fp", t[1]);
+                    JSONObject r = call("/api/offline/request", "POST", body);
+                    JSONArray list = r.getJSONArray("items");
+                    JSONObject x = list.length() > 0 ? list.getJSONObject(0) : null;
+                    synchronized (this) {
+                        JSONObject e = find(id), nx = e != null ? e.optJSONObject("next") : null;
+                        if (nx != null && x != null) { nx.put("server_state", x.optString("state")); nx.put("progress", x.optDouble("progress", 0)); }
+                        else if (nx != null) err = "Neue Version nicht verfügbar";
+                    }
+                } catch (Exception ex) {
+                    err = "Konnte nicht angefordert werden (Server nicht erreichbar oder Titel nicht mehr vorhanden)";
+                }
+                if (err != null) synchronized (this) {
+                    JSONObject e = find(id), nx = e != null ? e.optJSONObject("next") : null;
+                    try { if (nx != null) { nx.put("state", "error"); nx.put("error", err); } } catch (Exception ignored) { }
+                }
+            }
+            synchronized (this) { save(); }
+            startPolling();
+        }).start();
+        return todo.size();
+    }
+
+    /** Laufenden Qualitätstausch abbrechen: die neue, halbe Datei weg, die bisherige bleibt. */
+    synchronized void cancelSwap(JSONObject e) {
+        JSONObject nx = e.optJSONObject("next");
+        if (nx == null) return;
+        if (nx.has("dm")) try { ((DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).remove(nx.optLong("dm")); } catch (Exception ignored) { }
+        String f = nx.optString("file", "");
+        if (!f.isEmpty() && !f.equals(e.optString("file"))) new File(f).delete();
+        e.remove("next");
+    }
+
+    synchronized void cancelSwap(int id) {
+        JSONObject e = find(id);
+        if (e != null) { cancelSwap(e); save(); }
+    }
+
+    /** Lesbarer Grund zu den Fehlernummern des Android-Download-Managers (null = keiner bekannt). */
+    static String failReason(int code) {
+        switch (code) {
+            case DownloadManager.ERROR_INSUFFICIENT_SPACE: return "Zu wenig Speicherplatz";            // 1006
+            case DownloadManager.ERROR_DEVICE_NOT_FOUND: return "Speicher nicht verfügbar";            // 1007
+            case DownloadManager.ERROR_FILE_ERROR: return "Datei konnte nicht gespeichert werden";     // 1001
+            case DownloadManager.ERROR_FILE_ALREADY_EXISTS: return "Datei ist schon vorhanden";        // 1009
+            case DownloadManager.ERROR_HTTP_DATA_ERROR: return "Verbindung unterbrochen";              // 1004
+            case DownloadManager.ERROR_CANNOT_RESUME: return "Download konnte nicht fortgesetzt werden"; // 1008
+            case DownloadManager.ERROR_TOO_MANY_REDIRECTS: return "Server nicht erreichbar";           // 1005
+            case 401: case 403: return "Keine Berechtigung – bitte neu anmelden";
+            case 404: return "Auf dem Server nicht mehr vorhanden";
+            default: return code >= 500 && code < 600 ? "Fehler am Server" : null;
+        }
     }
 
     /** Server address for work without the app window (download finished in the background, process restarted). */
@@ -541,6 +672,7 @@ final class OfflineStore {
     synchronized void delete(int id) {
         JSONObject e = find(id);
         if (e == null) return;
+        cancelSwap(e);
         if (e.has("dm")) {
             try { ((DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).remove(e.optLong("dm")); } catch (Exception ignored) { }
         }

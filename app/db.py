@@ -289,7 +289,8 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
     # orig_id/dev_title/unassigned: die Nummer und der Titel, wie das Gerät sie gemeldet hat; unassigned = 1, wenn die
     # Nummer nach einem Neuaufbau der Datenbank keinem Titel sicher zuzuordnen war (dann item_id = -orig_id)
     "offline_inventory": {"owners": "TEXT", "orig_id": "INTEGER", "dev_title": "TEXT", "unassigned": "INTEGER NOT NULL DEFAULT 0"},
-    "optimized": {"keep": "INTEGER NOT NULL DEFAULT 0"},  # vom Admin „Offline bereitgestellt“: nicht automatisch aufräumen
+    "optimized": {"keep": "INTEGER NOT NULL DEFAULT 0",  # vom Admin „Offline bereitgestellt“: nicht automatisch aufräumen
+                  "direct": "INTEGER NOT NULL DEFAULT 0"},  # Offline: das Original passt schon, path zeigt auf die Originaldatei (nie löschen/verschieben)
     "offline_devices": {"session_id": "TEXT",  # Anmeldung, mit der die App zuletzt gemeldet hat (Name aus „Alle Geräte“)
                         "label": "TEXT"},      # eigener Name unter „Downloads auf Geräten“
     "households": {"screensaver": "INTEGER"},  # minutes until the screensaver, NULL = default (5), 0 = off

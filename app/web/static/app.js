@@ -391,11 +391,36 @@ const pages = {
     let data = {items: []}, last = "", selecting = false, view = null;
     const sel = new Set();
     const posterImg = e => `<img src="https://appassets.laterna/dlposter/${e.id}" alt="" onerror="this.outerHTML='<div class=ph>🎬</div>'">`;
-    const stateOf = e => e.state === "done" ? {done: true} : e.state === "error" ? {err: e.error || "Fehler"}
+    const DLWHY = {1006: "Zu wenig Speicherplatz", 1007: "Speicher nicht verfügbar", 1001: "Datei konnte nicht gespeichert werden", 1004: "Verbindung unterbrochen", 1008: "Download konnte nicht fortgesetzt werden", 404: "Auf dem Server nicht mehr vorhanden"};
+    const errTxt = e => String(e.error || "Fehler").replace(/\(Fehler (\d+)\)$/, (m, n) => DLWHY[n] ? `(Fehler ${n} – ${DLWHY[n]})` : m);  // auch ältere Einträge ohne Grund
+    const stateOf = e => e.state === "done" ? {done: true} : e.state === "error" ? {err: errTxt(e)}
       : e.state === "preparing" ? {pct: e.server_state === "running" ? e.progress || 0 : 0, txt: e.server_state === "running" ? "Wird vorbereitet" : "Wartet auf Server"}
       : {pct: e.progress || 0, txt: e.paused === "wlan" ? "Wartet auf WLAN" : e.paused ? "Wartet auf Netz" : "Lädt"};
     const ring = p => `<svg class="ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" fill="none" stroke="#ffffff30" stroke-width="4"/><circle cx="20" cy="20" r="16" fill="none" stroke="#8ab4ff" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(p / 100 * 100.5).toFixed(1)} 100.5" transform="rotate(-90 20 20)"/></svg>`;
     const shade = st => st.done ? "" : st.err ? `<div class="shade err">⚠️<span>Fehler</span></div>` : `<div class="shade">${ring(st.pct)}<span>${st.txt}${st.pct ? " · " + Math.round(st.pct) + " %" : ""}</span></div>`;
+    // Qualität tauschen (App ab 1.0.81, nur mit Server): neue Version lädt im Hintergrund, die bisherige bleibt abspielbar
+    const canSwitch = () => !!A.offlineSwitch && !offline;
+    const qTxt = e => e.quality ? ` · ${e.quality}p` : "";
+    const swapTxt = e => { const n = e.next; if (!n) return "";
+      return n.state === "error" ? ` · ⚠️ ${n.quality}p: ${esc(errTxt(n))}` : ` · → ${n.quality}p ${n.state === "downloading" ? `lädt ${Math.round(n.progress || 0)} %` : n.server_state === "running" ? `wird vorbereitet ${Math.round(n.progress || 0)} %` : "wartet auf Server"}`; };
+    const switchDialog = ids => {
+      const list = data.items.filter(e => ids.includes(e.id) && e.state === "done");
+      if (!list.length) { toast("Nur fertige Downloads lassen sich tauschen"); return; }
+      const n = q => list.filter(e => String(e.quality || "720") !== q).length;
+      const m = modal(`<h2>Qualität ändern</h2><p class="muted">${list.length === 1 ? "1 Download" : list.length + " Downloads"} · ${gb(list.reduce((a, e) => a + (e.size || 0), 0))}</p>
+        <p>Die neue Version wird im Hintergrund geladen. Bis sie fertig ist, bleibt die bisherige auf dem Gerät und lässt sich weiter abspielen – danach wird sie gelöscht.</p>
+        <div class="row" style="flex-wrap:wrap;gap:.5em;margin-top:1em">
+          <button class="primary" data-q="720" ${n("720") ? "" : "disabled"}>720p – braucht weniger Platz${n("720") && n("720") < list.length ? ` (${n("720")})` : ""}</button>
+          <button class="primary" data-q="1080" ${n("1080") ? "" : "disabled"}>1080p – schärfer${n("1080") && n("1080") < list.length ? ` (${n("1080")})` : ""}</button>
+          <button id="swx">Abbrechen</button></div>`);
+      m.querySelector("#swx").onclick = () => m.remove();
+      m.querySelectorAll("[data-q]").forEach(b => b.onclick = () => {
+        const k = A.offlineSwitch(list.map(e => e.id).join(","), b.dataset.q);
+        m.remove();
+        toast(k ? `${k === 1 ? "1 Download wird" : k + " Downloads werden"} auf ${b.dataset.q}p getauscht` : `Schon in ${b.dataset.q}p`);
+        selecting = false; sel.clear(); render(true);
+      });
+    };
     const watchedBar = e => e.state === "done" && e.duration && (e.pos > 30 || e.watched) ? `<div class="bar"><i style="width:${e.watched ? 100 : Math.min(100, e.pos / e.duration * 100)}%"></i></div>` : "";
     const shows = () => {
       const m = {};
@@ -407,7 +432,7 @@ const pages = {
       const st = stateOf(e), on = sel.has(e.id);
       return `<button class="dlcard ${on ? "sel" : ""}" data-movie="${e.id}">${selecting ? `<span class="chk">${on ? "✓" : ""}</span>` : ""}
         <div class="dlposter">${posterImg(e)}${shade(st)}${e.watched ? `<span class="badge ok">✓</span>` : ""}${watchedBar(e)}</div>
-        <div class="t">${esc(e.title)}</div><div class="s">${st.done ? mins(e.duration) + " · " + gb(e.size) : st.err ? "Fehler – antippen" : esc(st.txt)}</div></button>`;
+        <div class="t">${esc(e.title)}</div><div class="s">${st.done ? mins(e.duration) + " · " + gb(e.size) + qTxt(e) + swapTxt(e) : st.err ? "Fehler – antippen" : esc(st.txt)}</div></button>`;
     };
     const showCard = (name, eps) => {
       const done = eps.filter(e => e.state === "done").length, busy = eps.filter(e => e.state === "preparing" || e.state === "downloading");
@@ -438,7 +463,7 @@ const pages = {
     };
     const epRow = e => {
       const st = stateOf(e), se = (e.subtitle || "").split(" · ").pop();
-      const status = st.done ? (e.watched ? "✓ Gesehen" : e.pos > 30 ? `Noch ${mins(e.duration - e.pos)}` : mins(e.duration)) : st.err ? esc(st.err) : `${st.txt} … ${Math.round(st.pct)} %`;
+      const status = st.done ? (e.watched ? "✓ Gesehen" : e.pos > 30 ? `Noch ${mins(e.duration - e.pos)}` : mins(e.duration)) + qTxt(e) + swapTxt(e) : st.err ? esc(st.err) : `${st.txt} … ${Math.round(st.pct)} %`;
       if (selecting) return `<div class="dlep ${sel.has(e.id) ? "sel" : ""}" data-pick="${e.id}"><span class="cb">${sel.has(e.id) ? "✓" : ""}</span><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st">${status}</div></div></div>`;
       return `<div class="dlep"><span class="n">${esc(se)}</span><div class="info"><div class="tt">${esc(e.title)}</div><div class="st ${st.err ? "err" : ""}">${status}</div>${!st.done && !st.err ? `<div class="pb"><i style="width:${st.pct}%"></i></div>` : ""}</div>
         ${st.done ? `<button class="playb" data-play="${e.id}" title="Abspielen">▶</button>` : st.err ? `<button class="retry" data-retry="${e.id}">Nochmal</button>` : ""}
@@ -450,11 +475,11 @@ const pages = {
       const size = eps.reduce((n, e) => n + (e.size || 0), 0), all = eps.every(e => sel.has(e.id));
       return `<button class="dlback" id="dlback">‹ Alle Downloads</button>
         <div class="dlshowhead"><div class="dlposter">${posterImg(eps[0])}</div><div><h2>${esc(name)}</h2><div class="muted">${eps.length} Folge${eps.length === 1 ? "" : "n"} · ${gb(size)}</div></div></div>
-        <h2 class="dlh">Folgen<button class="act" id="dlallshow">${selecting ? (all ? "Keine auswählen" : "Alle auswählen") : "Alle löschen"}</button></h2>
+        <h2 class="dlh">Folgen${canSwitch() && !selecting ? `<button class="act" id="dlswshow">Qualität ändern</button>` : ""}<button class="act" id="dlallshow">${selecting ? (all ? "Keine auswählen" : "Alle auswählen") : "Alle löschen"}</button></h2>
         ${eps.map(epRow).join("")}`;
     };
     app.innerHTML = `<div class="dlpage"><div id="dlhead"></div><div id="dlmain"></div>
-      <div class="dlselbar" id="dlselbar" hidden><span id="dlselinfo">0 ausgewählt</span><button id="dlselw">Gesehene</button><button id="dlsela">Alle</button><button class="del" id="dlseld">Löschen</button></div></div>`;
+      <div class="dlselbar" id="dlselbar" hidden><span id="dlselinfo">0 ausgewählt</span><button id="dlselw">Gesehene</button><button id="dlsela">Alle</button><button id="dlselq" hidden>Qualität</button><button class="del" id="dlseld">Löschen</button></div></div>`;
     const root = app.querySelector(".dlpage"), main = root.querySelector("#dlmain");
     const render = force => {
       try { data = JSON.parse(A.offlineList()); } catch (e) { data = {items: []}; }
@@ -467,6 +492,7 @@ const pages = {
       root.querySelector("#dlhead").innerHTML = head();
       root.querySelector("#dlselinfo").textContent = `${sel.size} ausgewählt`;
       root.querySelector("#dlselbar").hidden = !selecting;
+      root.querySelector("#dlselq").hidden = !canSwitch();
       main.innerHTML = view ? showPage(view) : overview();
     };
     const delIds = (ids, what) => {
@@ -501,6 +527,8 @@ const pages = {
       else if (t.id === "dlback") openView(null);
       else if (t.id === "dlselw") { data.items.filter(x => x.watched).forEach(x => sel.add(x.id)); render(true); }
       else if (t.id === "dlsela") pickMany(data.items.map(x => x.id));
+      else if (t.id === "dlselq") { if (sel.size) switchDialog([...sel]); else toast("Erst Downloads auswählen"); }
+      else if (t.id === "dlswshow") switchDialog((shows()[view] || []).map(x => x.id));
       else if (t.id === "dlseld") { delIds([...sel], sel.size === 1 ? "1 Download" : `${sel.size} Downloads`); if (!data.items.length) { selecting = false; render(true); } }
       else if (t.id === "dlallshow") { const ids = (shows()[view] || []).map(x => x.id); selecting ? pickMany(ids) : delIds(ids, `Alle ${ids.length} Folgen`); }
       else if (d.movie) {
@@ -508,7 +536,7 @@ const pages = {
         if (selecting) { sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
         else if (!m) return;
         else if (m.state === "done") A.offlinePlay(String(id));
-        else if (m.state === "error") { if (confirm(`${m.error}\n\nNochmal versuchen?`)) A.offlineRetry(String(id)); }
+        else if (m.state === "error") { if (confirm(`${errTxt(m)}\n\nNochmal versuchen?`)) A.offlineRetry(String(id)); }
         else if (confirm("Download abbrechen und löschen?")) { window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id); render(true); }
       }
       else if (d.show) { if (selecting) pickMany((shows()[d.show] || []).map(x => x.id)); else openView(d.show); }

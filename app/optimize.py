@@ -141,6 +141,8 @@ def enqueue(item_id: int, profile: str) -> int:
     item = db.q1("SELECT id, path, type FROM items WHERE id = ?", (item_id,))
     if not item or not item["path"] or item["type"] not in ("movie", "episode", "video"):
         raise ValueError("Nur Filme, Episoden und Videos lassen sich optimieren")
+    if profile in OFFLINE_PROFILES and offer_original(item_id, profile):
+        return db.q1("SELECT id FROM optimized WHERE item_id = ? AND profile = ?", (item_id, profile))["id"]
     db.ex("""INSERT INTO optimized(item_id, profile, status, created_at) VALUES(?,?, 'queued', ?)
              ON CONFLICT(item_id, profile) DO UPDATE SET status = 'queued', progress = 0, error = NULL""", (item_id, profile, db.now()))
     _wake.set()
@@ -188,7 +190,9 @@ def remove(opt_id: int) -> None:
     p = _procs.get(opt_id)
     if p and p.poll() is None:
         p.kill()
-    if row["path"] and os.path.exists(row["path"]):
+    # „Original direkt“: der Eintrag zeigt auf die Datei der Mediathek - die wird nie gelöscht, nur der Eintrag
+    own = not row["direct"] and not db.q1("SELECT 1 FROM items WHERE path = ?", (row["path"],))
+    if own and row["path"] and os.path.exists(row["path"]):
         os.remove(row["path"])
     db.ex("DELETE FROM optimized WHERE id = ?", (opt_id,))
 
@@ -228,7 +232,7 @@ def offline_elsewhere() -> list[dict]:
     """Finished offline copies that are not in the folder new offline copies go to (and whose file is there)."""
     target = out_dir(OFFLINE_PROFILES[0])
     rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.path, o.size, i.title FROM optimized o JOIN items i ON i.id = o.item_id
-                    WHERE o.status = 'done' AND o.profile IN ({','.join('?' * len(OFFLINE_PROFILES))})""", OFFLINE_PROFILES)
+                    WHERE o.status = 'done' AND o.direct = 0 AND o.profile IN ({','.join('?' * len(OFFLINE_PROFILES))})""", OFFLINE_PROFILES)
     return [r for r in rows if r["path"] and not _in_dir(r["path"], target) and os.path.exists(r["path"])]
 
 
@@ -426,6 +430,55 @@ def _reusable_video(item_id: int, src_h: int, max_h: int | None) -> str | None:
     return best[1] if best else None
 
 
+DIRECT_CONTAINERS = ("mov", "mp4", "m4v", "matroska")  # ffprobe format_name, z. B. "mov,mp4,m4a,3gp,3g2,mj2" / "matroska,webm"
+DIRECT_AUDIO = ("aac", "mp3")
+
+
+def direct_ok(item: dict, profile: str) -> bool:
+    """Offline ohne eigene Kopie: das Original spielt die App schon so ab und ist nicht größer als die gewählte
+    Qualität (8-Bit-H.264/HEVC ohne HDR, MP4 oder MKV, nur AAC/MP3-Ton, die bevorzugte Sprache als erste Tonspur).
+    Dann lädt das Gerät die Originaldatei - umgewandelt wird nur, wenn am Server eine bessere Version liegt (z. B. 4K
+    für 1080p) oder Bild/Ton nicht passen (AC3/DTS, 10 Bit, HDR)."""
+    from . import serverconf
+    if profile not in OFFLINE_PROFILES or not item or not item.get("path"):
+        return False
+    _, max_h, _ = PROFILES[profile]
+    media = db.item_media_info(item)
+    fmt = (item.get("container") or media.get("container") or "").lower()
+    if not any(c in fmt.split(",") for c in DIRECT_CONTAINERS):
+        return False
+    streams = media.get("streams", [])
+    vids = [x for x in streams if x["type"] == "video" and x.get("codec") not in ("mjpeg", "png")]
+    auds = [x for x in streams if x["type"] == "audio"]
+    if len(vids) != 1 or not auds:
+        return False
+    v = vids[0]
+    if v.get("codec") not in ("h264", "hevc") or v.get("bit_depth") not in (None, "8") or "10" in (v.get("pix_fmt") or "") \
+            or v.get("hdr") or v.get("dovi") or not v.get("height") or v["height"] > max_h:
+        return False
+    if any(a.get("codec") not in DIRECT_AUDIO or (a.get("channels") or 2) > 6 for a in auds):
+        return False
+    if len(auds) > 1:  # der Player beginnt mit der ersten Tonspur: die bevorzugte Sprache muss vorne stehen
+        pref = (serverconf.get("default_audio_lang") or "ger").lower()
+        if (auds[0].get("language") or "").lower() not in {pref, pref[:2], "deu" if pref == "ger" else pref}:
+            return False
+    return True
+
+
+def offer_original(item_id: int, profile: str) -> bool:
+    """Passt das Original (direct_ok), wird es als fertige Offline-„Kopie“ eingetragen (direct = 1, path = Original)."""
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or item["missing"] or not direct_ok(dict(item), profile) or not os.path.exists(item["path"]):
+        return False
+    size = item["size"] or os.path.getsize(item["path"])
+    db.ex("""INSERT INTO optimized(item_id, profile, status, progress, path, size, created_at, finished_at, direct)
+             VALUES(?,?, 'done', 100, ?, ?, ?, ?, 1)
+             ON CONFLICT(item_id, profile) DO UPDATE SET status = 'done', progress = 100, error = NULL, path = excluded.path,
+             size = excluded.size, finished_at = excluded.finished_at, direct = 1""",
+          (item_id, profile, item["path"], size, db.now(), db.now()))
+    return True
+
+
 def offline_plan(item: dict, profile: str) -> dict:
     """Offline copy: every audio track as stereo AAC, the preferred language first and marked default (the app's player
     can switch tracks). The picture is never encoded again when it can be avoided:
@@ -476,6 +529,8 @@ def _convert(row: dict) -> None:
     video = ["-c:v", "libx264", "-preset", serverconf.get("background_preset"), "-crf", str(crf), "-pix_fmt", "yuv420p", *vf]
     audio = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
     inputs, vmap, how = ["-i", item["path"]], "0:v:0", ""
+    if row["profile"] in OFFLINE_PROFILES and offer_original(item["id"], row["profile"]):
+        return  # schon wartende Kopien: das Original passt, keine eigene Datei
     if row["profile"] in OFFLINE_PROFILES:
         plan = offline_plan(item, row["profile"])
         video, audio = plan["video"], plan["audio"]
@@ -521,6 +576,6 @@ def _convert(row: dict) -> None:
         events.record("error", f"Optimierung fehlgeschlagen: {item['title']}")
         return
     tmp.replace(out)
-    db.ex("UPDATE optimized SET status = 'done', progress = 100, path = ?, size = ?, finished_at = ? WHERE id = ?",
+    db.ex("UPDATE optimized SET status = 'done', progress = 100, direct = 0, path = ?, size = ?, finished_at = ? WHERE id = ?",
           (str(out), out.stat().st_size, db.now(), row["id"]))
     events.record("convert", f"Optimierung fertig: {item['title']} ({label})")

@@ -218,3 +218,87 @@ def test_prepared_copies_are_queued_and_never_cleaned_up(tmp_path):
     serverconf.set_values({"offline_keep_days": 30})
     optimize.cleanup_offline()
     assert db.q1("SELECT 1 FROM optimized WHERE item_id = ?", (e1,)) and not db.q1("SELECT 1 FROM optimized WHERE item_id = ?", (e2,))
+
+
+# ---------------------------------------------------------------- Original direkt (keine eigene Kopie)
+
+def _real_movie(tmp_path, media, container="mov,mp4,m4a,3gp,3g2,mj2", name="orig.mp4"):
+    lib = _lib()
+    f = tmp_path / name
+    f.write_bytes(b"original")
+    m = db.ex("""INSERT INTO items(library_id, type, title, sort_title, year, path, size, container, media_info, added_at, updated_at)
+                 VALUES(?, 'movie', ?, ?, 2020, ?, 8, ?, ?, ?, ?)""",
+              (lib, _uniq("Film"), "f", str(f), container, json.dumps(media), db.now(), db.now()))
+    return m, f
+
+
+H264_1080_AAC = {"streams": [{"type": "video", "index": 0, "codec": "h264", "height": 1080, "bit_depth": "8", "pix_fmt": "yuv420p"},
+                             {"type": "audio", "index": 1, "codec": "aac", "channels": 2, "language": "ger"}]}
+
+
+def test_original_that_fits_is_offered_directly_and_never_deleted(tmp_path):
+    u = _user()
+    m, f = _real_movie(tmp_path, H264_1080_AAC)
+    r = offline.api_offline_request(offline.OfflineBody(item_id=m, quality="1080"), u)
+    assert r["items"][0]["state"] == "done"  # sofort fertig, nichts umgewandelt
+    row = db.q1("SELECT * FROM optimized WHERE item_id = ? AND profile = 'offline1080'", (m,))
+    assert row["direct"] == 1 and row["path"] == str(f)
+    assert offline.api_offline_file(m, "1080", u).path == str(f)
+    # aus der Liste der Kopien entfernen: nur der Eintrag, die Datei der Mediathek bleibt
+    optimize.remove(row["id"])
+    assert f.exists() and not db.q1("SELECT 1 FROM optimized WHERE id = ?", (row["id"],))
+    # aufräumen und verschieben fassen das Original nie an
+    optimize.offer_original(m, "offline1080")
+    assert not [x for x in optimize.offline_elsewhere() if x["item_id"] == m]
+
+
+def test_better_original_or_unsuitable_sound_is_still_converted(tmp_path):
+    u = _user()
+    m, _ = _real_movie(tmp_path, H264_1080_AAC)
+    offline.api_offline_request(offline.OfflineBody(item_id=m, quality="720"), u)  # 1080p-Original für 720p: kleiner rechnen
+    assert db.q1("SELECT status, direct FROM optimized WHERE item_id = ? AND profile = 'offline720'", (m,))["status"] == "queued"
+    ac3 = json.loads(json.dumps(H264_1080_AAC))
+    ac3["streams"][1]["codec"] = "ac3"
+    assert not optimize.direct_ok(dict(_item(_real_movie(tmp_path, ac3, name="ac3.mp4")[0])), "offline1080")
+    uhd = json.loads(json.dumps(H264_1080_AAC))
+    uhd["streams"][0]["height"] = 2160
+    assert not optimize.direct_ok(dict(_item(_real_movie(tmp_path, uhd, name="uhd.mp4")[0])), "offline1080")
+    eng = json.loads(json.dumps(H264_1080_AAC))
+    eng["streams"][1]["language"] = "eng"
+    eng["streams"].append({"type": "audio", "index": 2, "codec": "aac", "channels": 2, "language": "ger"})
+    assert not optimize.direct_ok(dict(_item(_real_movie(tmp_path, eng, name="eng.mp4")[0])), "offline1080")
+    assert optimize.direct_ok(dict(_item(_real_movie(tmp_path, H264_1080_AAC, "matroska,webm", "mkv.mkv")[0])), "offline1080")
+
+
+def test_waiting_copy_becomes_the_original_and_a_changed_file_is_dropped(tmp_path):
+    m, f = _real_movie(tmp_path, H264_1080_AAC)
+    db.ex("INSERT INTO optimized(item_id, profile, status, created_at) VALUES(?, 'offline1080', 'queued', ?)", (m, db.now()))
+    row = db.q1("SELECT * FROM optimized WHERE item_id = ?", (m,))
+    optimize._convert(dict(row))  # die Überholspur nimmt sie: kein ffmpeg, nur eingetragen
+    assert db.q1("SELECT status, direct FROM optimized WHERE id = ?", (row["id"],))["direct"] == 1
+    # Datei der Mediathek ausgetauscht (andere Datei, z. B. 4K): der Eintrag gilt nicht mehr
+    db.ex("UPDATE items SET path = ? WHERE id = ?", (str(f) + ".neu", m))
+    assert offline._state(m, "offline1080")["state"] == "none" and f.exists()
+
+
+def test_copies_list_shows_each_device_only_at_the_version_it_has(tmp_path):
+    u = _user()
+    m, _ = _real_movie(tmp_path, H264_1080_AAC)
+    optimize.offer_original(m, "offline1080")
+    db.ex("INSERT INTO optimized(item_id, profile, status, size, created_at) VALUES(?, 'offline720', 'done', 5, ?)", (m, db.now()))
+    fp = offline.fingerprint(_item(m))
+    _report(u, [{"id": m, "state": "done", "quality": "720", "owners": [u["id"]], "db": offline.db_uid(), "fp": fp}])
+    rows = {r["profile"]: r for r in offline.api_offline_copies(u)["copies"] if r["item_id"] == m}
+    assert len(rows["offline720"]["devices"]) == 1 and rows["offline1080"]["devices"] == []
+    assert rows["offline1080"]["direct"] == 1 and rows["offline1080"]["delete_at"] is None
+
+
+def test_other_quality_waiting_for_another_user_is_kept():
+    lib, a, b = _lib(), _user("a"), _user("b")
+    m = _movie(lib, _uniq("Film"), media=H265_1080)
+    db.ex("UPDATE items SET height = 1080 WHERE id = ?", (m,))
+    offline.api_offline_request(offline.OfflineBody(item_id=m, quality="1080"), a)
+    offline.api_offline_request(offline.OfflineBody(item_id=m, quality="720"), b)  # B will 720p: A's 1080p bleibt in der Warteschlange
+    assert {r["profile"] for r in db.q("SELECT profile FROM optimized WHERE item_id = ?", (m,))} == {"offline720", "offline1080"}
+    offline.api_offline_request(offline.OfflineBody(item_id=m, quality="1080"), b)  # B wechselt: B's 720p hat sonst niemand -> weg
+    assert {r["profile"] for r in db.q("SELECT profile FROM optimized WHERE item_id = ?", (m,))} == {"offline1080"}

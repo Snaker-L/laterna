@@ -510,9 +510,9 @@
         const sl = [...seasons.keys()].sort((a, b) => a - b), sName = s => s ? `Staffel ${s}` : "Specials";
         const poster = rows[0].show_id ? `<img class="offposter" src="/api/items/${rows[0].show_id}/image/poster" alt="" loading="lazy" onerror="this.remove()">` : "";
         const head = sub => `${poster}<div class="offname"><b>${esc(name)}</b><div class="hint">${sub}</div></div>`;
-        if (sl.length === 1) return grp(base, head(`${sName(sl[0])} · ${eps(rows.length)}`), rows, table(rows, true));
-        return grp(base, head(`${sl.length} Staffeln · ${eps(rows.length)}`), rows, sl.map(s => grp(`${base}:${s}`,
-          `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s).length)}</div></div>`, seasons.get(s), table(seasons.get(s), true), "offseason")).join(""));
+        if (sl.length === 1) return grp(base, head(`${sName(sl[0])} · ${eps(rows)}`), rows, table(rows, true));
+        return grp(base, head(`${sl.length} Staffeln · ${eps(rows)}`), rows, sl.map(s => grp(`${base}:${s}`,
+          `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s))}</div></div>`, seasons.get(s), table(seasons.get(s), true), "offseason")).join(""));
       }).join("");
       // nach einem Neuaufbau der Datenbank: Downloads, deren Nummer zu keinem Titel mehr sicher passt - mit dem Titel vom Gerät
       const lostHtml = lost.length ? grp(`${d.device_id}:lost`, `<div class="offname"><b>Nicht mehr zugeordnet</b><div class="hint">${lost.length} Download${lost.length === 1 ? "" : "s"} · Titel wie auf dem Gerät</div></div>`, lost,
@@ -1109,13 +1109,24 @@
     const keepOpen = () => localStorage.setItem("laterna.offopen", JSON.stringify([...opened].slice(-200)));
     const devHint = "Was die Handy/Tablet-App diesem Server gemeldet hat. Die App meldet sich beim Start, nach „Offline verfügbar“ und wenn ein Download fertig ist (ältere App-Versionen nur beim Start).";
     const lastOf = r => r.requests.map(q => q.downloaded_at || 0).reduce((a, b) => Math.max(a, b), 0) || (r.status === "done" ? r.finished_at : 0);
-    const delCell = (r, keep) => r.keep ? `<span class="ok" title="Vom Admin offline bereitgestellt: wird nicht automatisch gelöscht">bereitgestellt</span>` : r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !keep && r.status === "done" ? `<span class="hint">nie</span>` : "";
-    const row = (r, keep, inShow) => {
-      const req = r.requests.length ? r.requests.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span></div>`).join("") : r.keep ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
-      const dev = r.devices.length ? r.devices.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
+    const delCell = (r, keep) => r.direct ? `<span class="hint" title="Das Gerät lädt die Originaldatei – auf dem Server liegt keine eigene Kopie">–</span>` : r.keep ? `<span class="ok" title="Vom Admin offline bereitgestellt: wird nicht automatisch gelöscht">bereitgestellt</span>` : r.delete_at ? `<span title="${when(r.delete_at)}">${inH(r.delete_at)}</span>` : !keep && r.status === "done" ? `<span class="hint">nie</span>` : "";
+    const own = r => r.direct ? 0 : (r.size || 0);  // Original direkt: belegt keinen zusätzlichen Platz
+    const titles = rows => new Set(rows.map(r => r.item_id)).size;
+    // Kopien desselben Titels (720p und 1080p) zusammen, in der Reihenfolge der Liste
+    const byItem = rows => { const m = new Map(); rows.forEach(r => { if (!m.has(r.item_id)) m.set(r.item_id, []); m.get(r.item_id).push(r); }); return [...m.values()].map(v => v.sort((a, b) => a.profile.localeCompare(b.profile, "de", {numeric: true}))); };
+    const row = (vs, keep, inShow) => {
+      const r = vs[0], many = vs.length > 1, tag = v => many ? ` <span class="hint">· ${qual(v)}</span>` : "";
+      const line = f => vs.map(v => `<div class="vl">${f(v)}</div>`).join("");
+      const reqs = vs.flatMap(v => v.requests.map(q => ({...q, v})));
+      const req = reqs.length ? reqs.map(q => `<div>${esc(q.user)} <span class="hint">${when(q.requested_at)}</span>${tag(q.v)}</div>`).join("") : vs.some(v => v.keep) ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
+      const devs = vs.flatMap(v => v.devices.map(d => ({...d, v})));
+      const dev = devs.length ? devs.map(d => `<div>${esc(d.device)}${d.state && d.state !== "done" ? ` <span class="hint">· lädt</span>` : ""}${tag(d.v)}</div>`).join("") : `<span class="hint" title="${esc(devHint)}">nicht gemeldet</span>`;
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
-      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${qual(r)}</td><td>${req}</td><td>${dev}</td><td>${when(lastOf(r))}</td><td>${stat(r)}${r.status === "error" ? errWhy(r) : ""}</td><td>${r.size ? fmtBytes(r.size) : ""}</td>
-        <td>${delCell(r, keep)}</td><td class="offact">${r.status === "error" ? `<button data-retry="${r.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${r.id}">${r.status === "done" ? "Löschen" : r.status === "error" ? "Löschen" : "Abbrechen"}</button></td></tr>`;
+      const q = v => qual(v) + (v.direct ? ` <span class="hint" title="Das Original passt schon für das Gerät (Bild, Ton, Größe): es wird ohne Umwandlung heruntergeladen">Original</span>` : "");
+      const sz = v => v.size ? (v.direct ? `<span class="hint" title="Originaldatei – belegt keinen zusätzlichen Platz">${fmtBytes(v.size)}</span>` : fmtBytes(v.size)) : "";
+      const act = v => `${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button> ` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : many ? `title="Die ${qual(v)}-Kopie löschen"` : ""}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}${many ? " " + qual(v) : ""}</button>`;
+      return `<tr><td>${t}</td><td>${orig(r)}</td><td>${line(q)}</td><td>${req}</td><td>${dev}</td><td>${when(vs.map(lastOf).reduce((a, b) => Math.max(a, b), 0))}</td><td>${line(v => stat(v) + (v.status === "error" ? errWhy(v) : ""))}</td><td>${line(sz)}</td>
+        <td>${line(v => delCell(v, keep))}</td><td class="offact">${line(act)}</td></tr>`;
     };
     // Fehlergrund lesbar unter „Fehler“: die letzte Zeile der ffmpeg-Ausgabe (dort steht, was schiefging), gekürzt; ganz beim Darüberfahren
     const errWhy = r => {
@@ -1123,11 +1134,11 @@
       return last ? `<div class="hint offerr" title="${esc(r.error)}">${esc(last.length > 90 ? "…" + last.slice(-89) : last)}</div>` : "";
     };
     const table = (rows, keep, inShow) => `<div class="tblwrap"><table class="tvtable dltable offtable"><tr><th>${inShow ? "Folge" : "Titel"}</th><th>Original</th><th>Qualität</th><th>Angefordert von</th><th title="${esc(devHint)}">Auf Geräten</th><th>Zuletzt geladen</th><th>Status</th><th>Größe</th><th>Löschung</th><th></th></tr>
-      ${rows.map(r => row(r, keep, inShow)).join("")}</table></div>`;
+      ${byItem(rows).map(vs => row(vs, keep, inShow)).join("")}</table></div>`;
     // Zusammenfassung einer Gruppe (Serie oder Staffel) für die zugeklappte Zeile
     const summary = rows => {
       const n = s => rows.filter(r => r.status === s).length, run = rows.filter(r => r.status === "running");
-      const size = rows.reduce((a, r) => a + (r.size || 0), 0);
+      const size = rows.reduce((a, r) => a + own(r), 0);
       const devs = [...new Set(rows.flatMap(r => r.devices.map(d => d.device)))];
       const users = [...new Set(rows.flatMap(r => r.requests.map(q => q.user)))];
       const st = [n("done") === rows.length ? "alle fertig" : n("done") ? `${n("done")} fertig` : "",
@@ -1153,14 +1164,14 @@
         const name = rows[0].show_title || "Serie", seasons = new Map();
         rows.forEach(r => { const s = r.season_number || 0; if (!seasons.has(s)) seasons.set(s, []); seasons.get(s).push(r); });
         const sl = [...seasons.keys()].sort((a, b) => a - b), sName = s => s ? `Staffel ${s}` : "Specials";
-        const eps = n => `${n} Folge${n === 1 ? "" : "n"}`;
+        const eps = list => { const n = titles(list); return `${n} Folge${n === 1 ? "" : "n"}${list.length > n ? ` · ${list.length} Kopien` : ""}`; };
         const poster = rows[0].show_id ? `<img class="offposter" src="/api/items/${rows[0].show_id}/image/poster" alt="" loading="lazy" onerror="this.remove()">` : "";
         const head = sub => `${poster}<div class="offname"><b>${esc(name)}</b><div class="hint">${sub}</div></div>`;
         if (sl.length === 1)  // nur eine Staffel: gleich die Folgen
-          return group(`show:${sid}`, head(`${sName(sl[0])} · ${eps(rows.length)}`), rows, table(rows, keep, true), `${name}, ${sName(sl[0])} (${eps(rows.length)})`);
-        const inner = sl.map(s => group(`show:${sid}:${s}`, `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s).length)}</div></div>`,
-          seasons.get(s), table(seasons.get(s), keep, true), `${name}, ${sName(s)} (${eps(seasons.get(s).length)})`, "offseason")).join("");
-        return group(`show:${sid}`, head(`${sl.length} Staffeln · ${eps(rows.length)}`), rows, inner, `${name} – alle ${eps(rows.length)}`);
+          return group(`show:${sid}`, head(`${sName(sl[0])} · ${eps(rows)}`), rows, table(rows, keep, true), `${name}, ${sName(sl[0])} (${eps(rows)})`);
+        const inner = sl.map(s => group(`show:${sid}:${s}`, `<div class="offname"><b>${sName(s)}</b><div class="hint">${eps(seasons.get(s))}</div></div>`,
+          seasons.get(s), table(seasons.get(s), keep, true), `${name}, ${sName(s)} (${eps(seasons.get(s))})`, "offseason")).join("");
+        return group(`show:${sid}`, head(`${sl.length} Staffeln · ${eps(rows)}`), rows, inner, `${name} – alle ${eps(rows)}`);
       }).join("");
     };
     el.addEventListener("toggle", e => {
@@ -1195,13 +1206,13 @@
     const render = async () => {
       const [c, conv] = await Promise.all([api("/offline/copies"), api("/conversions")]);
       const other = conv.items.filter(r => r.status === "done" && !/^offline/.test(r.profile));
-      const total = c.copies.reduce((n, r) => n + (r.size || 0), 0);
+      const total = c.copies.reduce((n, r) => n + own(r), 0);
       const body = $("#offbody", el); if (!body) return;
       const libs = new Map();
       c.copies.forEach(r => { const k = String(r.library_id || 0); if (!libs.has(k)) libs.set(k, {name: r.library_name || "Ohne Mediathek", rows: []}); libs.get(k).rows.push(r); });
       if (tab !== "all" && !libs.has(tab)) tab = "all";
       const rows = tab === "all" ? c.copies : libs.get(tab).rows;
-      const sum = list => `${list.length} Kopie${list.length === 1 ? "" : "n"} · ${fmtBytes(list.reduce((n, r) => n + (r.size || 0), 0))}`;
+      const sum = list => `${list.length} Kopie${list.length === 1 ? "" : "n"} · ${fmtBytes(list.reduce((n, r) => n + own(r), 0))}`;
       const so = c.storage, store = so ? `<p class="hint offstore">Speicherort neuer Offline-Kopien: <code>${esc(so.dir)}</code>${so.own ? "" : " (gleicher Ordner wie die optimierten Versionen – mit einem eigenen Ordner, z. B. auf der NAS, lassen sich die bestehenden Kopien danach hierher verschieben)"} · ${so.free_gb} GB frei${so.ok ? "" : ` – <span class="bad">weniger als ${so.min_free_gb} GB, neue Offline-Kopien warten</span>`} · <a href="#aufgaben" style="color:var(--accent)">${so.own ? "ändern" : "eigenen Ordner festlegen"}</a></p>` : "";
       // bestehende Kopien an einem anderen Ort (z. B. nach dem Wechsel des Offline-Ordners): Knopf zum Verschieben, danach Fortschritt
       const mv = c.move, recent = mv && mv.finished_at && Date.now() / 1000 - mv.finished_at < 600;
@@ -1220,7 +1231,7 @@
       ${eps.length ? `<h3 class="offh">Serien <span class="hint">${sum(eps)}</span></h3>${showsHtml(eps, c.keep_days)}` : ""}`
       : `<div class="empty">Keine Offline-Kopien auf dem Server. Sie entstehen, wenn jemand in der Handy/Tablet-App „Offline verfügbar“ wählt.</div>`}
       ${other.length ? `<h3 style="margin-top:2em">Weitere optimierte Versionen</h3>${convTable(other, true)}` : ""}`;
-      el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm("Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
+      el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm(b.dataset.direct ? "Diesen Eintrag entfernen? Die Originaldatei in der Mediathek bleibt, Downloads auf den Geräten auch." : "Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
     };
     await render();
     timers.push(setInterval(() => render().catch(() => {}), 15000));
