@@ -108,7 +108,7 @@
       `${LINK("https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade", "Microsoft Entra › App-Registrierungen")} öffnen und mit deinem Microsoft-Konto anmelden (falls verlangt, das kostenlose Konto für Entra/Azure anlegen).`,
       "„Neue Registrierung“: Name <b>Laterna</b>, Kontotyp <b>„Konten in einem beliebigen Organisationsverzeichnis und persönliche Microsoft-Konten“</b>, Umleitungs-URI leer lassen → „Registrieren“.",
       "Links <b>„Authentifizierung“</b> → ganz unten <b>„Öffentliche Clientflows zulassen“ auf „Ja“</b> → „Speichern“.",
-      "Links <b>„API-Berechtigungen“</b> → „Berechtigung hinzufügen“ → Microsoft Graph → Delegiert → <b>Files.ReadWrite</b> und <b>offline_access</b> anhaken → hinzufügen.",
+      "Links <b>„API-Berechtigungen“</b> → „Berechtigung hinzufügen“ → Microsoft Graph → Delegiert → <b>Files.ReadWrite.AppFolder</b>, <b>offline_access</b>, <b>openid</b>, <b>profile</b> und <b>email</b> anhaken → hinzufügen.",
       "Links <b>„Übersicht“</b>: die <b>Anwendungs-ID (Client)</b> kopieren und unten einfügen."]},
     gdrive: {fields: [["client_id", "Client-ID", "…apps.googleusercontent.com"], ["client_secret", "Clientschlüssel", "GOCSPX-…"]], steps: [
       `${LINK("https://console.cloud.google.com/projectcreate", "Google Cloud Console")} öffnen und ein Projekt <b>Laterna</b> anlegen.`,

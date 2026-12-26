@@ -16,6 +16,7 @@ secrets.yml
 secrets.json
 *.secret
 client_secret*
+app/cloud_builtin.json
 *.jks
 *.keystore
 *.p12

@@ -2483,8 +2483,8 @@
         const logged = login && login.provider === prov ? login : (mine && t.token_set ? {account: t.account} : null);
         return `<div class="bkcloud"><p>${logged ? `<span class="ok">✓ Angemeldet${logged.account ? " als " + esc(logged.account) : ""}</span>` : "Noch nicht angemeldet."} Sicherungen landen im ${esc(info.where)}.</p>
           <button type="button" class="${logged ? "" : "primary"}" id="btlogin">${logged ? "Neu anmelden" : "Bei " + esc(info.label) + " anmelden"}</button> <span id="btloginmsg" class="hint"></span></div>
-          <details class="bkapp" ${info.builtin || (mine && t.client_id) ? "" : "open"}><summary>Eigene App ${info.builtin ? "(optional)" : "(nötig)"}</summary>
-          <p class="hint">${info.builtin ? "Nur nötig, wenn du statt der App von Laterna eine eigene verwenden willst." : `In diesem Laterna ist für ${esc(info.label)} noch keine App-Kennung eingebaut.`} Eine eigene App legst du einmalig beim Anbieter an (<a href="${esc(info.app_help)}" target="_blank" rel="noopener" style="color:var(--accent)">Anleitung ↗</a>) und trägst ihre Kennung hier ein.</p>
+          <details class="bkapp"><summary>${info.builtin ? "Eigene App (nicht nötig)" : "App-Kennung"} ${mine && t.client_id ? "(eingetragen)" : ""}</summary>
+          <p class="hint">${info.builtin ? `Laterna bringt für ${esc(info.label)} eine App mit – einfach anmelden. Nur ausfüllen, wenn du stattdessen eine eigene App verwenden willst (<a href="${esc(info.app_help)}" target="_blank" rel="noopener" style="color:var(--accent)">Anleitung des Anbieters ↗</a>).` : `Für ${esc(info.label)} legst du einmalig eine eigene App an – „Bei ${esc(info.label)} anmelden“ führt dich Schritt für Schritt durch und trägt die Kennung hier ein. Ändern nur, wenn du eine andere App verwenden willst (<a href="${esc(info.app_help)}" target="_blank" rel="noopener" style="color:var(--accent)">Anleitung des Anbieters ↗</a>).`}</p>
           ${fieldsHtml("cloud", sel)}</details>`;
       }
       const pre = (R.PRESETS || {})[type];

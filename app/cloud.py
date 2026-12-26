@@ -7,7 +7,7 @@ Anmeldung:
   Dropbox                 Laterna zeigt einen Link zur Dropbox-Seite, dort „Zulassen“, den angezeigten Code kopieren und
                           in Laterna einfügen (PKCE, ohne App-Geheimnis).
 
-Laterna bekommt dabei nur Zugriff auf den eigenen Ordner (OneDrive: Laterna, Google Drive: nur von Laterna angelegte
+Laterna bekommt dabei nur Zugriff auf den eigenen Ordner (OneDrive: Apps › Laterna, Google Drive: nur von Laterna angelegte
 Dateien, Dropbox: Apps › <App-Name>). Gespeichert wird der Erneuerungs-Schlüssel (refresh_token) in den
 Sicherungs-Einstellungen; das Passwort des Kontos sieht Laterna nie.
 
@@ -25,20 +25,35 @@ from pathlib import Path
 CHUNK = 8 * 1024 * 1024  # Vielfaches von 320 KiB (OneDrive) und 256 KiB (Google)
 FOLDER = "Laterna"
 PROVIDERS = {
-    "onedrive": {"label": "OneDrive", "flow": "device", "where": "Ordner „Laterna“ in deinem OneDrive",
+    "onedrive": {"label": "OneDrive", "flow": "device", "where": "Ordner Apps › Laterna in deinem OneDrive",
                  "app_help": "https://learn.microsoft.com/entra/identity-platform/quickstart-register-app"},
     "gdrive": {"label": "Google Drive", "flow": "device", "where": "Ordner „Laterna“ in deinem Google Drive (Laterna sieht nur die eigenen Dateien)",
                "app_help": "https://developers.google.com/identity/protocols/oauth2/limited-input-device"},
     "dropbox": {"label": "Dropbox", "flow": "code", "where": "Ordner Apps › Laterna in deiner Dropbox",
                 "app_help": "https://www.dropbox.com/developers/apps"},
 }
+
+
+def _built_secret(key: str) -> str:
+    """App-Geheimnisse des Projekts (nur Google): nicht im Repo, der Release-Build legt sie als cloud_builtin.json ins Image."""
+    import json
+    try:
+        return (json.loads((Path(__file__).with_name("cloud_builtin.json")).read_text("utf-8")).get(key) or "").strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 # Öffentliche App-Kennungen des Laterna-Projekts; leer = der Admin trägt unter „Eigene App“ eine eigene ein
-BUILTIN = {"onedrive": ("", ""), "gdrive": ("", ""), "dropbox": ("", "")}
+BUILTIN = {"onedrive": ("596ca611-2ca7-4e14-8469-91e60404c684", ""),
+           "gdrive": ("1030364377122-8t6o8m65oq50rv13ekcrs0ak7b45gk1b.apps.googleusercontent.com", _built_secret("gdrive_secret")),
+           "dropbox": ("", "")}
 ENV = {"onedrive": ("LATERNA_ONEDRIVE_CLIENT_ID", ""), "gdrive": ("LATERNA_GDRIVE_CLIENT_ID", "LATERNA_GDRIVE_CLIENT_SECRET"),
        "dropbox": ("LATERNA_DROPBOX_APP_KEY", "")}
 
 MS_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
-MS_SCOPE = "Files.ReadWrite User.Read offline_access"
+# nur der App-Ordner (Apps › Laterna); openid/profile/email liefern den Kontonamen zur Anzeige
+MS_SCOPE = "Files.ReadWrite.AppFolder offline_access openid profile email"
+MS_SCOPE_OLD = "Files.ReadWrite User.Read offline_access"  # Anmeldungen vor 1.4.26: Ordner „Laterna“ im OneDrive
 GRAPH = "https://graph.microsoft.com/v1.0"
 G_SCOPE = "https://www.googleapis.com/auth/drive.file"
 G_FILES = "https://www.googleapis.com/drive/v3/files"
@@ -63,7 +78,10 @@ def client(provider: str, t: dict | None = None) -> tuple[str, str]:
     e1, e2 = ENV[provider]
     if os.environ.get(e1):
         return os.environ[e1].strip(), (os.environ.get(e2) or "").strip() if e2 else ""
-    return BUILTIN[provider]
+    cid, csec = BUILTIN[provider]
+    if provider == "gdrive" and not csec:  # selbst gebaut ohne das Geheimnis des Projekts: Google geht dann nur mit eigener App
+        return "", ""
+    return cid, csec
 
 
 def available() -> dict:
@@ -101,7 +119,7 @@ def start_login(provider: str, client_id: str = "", client_secret: str = "") -> 
     cid, csec = client(provider, {"client_id": client_id, "client_secret": client_secret})
     label = PROVIDERS[provider]["label"]
     if not cid:
-        raise ValueError(f"Für {label} fehlt noch die App-Kennung – unter „Eigene App“ eintragen")
+        raise ValueError(f"Für {label} fehlt noch die App-Kennung – auf „Bei {label} anmelden“ klicken, Laterna führt dich durch die Einrichtung")
     flow = {"provider": provider, "client_id": cid, "client_secret": csec, "state": "pending", "error": "",
             "token": None, "account": "", "next": 0}
     out = {}
@@ -139,9 +157,11 @@ def start_login(provider: str, client_id: str = "", client_secret: str = "") -> 
 def _finish(flow: dict, j: dict) -> None:
     tok = {"access_token": j["access_token"], "refresh_token": j.get("refresh_token") or "",
            "expires": time.time() + int(j.get("expires_in") or 3600)}
+    if flow["provider"] == "onedrive":
+        tok["app"] = True
     flow["token"] = tok
     try:
-        flow["account"] = _account(flow["provider"], tok["access_token"])
+        flow["account"] = _id_name(j.get("id_token")) or _account(flow["provider"], tok["access_token"])
     except Exception:  # Kontoname nur zur Anzeige
         flow["account"] = ""
     flow["state"] = "done"
@@ -206,6 +226,17 @@ def take_login(fid: str) -> dict:
     return {"provider": flow["provider"], "token": dict(flow["token"]), "account": flow["account"]}
 
 
+def _id_name(id_token: str | None) -> str:
+    """Kontoname aus dem Anmelde-Ausweis (id_token) - nur zur Anzeige, daher ohne Signaturprüfung."""
+    import json
+    try:
+        p = id_token.split(".")[1]
+        j = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+        return j.get("preferred_username") or j.get("email") or j.get("name") or ""
+    except Exception:
+        return ""
+
+
 def _account(provider: str, access: str) -> str:
     h = {"Authorization": f"Bearer {access}"}
     with _http() as c:
@@ -226,7 +257,7 @@ def refresh(provider: str, tok: dict, t: dict | None = None) -> dict:
     cid, csec = client(provider, t)
     data = {"client_id": cid, "refresh_token": tok["refresh_token"], "grant_type": "refresh_token"}
     if provider == "onedrive":
-        url, data["scope"] = f"{MS_AUTH}/token", MS_SCOPE
+        url, data["scope"] = f"{MS_AUTH}/token", MS_SCOPE if tok.get("app") else MS_SCOPE_OLD
     elif provider == "gdrive":
         url, data["client_secret"] = "https://oauth2.googleapis.com/token", csec
     else:
@@ -304,8 +335,15 @@ class CloudTarget:
             return 0
 
     # --- OneDrive
-    def _od(self, name: str = "") -> str:
-        return f"{GRAPH}/me/drive/root:/{FOLDER}" + (f"/{urllib.parse.quote(name)}" if name else "")
+    def _od(self, name: str) -> str:
+        if (self.t.get("token") or {}).get("app"):
+            return f"{GRAPH}/me/drive/special/approot:/{urllib.parse.quote(name)}"
+        return f"{GRAPH}/me/drive/root:/{FOLDER}/{urllib.parse.quote(name)}"
+
+    def _od_children(self) -> str:
+        if (self.t.get("token") or {}).get("app"):
+            return f"{GRAPH}/me/drive/special/approot/children"
+        return f"{GRAPH}/me/drive/root:/{FOLDER}:/children"
 
     # --- Google Drive
     def _g_folder(self, c, create: bool) -> str | None:
@@ -388,7 +426,7 @@ class CloudTarget:
         out = []
         with _http() as c:
             if self.p == "onedrive":
-                url = self._od() + ":/children?$select=name,size,lastModifiedDateTime,file&$top=200"
+                url = self._od_children() + "?$select=name,size,lastModifiedDateTime,file&$top=200"
                 while url:
                     r = self._check(c.get(url, headers=self._h()), "Auflisten", ok404=True)
                     if r.status_code == 404:

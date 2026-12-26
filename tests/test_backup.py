@@ -312,3 +312,64 @@ def test_expired_access_is_renewed_and_saved(monkeypatch):
     assert tg._access() == "neu"
     assert json.loads(db.get_setting("backup"))["target"]["token"]["refresh_token"] == "r2"
     db.set_setting("backup", "{}")
+
+
+def test_onedrive_new_logins_use_only_the_app_folder(monkeypatch, tmp_path):
+    from app import cloud
+    calls = []
+    monkeypatch.setattr(cloud, "_http", lambda: _FakeHttp(calls))
+    f = tmp_path / "x"
+    f.write_bytes(b"01")
+    tok = {"access_token": "a", "expires": time.time() + 3600}
+    cloud.CloudTarget({"type": "cloud", "provider": "onedrive", "token": {**tok, "app": True}}).put(f, "s 1.zip")
+    cloud.CloudTarget({"type": "cloud", "provider": "onedrive", "token": tok}).put(f, "s 1.zip")
+    urls = [c[1] for c in calls if c[1].endswith("createUploadSession")]
+    assert urls[0] == cloud.GRAPH + "/me/drive/special/approot:/s%201.zip:/createUploadSession"
+    assert urls[1] == cloud.GRAPH + "/me/drive/root:/Laterna/s%201.zip:/createUploadSession"  # ältere Anmeldung bleibt beim alten Ordner
+    t = cloud.CloudTarget({"type": "cloud", "provider": "onedrive", "token": {**tok, "app": True}})
+    assert t._od_children() == cloud.GRAPH + "/me/drive/special/approot/children"
+
+
+def test_onedrive_refresh_keeps_the_scope_of_the_login(monkeypatch):
+    from app import cloud
+    sent = []
+
+    class H(_FakeHttp):
+        def post(self, url, content=None, json=None, data=None, headers=None, params=None):
+            sent.append(data)
+            return _Resp({"access_token": "n"})
+    monkeypatch.setattr(cloud, "_http", lambda: H([]))
+    new = cloud.refresh("onedrive", {"refresh_token": "r", "app": True})
+    cloud.refresh("onedrive", {"refresh_token": "r"})
+    assert sent[0]["scope"] == cloud.MS_SCOPE and "Files.ReadWrite.AppFolder" in cloud.MS_SCOPE
+    assert sent[1]["scope"] == cloud.MS_SCOPE_OLD
+    assert new["app"] is True and new["refresh_token"] == "r"
+
+
+def test_account_name_from_id_token():
+    import base64 as b64
+    from app import cloud
+    payload = b64.urlsafe_b64encode(json.dumps({"preferred_username": "konto@example.org"}).encode()).rstrip(b"=").decode()
+    assert cloud._id_name(f"x.{payload}.y") == "konto@example.org"
+    assert cloud._id_name(None) == "" and cloud._id_name("kaputt") == ""
+    assert cloud.available()["onedrive"]["builtin"] is True
+
+
+def test_google_needs_the_project_secret_from_the_build(monkeypatch):
+    from app import cloud
+    cid = cloud.BUILTIN["gdrive"][0]
+    monkeypatch.delenv("LATERNA_GDRIVE_CLIENT_ID", raising=False)
+    monkeypatch.setitem(cloud.BUILTIN, "gdrive", (cid, ""))
+    assert cloud.client("gdrive") == ("", "") and cloud.available()["gdrive"]["builtin"] is False
+    monkeypatch.setitem(cloud.BUILTIN, "gdrive", (cid, "geheim"))
+    assert cloud.client("gdrive") == (cid, "geheim") and cloud.available()["gdrive"]["builtin"] is True
+    assert cloud.client("gdrive", {"client_id": "eigene", "client_secret": "s"}) == ("eigene", "s")
+
+
+def test_built_secret_file(monkeypatch, tmp_path):
+    from app import cloud
+    f = tmp_path / "cloud.py"
+    monkeypatch.setattr(cloud, "__file__", str(f))
+    assert cloud._built_secret("gdrive_secret") == ""
+    (tmp_path / "cloud_builtin.json").write_text('{"gdrive_secret": " s1 "}', "utf-8")
+    assert cloud._built_secret("gdrive_secret") == "s1"
