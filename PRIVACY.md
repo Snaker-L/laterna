@@ -37,7 +37,7 @@ Die Mediendateien selbst (Filme, Serien, Musik) sind **nicht** enthalten. Legt d
 
 - **Google Drive:** Laterna nutzt nur die Berechtigung `drive.file`. Damit sieht Laterna ausschließlich die Dateien und Ordner, die es selbst angelegt hat (Ordner „Laterna“). Auf alle anderen Dateien im Google Drive hat Laterna keinen Zugriff.
 - **OneDrive:** Laterna nutzt die Berechtigung `Files.ReadWrite.AppFolder` und damit nur den eigenen App-Ordner („Apps › Laterna“). Anmeldungen, die mit einer Version vor 1.4.26 eingerichtet wurden, nutzen weiterhin den Ordner „Laterna“ ganz oben im OneDrive.
-- **Dropbox:** Laterna nutzt eine App mit Zugriff nur auf den eigenen App-Ordner („Apps › Laterna“).
+- **Dropbox:** Laterna nutzt eine App mit Zugriff nur auf den eigenen App-Ordner („Apps › Laterna-Backup“).
 
 ### Wo das Anmelde-Token gespeichert wird
 
@@ -52,7 +52,7 @@ Sichert der Betreiber den Teil „Einstellungen & Benutzer“, steckt das Token 
   - Google: https://myaccount.google.com/connections
   - Microsoft: https://account.live.com/consent/Manage
   - Dropbox: https://www.dropbox.com/account/connected_apps
-- **Sicherungen löschen:** In Laterna unter Einstellungen › System › Sicherung einzelne Sicherungen löschen, oder den Ordner „Laterna“ bzw. „Apps › Laterna“ direkt im Cloud-Speicher löschen.
+- **Sicherungen löschen:** In Laterna unter Einstellungen › System › Sicherung einzelne Sicherungen löschen, oder den Ordner „Laterna“, „Apps › Laterna“ bzw. „Apps › Laterna-Backup“ direkt im Cloud-Speicher löschen.
 - **Alles löschen:** Laterna deinstallieren und den Konfigurationsordner löschen. Damit sind alle Daten auf dem Server entfernt.
 
 ### Keine Weitergabe, keine Werbung, kein Tracking
@@ -108,7 +108,7 @@ The media files themselves (movies, shows, music) are **not** included. If the o
 
 - **Google Drive:** Laterna only uses the `drive.file` scope. Laterna can therefore only see the files and folders it created itself (folder "Laterna"). It has no access to any other file in Google Drive.
 - **OneDrive:** Laterna uses the `Files.ReadWrite.AppFolder` permission and therefore only its own app folder ("Apps › Laterna"). Connections set up with a version before 1.4.26 keep using the "Laterna" folder at the top level of OneDrive.
-- **Dropbox:** Laterna uses an app that can only access its own app folder ("Apps › Laterna").
+- **Dropbox:** Laterna uses an app that can only access its own app folder ("Apps › Laterna-Backup").
 
 ### Where the sign-in token is stored
 
@@ -123,7 +123,7 @@ If the operator backs up "settings & users", the token is also part of the backu
   - Google: https://myaccount.google.com/connections
   - Microsoft: https://account.live.com/consent/Manage
   - Dropbox: https://www.dropbox.com/account/connected_apps
-- **Delete backups:** Delete individual backups in Laterna under Settings › System › Backup, or delete the "Laterna" or "Apps › Laterna" folder directly in the cloud storage.
+- **Delete backups:** Delete individual backups in Laterna under Settings › System › Backup, or delete the "Laterna", "Apps › Laterna" or "Apps › Laterna-Backup" folder directly in the cloud storage.
 - **Delete everything:** Uninstall Laterna and delete its configuration folder. This removes all data from the server.
 
 ### No sharing, no advertising, no tracking
