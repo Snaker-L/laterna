@@ -642,7 +642,8 @@ def run_backup(parts: list[str] | None = None, t: dict | None = None) -> dict:
                 tg.delete(x["name"])
             except (OSError, ValueError) as e:
                 log.warning("Alte Sicherung %s nicht gelöscht: %s", x["name"], e)
-        db.set_setting("backup_last", json.dumps({"at": int(time.time()), "name": local.name, "size": local.stat().st_size, "ok": True}))
+        db.set_setting("backup_last", json.dumps({"at": int(time.time()), "name": local.name, "size": local.stat().st_size, "ok": True,
+                                                  "parts": [p for p in PARTS if p in parts or (p == "settings" and "library" in parts)]}))
         log.info("Sicherung erstellt: %s (%.1f MB)", local.name, local.stat().st_size / 2 ** 20)
         return {"name": local.name, "size": local.stat().st_size}
     except Exception as e:

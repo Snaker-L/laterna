@@ -58,7 +58,9 @@
     const lb = $("#rstlogin");
     if (lb) lb.onclick = async () => {
       const c = tgt();
-      try { const r = await LaternaRestore.cloudLogin(prov, {client_id: c.client_id, client_secret: c.client_secret}); login = {provider: prov, flow: r.flow, account: r.account};
+      try { const r = await LaternaRestore.cloudLogin(prov, {client_id: c.client_id, client_secret: c.client_secret, builtin: info.builtin !== false, label: info.label || prov});
+        ["client_id", "client_secret"].forEach(k => { const i = $("#rf_" + k); if (i && r[k]) i.value = r[k]; });
+        login = {provider: prov, flow: r.flow, account: r.account};
         $("#rstlogged").textContent = "✓ Angemeldet" + (r.account ? " als " + r.account : ""); $("#rstsearch").click(); }
       catch (e) { if (e.message !== "Anmeldung abgebrochen") $("#rstlogged").textContent = e.message; }
     };

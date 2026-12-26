@@ -2541,7 +2541,10 @@
       if (lb) lb.onclick = async () => {
         const provider = sel.split(":")[1], c = curTarget();
         try {
-          const r = await LaternaRestore.cloudLogin(provider, {client_id: c.client_id, client_secret: c.client_secret});
+          const info = d.cloud[provider], set = (k, v) => { const i = $("#bt_" + k, el); if (i && v) i.value = v; };
+          const r = await LaternaRestore.cloudLogin(provider, {client_id: c.client_id || (t.provider === provider && t.client_id) || "", client_secret: c.client_secret,
+            builtin: info.builtin || !!(t.provider === provider && t.client_id), label: info.label});
+          set("client_id", r.client_id); set("client_secret", r.client_secret);
           login = {provider, flow: r.flow, account: r.account};
           await api("/backup", {method: "PUT", body: {target: curTarget()}});
           toast(`Bei ${d.cloud[provider].label} angemeldet${r.account ? " als " + r.account : ""} – gespeichert`);
@@ -2552,8 +2555,16 @@
     showFields();
     $("#bttype", el).onchange = showFields;
     const curParts = () => [...el.querySelectorAll("[data-part]:checked")].map(c => c.dataset.part);
-    el.querySelectorAll("[data-part=library]").forEach(c => c.onchange = () => { if (c.checked) $("[data-part=settings]", el).checked = true; });
-    el.querySelectorAll("[data-part=settings]").forEach(c => c.onchange = () => { if (!c.checked) $("[data-part=library]", el).checked = false; });
+    // Ein Haken gilt sofort - auch für „Jetzt sichern“ und die automatischen Sicherungen (bisher erst nach „Speichern“)
+    const saveParts = async () => {
+      const parts = curParts(); if (!parts.length) { toast("Bitte mindestens einen Teil auswählen"); return; }
+      try { await api("/backup", {method: "PUT", body: {parts}}); d.parts = parts; toast("Gespeichert – gilt ab der nächsten Sicherung"); } catch (e) { toast(e.message); }
+    };
+    el.querySelectorAll("[data-part]").forEach(c => c.onchange = () => {
+      if (c.dataset.part === "library" && c.checked) $("[data-part=settings]", el).checked = true;
+      if (c.dataset.part === "settings" && !c.checked) $("[data-part=library]", el).checked = false;
+      saveParts();
+    });
     $("#bttest", el).onclick = async () => { const m = $("#bttestmsg", el); m.textContent = "Wird geprüft …"; m.className = "hint";
       try { const r = await api("/backup/test", {method: "POST", body: {target: curTarget()}}); m.textContent = r.message; m.className = "hint " + (r.ok ? "ok" : "bad"); } catch (e) { m.textContent = e.message; m.className = "hint bad"; } };
     $("#bksave", el).onclick = async () => {
@@ -2568,7 +2579,7 @@
       const s = await api("/backup/status").catch(() => null); if (!s || !document.body.contains(el)) return;
       const last = s.last || {};
       $("#bkstatus", el).innerHTML = s.running ? `<div class="offmove"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"} … ${esc(s.step || "")}${s.total ? " · " + Math.round(s.done / s.total * 100) + " %" : ""}</span></div>`
-        : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
+        : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}${last.parts ? `<br>Enthält: ${last.parts.map(k => esc((d.parts_info[k] || {}).label || k)).join(", ")}${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).length ? ` · <span class="muted">nicht dabei: ${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).map(k => esc(d.parts_info[k].label)).join(", ")}</span>` : ""}` : ""}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
       el.querySelectorAll("#bkrun,#bkdl").forEach(b => b.disabled = s.running);
       clearTimeout(timer);
       if (s.running) timer = setTimeout(status, 2000);
@@ -2583,7 +2594,9 @@
     };
     const waitJob = async () => { for (;;) { await new Promise(r => setTimeout(r, 1500)); const s = await status(); if (!s || !s.running) return s; } };
     $("#bkrun", el).onclick = async () => {
-      try { await api("/backup/run", {method: "POST"}); status(); const s = await waitJob(); if (s && s.error) toast(s.error); else { toast("Sicherung erstellt"); list(); } } catch (e) { toast(e.message); }
+      const parts = curParts(); if (!parts.length) { toast("Bitte mindestens einen Teil auswählen"); return; }
+      try { if (parts.join() !== d.parts.join()) { await api("/backup", {method: "PUT", body: {parts}}); d.parts = parts; }
+        await api("/backup/run", {method: "POST"}); status(); const s = await waitJob(); if (s && s.error) toast(s.error); else { toast("Sicherung erstellt"); list(); } } catch (e) { toast(e.message); }
     };
     $("#bkdl", el).onclick = async () => {
       const parts = curParts(); if (!parts.length) { toast("Bitte mindestens einen Teil auswählen"); return; }

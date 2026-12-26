@@ -42,9 +42,21 @@ TODO = {
 # Meldungen, die keinen Defekt bedeuten: der Null-Ausgang der Prüfung beschwert sich über Zeitstempel, die ein Player
 # ohnehin selbst ordnet ("non monotonically increasing dts to muxer") - die Datei spielt normal
 # Dolby Vision: ffmpeg versteht die Zusatzdaten (RPU) mancher Dateien nicht - das Bild selbst ist normal
-_HARMLESS = re.compile(r"^\[null @|non monoton|Timestamps are unset|Past duration .* too large|RPU validation|dovi|Dolby Vision", re.I)
+# "Last message repeated N times": nur noch in alten Ergebnissen (seit -v repeat fasst ffmpeg nichts mehr zusammen) - neu prüfen
+_HARMLESS = re.compile(r"^\[null @|non monoton|Timestamps are unset|Past duration .* too large|RPU validation|dovi|Dolby Vision|"
+                       r"Last message repeated", re.I)
 # Die Prüfung selbst ist gescheitert (Zeitüberschreitung, ffmpeg von außen beendet, Datei weg) - kein Befund über die Datei
 _UNCHECKED = re.compile(r"^(\[skip\] |Zeitüberschreitung|ffmpeg rc=-\d|ffmpeg nicht startbar|Datei nicht gefunden)")
+_NOMEM = re.compile(r"Cannot allocate memory|Out of memory|ENOMEM", re.I)
+MEM_LIMIT = 3 * 2 ** 30  # Obergrenze je Prüf-ffmpeg: lieber „nicht prüfbar“ als den ganzen Server in den Speichermangel treiben
+
+
+def _limit_memory() -> None:  # pragma: no cover - läuft im Kindprozess
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (MEM_LIMIT, MEM_LIMIT))
+    except (ImportError, ValueError, OSError):
+        pass
 
 
 def harmless(line: str | None) -> bool:
@@ -65,7 +77,7 @@ _EXPLAIN = [
 _EXPLAIN_SKIP = [
     (r"Datei nicht gefunden", "Die Datei liegt nicht mehr dort, wo Laterna sie kennt (verschoben oder gelöscht). Der nächste Scan räumt den Eintrag auf."),
     (r"Zeitüberschreitung", "Die Datei ließ sich nicht schnell genug lesen – der Server oder das NAS war gerade zu langsam. Über die Datei selbst sagt das nichts."),
-    (r"Signal|rc=-\d", "Die Prüfung wurde abgebrochen, vermutlich weil der Server gerade zu wenig Arbeitsspeicher hatte. Über die Datei selbst sagt das nichts."),
+    (r"Signal|rc=-\d|Arbeitsspeicher", "Die Prüfung wurde abgebrochen, vermutlich weil der Server gerade zu wenig Arbeitsspeicher hatte. Über die Datei selbst sagt das nichts."),
     (r"nicht startbar", "Die Prüfung konnte nicht starten (ffmpeg fehlt oder ist nicht aufrufbar)."),
 ]
 
@@ -137,11 +149,14 @@ def deep_check(path: str, duration: float | None) -> str | None:
     if duration and duration > 60:
         parts.append(["-ss", str(max(0, int(duration) - 20))])  # Ende: hier fallen abgebrochene Downloads auf
     for seek in parts:
-        # -threads 2: wenig Arbeitsspeicher auch bei 4K, damit die Prüfung neben dem Abspielen nicht abgeschossen wird
-        cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-v", "error", "-threads", "2", *seek, "-i", path, "-t", "15",
-               "-map", "0:v:0?", "-map", "0:a:0?", "-f", "null", "-"]
+        # Speicher: ffmpeg hält entpackte Bilder fest, bis der Ton aufholt (Ton beginnt später / Zeitstempel springen) - bei 4K
+        # ~12 MB je Bild, gemessen 4,4 GB für 15 s. Auf 320 px verkleinert bleiben ~150 MB; Fehler beim Entpacken fallen
+        # trotzdem auf, weil vor dem Verkleinern jedes Bild ganz dekodiert wird.
+        # -v repeat: gleiche Meldungen nicht zu "Last message repeated N times" zusammenfassen - jede Zeile wird einzeln bewertet
+        cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-v", "repeat+error", "-threads", "2", *seek, "-i", path, "-t", "15",
+               "-map", "0:v:0?", "-map", "0:a:0?", "-vf", "scale=320:-2", "-f", "null", "-"]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, preexec_fn=_limit_memory if os.name == "posix" else None)
         except subprocess.TimeoutExpired:
             return "[skip] Zeitüberschreitung beim Lesen (Datei/NAS zu langsam oder hängt)"
         except OSError as e:
@@ -149,6 +164,8 @@ def deep_check(path: str, duration: float | None) -> str | None:
         err = [x.strip() for x in (r.stderr or "").splitlines() if x.strip() and not harmless(x.strip())]
         if r.returncode < 0:  # von außen beendet (z. B. zu wenig Arbeitsspeicher) - kein Befund über die Datei
             return f"[skip] Prüfung abgebrochen (Signal {-r.returncode}, z. B. zu wenig Arbeitsspeicher)"
+        if _NOMEM.search(r.stderr or ""):
+            return "[skip] Prüfung abgebrochen: zu wenig Arbeitsspeicher (mehr als 3 GB nötig)"
         if r.returncode != 0 or len(err) >= 10:  # einzelne Meldungen (z. B. nach dem Springen bis zum nächsten Schlüsselbild) sind kein Defekt
             return f"[at={int(seek[1]) if seek else 0}] " + (err[0] if err else f"ffmpeg rc={r.returncode}")[:300]
     return None

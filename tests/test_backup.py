@@ -196,6 +196,8 @@ def test_failed_checks_are_not_damage_and_damage_knows_where():
     assert "Ton" in playcheck.explain("damaged", "[eac3 @ 0x1] error decoding the audio block")
     assert "unvollständig" in playcheck.explain("damaged", "[matroska @ 0x1] Truncating packet")
     assert "Arbeitsspeicher" in playcheck.explain("unchecked", "Prüfung abgebrochen (Signal 9)")
+    # alte, zusammengefasste Meldungen sind kein Befund mehr und werden neu geprüft
+    assert playcheck.classify("[at=5943] Last message repeated 52 times")[0] is None
 
 
 # ---------------------------------------------------------------- Zeitplan und Cloud-Speicher

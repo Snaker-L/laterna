@@ -101,9 +101,50 @@
   }
   // Anmeldung bei OneDrive / Google Drive (Code auf der Anbieter-Seite eingeben) oder Dropbox (Link öffnen, Code
   // einfügen). Ergebnis: {flow, account} – flow kommt als "login" ins Ziel, der Server tauscht ihn gegen den Schlüssel.
+  // Einmalig beim Anbieter eine App anlegen (solange Laterna keine eigene Kennung eingebaut hat): Schritte + Felder
+  const LINK = (u, t) => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--accent)">${t} ↗</a>`;
+  const APP_SETUP = {
+    onedrive: {fields: [["client_id", "Anwendungs-ID (Client)", "z. B. 1a2b3c4d-…"]], steps: [
+      `${LINK("https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade", "Microsoft Entra › App-Registrierungen")} öffnen und mit deinem Microsoft-Konto anmelden (falls verlangt, das kostenlose Konto für Entra/Azure anlegen).`,
+      "„Neue Registrierung“: Name <b>Laterna</b>, Kontotyp <b>„Konten in einem beliebigen Organisationsverzeichnis und persönliche Microsoft-Konten“</b>, Umleitungs-URI leer lassen → „Registrieren“.",
+      "Links <b>„Authentifizierung“</b> → ganz unten <b>„Öffentliche Clientflows zulassen“ auf „Ja“</b> → „Speichern“.",
+      "Links <b>„API-Berechtigungen“</b> → „Berechtigung hinzufügen“ → Microsoft Graph → Delegiert → <b>Files.ReadWrite</b> und <b>offline_access</b> anhaken → hinzufügen.",
+      "Links <b>„Übersicht“</b>: die <b>Anwendungs-ID (Client)</b> kopieren und unten einfügen."]},
+    gdrive: {fields: [["client_id", "Client-ID", "…apps.googleusercontent.com"], ["client_secret", "Clientschlüssel", "GOCSPX-…"]], steps: [
+      `${LINK("https://console.cloud.google.com/projectcreate", "Google Cloud Console")} öffnen und ein Projekt <b>Laterna</b> anlegen.`,
+      `${LINK("https://console.cloud.google.com/apis/library/drive.googleapis.com", "Google Drive API")} öffnen → <b>„Aktivieren“</b>.`,
+      `${LINK("https://console.cloud.google.com/auth/branding", "Google Auth Platform")}: App-Name <b>Laterna</b>, deine E-Mail, Zielgruppe <b>„Extern“</b>. Unter „Zielgruppe“ auf <b>„App veröffentlichen“</b> – sonst muss die Anmeldung alle 7 Tage wiederholt werden.`,
+      `${LINK("https://console.cloud.google.com/auth/clients", "Clients")} → „Client erstellen“ → Typ <b>„Fernseher und Geräte mit begrenzter Eingabe“</b> → „Erstellen“.`,
+      "<b>Client-ID</b> und <b>Clientschlüssel</b> kopieren und unten einfügen."]},
+    dropbox: {fields: [["client_id", "App key", "z. B. a1b2c3d4e5f6g7h"]], steps: [
+      `${LINK("https://www.dropbox.com/developers/apps/create", "Dropbox › App erstellen")} öffnen und anmelden.`,
+      "<b>„Scoped access“</b> und <b>„App folder“</b> wählen, einen Namen vergeben (muss weltweit eindeutig sein, z. B. „Laterna-Sicherung-Familie“) → „Create app“.",
+      "Reiter <b>„Permissions“</b>: <b>files.content.write</b> und <b>files.content.read</b> anhaken → unten „Submit“.",
+      "Reiter <b>„Settings“</b>: den <b>App key</b> kopieren und unten einfügen."]},
+  };
+  function appSetup(provider, label) {
+    const a = APP_SETUP[provider];
+    return new Promise((ok, fail) => {
+      const m = box(`<h2>${esc(label)} einrichten</h2>
+        <p class="asub">Damit Laterna in dein ${esc(label)} sichern darf, braucht es einmalig eine eigene „App“ bei ${esc(label)} – das dauert etwa 5 Minuten und ist kostenlos. Danach meldest du dich nur noch an.</p>
+        <ol class="clsteps">${a.steps.map(s => `<li>${s}</li>`).join("")}</ol>
+        ${a.fields.map(([k, l, ph]) => `<label>${esc(l)}</label><input id="cla_${k}" placeholder="${esc(ph)}" autocomplete="off" style="width:100%">`).join("")}
+        <p class="clmsg asub"></p><div class="row" style="gap:.5em;margin-top:1em"><button class="primary" id="claok">Weiter zur Anmeldung</button><button id="clax">Abbrechen</button></div>`);
+      m.querySelector("#clax").onclick = () => { m.remove(); fail(new Error("Anmeldung abgebrochen")); };
+      m.querySelector("#claok").onclick = () => {
+        const v = {}; a.fields.forEach(([k]) => v[k] = m.querySelector("#cla_" + k).value.trim());
+        const miss = a.fields.find(([k]) => !v[k]);
+        if (miss) { m.querySelector(".clmsg").textContent = `Bitte „${miss[1]}“ einfügen`; return; }
+        m.remove(); ok(v);
+      };
+    });
+  }
   function cloudLogin(provider, ids) {
-    ids = ids || {};
+    ids = {...(ids || {})};
     return new Promise(async (ok, fail) => {
+      if (ids.builtin === false && !ids.client_id) {
+        try { Object.assign(ids, await appSetup(provider, ids.label || provider)); } catch (e) { fail(e); return; }
+      }
       let s;
       try { s = await call("/login", {provider, client_id: ids.client_id || "", client_secret: ids.client_secret || ""}); } catch (e) { fail(e); return; }
       let stop = false;
@@ -115,7 +156,7 @@
            <p>2. Diesen Code eingeben, anmelden und Laterna den Zugriff erlauben:</p><div class="clcode">${esc(s.user_code)}</div>
            <p class="clmsg asub">Warte auf die Anmeldung …</p><div class="row" style="gap:.5em;margin-top:1em"><button id="clx">Abbrechen</button></div>`);
       const msg = m.querySelector(".clmsg");
-      const done = r => { stop = true; m.remove(); ok({flow: s.flow, account: r.account || ""}); };
+      const done = r => { stop = true; m.remove(); ok({flow: s.flow, account: r.account || "", client_id: ids.client_id || "", client_secret: ids.client_secret || ""}); };
       m.querySelector("#clx").onclick = () => { stop = true; m.remove(); fail(new Error("Anmeldung abgebrochen")); };
       if (s.needs_code) {
         m.querySelector("#clok").onclick = async () => {
