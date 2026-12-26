@@ -2198,7 +2198,7 @@
     const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
     const card = (title, mine, body) => `<div class="tvcard"><h3 style="margin-top:0">${title}${mine ? ' <span class="ok" style="font-weight:400">· dein Gerät</span>' : ""}</h3>${body}</div>`;
     const androidCard = card("Android (Handy & Tablet)", android, a ? `<div class="qrrow"><img class="qr" src="${apk.svg}" alt="QR-Code"><div>
-        <ol class="tvlist"><li>QR-Code mit dem Handy scannen oder im Browser <code>${esc(apk.url)}</code> öffnen.</li>
+        <ol class="tvlist"><li>QR-Code mit dem Handy scannen oder im Browser <a href="${esc(apk.url)}" class="tvlink"><code>${esc(apk.url)}</code></a> öffnen.</li>
         <li>Die <b>Laterna-APK</b> öffnen. Android fragt einmal, ob der Browser Apps installieren darf: <i>Einstellungen</i> › <i>Zulassen</i>.</li>
         <li>Meldet sich beim Installieren <b>Google Play Protect</b> („Schädliche App blockiert“ o. Ä.): den Schalter <i>Trotzdem installieren</i> einschalten, dann <i>OK</i>. Google warnt, weil Laterna nicht aus dem Play Store kommt. Gibt es den Schalter nicht: im Play Store › Profilbild › <i>Play Protect</i> › Zahnrad <i>Apps mit Play Protect scannen</i> kurz ausschalten, installieren und danach wieder einschalten.</li>
         <li>Laterna öffnen und anmelden. Der Server ist schon eingetragen.</li></ol>
@@ -2206,11 +2206,11 @@
         <p class="hint">Version ${esc(d.android_version)} · ${fmtBytes(a.size)} · ab Android 5. Neue Versionen meldet die App selbst.</p></div></div>`
       : `<p>Die Android-App ist auf diesem Server noch nicht bereitgestellt.</p>`);
     const iosCard = card("iPhone & iPad", ios, `<div class="qrrow"><img class="qr" src="${webq.svg}" alt="QR-Code"><div>
-        <ol class="tvlist"><li>QR-Code mit der Kamera scannen oder <code>${esc(webq.url)}</code> in <b>Safari</b> öffnen und anmelden.</li>
+        <ol class="tvlist"><li>QR-Code mit der Kamera scannen oder <a href="${esc(webq.url)}" class="tvlink"><code>${esc(webq.url)}</code></a> in <b>Safari</b> öffnen und anmelden.</li>
         <li>Unten auf <b>Teilen</b> (Quadrat mit Pfeil) tippen, dann <b>Zum Home-Bildschirm</b>.</li>
         <li>Laterna startet von dort wie eine App: ohne Adressleiste, im Vollbild. Updates kommen automatisch mit dem Server.</li></ol>
         <p class="hint">Eine App im App Store bräuchte ein Apple-Entwicklerkonto und einen Mac zum Bauen; die Web-App kann dasselbe.</p></div></div>`);
-    el.innerHTML = `<p>Laterna auf Handy und Tablet: als App für Android und als Web-App für iPhone und iPad. Beides funktioniert zu Hause und unterwegs über <code>${esc(d.public_url || location.origin)}</code>.</p>
+    el.innerHTML = `<p>Laterna auf Handy und Tablet: als App für Android und als Web-App für iPhone und iPad. Beides funktioniert zu Hause und unterwegs über <a href="${esc(d.public_url || location.origin)}" class="tvlink"><code>${esc(d.public_url || location.origin)}</code></a>.</p>
       <div class="tvcards">${ios ? iosCard + androidCard : androidCard + iosCard}</div>`;
     el.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => { location.href = b.dataset.dl; });
   };
@@ -2231,7 +2231,7 @@
         <li>Im Play Store die App <b>Downloader</b> (von AFTVnews) installieren.</li>
         <li><i>Einstellungen</i> › <i>Apps</i> › <i>Sicherheit &amp; Einschränkungen</i> › <i>Unbekannte Quellen</i> › <b>Downloader</b> erlauben. Bei Google TV vorher unter <i>System</i> › <i>Info</i> siebenmal auf <i>Android TV OS-Build</i> klicken.</li>
         <li>Downloader öffnen und als Adresse <code class="big">${esc(short)}</code> eingeben, dann <i>Installieren</i>.</li></ol></div></div>
-      <p>Beim ersten Start zeigt der Fernseher einen <b>6-stelligen Code</b>: <code>${esc(d.public_url || location.origin)}/link</code> öffnen, anmelden und den Code eingeben. Neue Versionen meldet die App selbst. Server ändern: Menü-Taste der Fernbedienung.</p>
+      <p>Beim ersten Start zeigt der Fernseher einen <b>6-stelligen Code</b>: <a href="${esc(d.public_url || location.origin)}/link" class="tvlink" target="_blank" rel="noopener"><code>${esc(d.public_url || location.origin)}/link</code></a> öffnen, anmelden und den Code eingeben. Neue Versionen meldet die App selbst. Server ändern: Menü-Taste der Fernbedienung.</p>
       <p class="hint">Version ${esc(d.android_version)} · ${esc(a.name)} · ${fmtBytes(a.size)}</p>
       <details class="tvhelp" open><summary>Und andere Fernseher?</summary><ul class="helplist">
         <li><b>Samsung (Tizen):</b> eigene App, siehe <a href="#samsungtv" style="color:var(--accent)">Samsung TV</a>.</li>
@@ -2281,7 +2281,7 @@
         <li><b>Entwicklermodus am Fernseher einschalten:</b> Apps öffnen, auf der Fernbedienung <b>1 2 3 4 5</b> drücken, <b>Developer mode</b> auf <b>On</b> und als <b>Host PC IP</b> die IP-Adresse des PCs eintragen, auf dem du den Helfer startest. Der Helfer zeigt sie dir an. Danach den Fernseher ganz aus- und wieder einschalten (Ein/Aus-Taste lange drücken).</li>
         <li><b>Helfer auf dem PC starten:</b> <button class="primary" id="tvremote">Befehl für den Helfer anzeigen</button><div id="tvremotebox"></div></li>
         <li>Der Helfer findet den Fernseher, führt beim ersten Mal durch die <b>Samsung-Anmeldung</b> (im Browser, dafür brauchst du ein kostenloses Samsung-Konto) und installiert Laterna.</li>
-        <li>Am Fernseher erscheint ein <b>6-stelliger Code</b>: <code>${esc(location.origin)}/link</code> öffnen und eingeben.</li></ol>
+        <li>Am Fernseher erscheint ein <b>6-stelliger Code</b>: <a href="${esc(location.origin)}/link" class="tvlink" target="_blank" rel="noopener"><code>${esc(location.origin)}/link</code></a> öffnen und eingeben.</li></ol>
       <p class="hint">Updates: Die TV-App zeigt an, wenn eine neue Version da ist. Dann den Helfer einfach erneut starten. Kein PC zur Hand? Ein Fire-TV- oder Google-TV-Stick am Fernseher geht ganz ohne Helfer: <a href="#androidtv" style="color:var(--accent)">Android TV &amp; Fire TV</a>.</p></div>`;
     const autoBox = admin() ? `<label class="frow-check" style="margin:.4em 0 1em"><input type="checkbox" id="tvauto" ${st.auto_update ? "checked" : ""}> Laterna am Fernseher automatisch aktualisieren</label>
       <p class="hint" style="margin-top:-.6em">Die TV-App fragt bei jedem Start nach einer neuen Version. Laterna installiert sie dann selbst und die App startet neu, nie mitten in einem Film. Voraussetzung: Entwicklermodus noch an.</p>` : "";
@@ -2302,7 +2302,7 @@
         <p><button class="${setupDone ? "" : "primary"}" id="tvlogin" ${st.tvs.length ? "" : "disabled"}>${cert ? "Erneut anmelden / Zertifikat erneuern" : "Anmeldung starten"}</button></p><div id="tvloginbox"></div>`)}`;
     el.innerHTML = `<p>Laterna als App auf Samsung-Fernsehern mit Tizen (ab 2015): Startseite, Mediatheken, Serien und Wiedergabe mit dem Samsung-Player.${st.local ? " Im Netzwerk dieses Servers installiert Laterna die App direkt; für Fernseher in einem anderen Netzwerk übernimmt ein kleiner Helfer auf einem PC dort die Installation." : ""}</p>
       ${st.tvs.length ? `<h3>${st.space === "home" ? "Fernseher in deinem Haushalt" : "Deine Fernseher"}</h3><div class="tvcards">${st.tvs.map(tvCard).join("")}</div>${autoBox}<div id="tvjob"></div>
-        ${anyInstalled ? `<p class="hint">Anmelden am Fernseher: Beim ersten Start zeigt die App einen <b>6-stelligen Code</b>. Öffne <code>${esc(location.origin)}/link</code>, du bist dort schon als <b>${esc(me.display_name)}</b> angemeldet, und gib den Code ein. Danach fragt der Fernseher „Wer schaut?“.</p>` : ""}` : `<div id="tvjob"></div>`}
+        ${anyInstalled ? `<p class="hint">Anmelden am Fernseher: Beim ersten Start zeigt die App einen <b>6-stelligen Code</b>. Öffne <a href="${esc(location.origin)}/link" class="tvlink" target="_blank" rel="noopener"><code>${esc(location.origin)}/link</code></a>, du bist dort schon als <b>${esc(me.display_name)}</b> angemeldet, und gib den Code ein. Danach fragt der Fernseher „Wer schaut?“.</p>` : ""}` : `<div id="tvjob"></div>`}
       ${(st.others || []).length ? `<details class="tvhelp"><summary>Fernseher anderer Benutzer (${st.others.length}, nur für Admins sichtbar)</summary><table class="tvtable"><tr><th>Fernseher</th><th>Benutzer</th><th>Status</th><th></th></tr>
         ${st.others.map(t => `<tr><td><b>${esc(t.label || tvName(t))}</b><br><span class="hint">${esc(t.ip)}</span></td><td>${esc(t.added_by_name || "?")}</td><td>${t.developer_mode ? "<span class='ok'>erreichbar</span>" : "<span class='muted'>nicht erreichbar</span>"}</td>
         <td><button class="danger" data-rmtv="${esc(t.ip)}">Aus Laterna entfernen</button></td></tr>`).join("")}</table></details>` : ""}
