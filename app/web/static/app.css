@@ -458,7 +458,8 @@ details.streams{margin-top:2em}details.streams summary{cursor:pointer;color:var(
 .setsub{color:var(--muted);font-weight:600;padding:.7em 1.3em .2em;font-size:.9rem}
 .setnav a{display:block;padding:.38em 1.3em .38em 2em;color:#aaa;position:relative}.setnav a:hover{color:#fff}
 .setnav a.on{color:var(--accent)}.setnav a.on:before{content:"•";position:absolute;left:1.15em}
-.setmain{flex:1;min-width:0;max-width:1150px}.sethead{font-size:1.8rem;margin:.2em 0 1em}
+/* Einstellungen: Menü immer ganz links, der Inhalt nutzt die ganze restliche Breite - in allen Reitern gleich */
+.setmain{flex:1;min-width:0;max-width:none}main:has(.setlayout){max-width:none}.sethead{font-size:1.8rem;margin:.2em 0 1em}
 .advbar{background:#ffffff08;border-radius:4px;padding:.6em 1em;text-align:right;margin-bottom:1em}
 .fform.hideadv .frow.adv{display:none}
 .frow{margin:1.1em 0}.frow label{color:#ddd;font-size:1rem;display:block;margin:0 0 .3em}.frow .hint{margin:.3em 0 0}
@@ -1357,3 +1358,4 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .pctable .pctech{margin-top:.25em;font-size:.8rem;color:var(--muted)}
 .pctable .pctech summary{cursor:pointer;width:max-content}
 .pctable .pctech code{display:block;white-space:pre-wrap;word-break:break-all;margin-top:.2em;opacity:.8}
+.offtable.pctable td,.offtable.pctable th{white-space:normal}
