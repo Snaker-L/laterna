@@ -2578,11 +2578,15 @@
     const status = async () => {
       const s = await api("/backup/status").catch(() => null); if (!s || !document.body.contains(el)) return;
       const last = s.last || {};
-      $("#bkstatus", el).innerHTML = s.running ? `<div class="offmove"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"} … ${esc(s.step || "")}${s.total ? " · " + Math.round(s.done / s.total * 100) + " %" : ""}</span></div>`
+      $("#bkstatus", el).innerHTML = s.running ? (() => {
+          const pct = s.total ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
+          const amount = s.total ? (s.unit === "bytes" ? `${fmtBytes(s.done) || "0 MB"} von ${fmtBytes(s.total)} · ${pct} %` : `${s.done} von ${s.total} · ${pct} %`) : "";
+          return `<div class="offmove bkprog"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"}${s.phases > 1 ? ` – Schritt ${s.phase} von ${s.phases}` : ""}: ${esc(s.step || "")}</span>${amount ? `<span class="hint">${amount}</span>` : ""}<div class="hbt${s.total ? "" : " indet"}"><i style="width:${s.total ? pct : 30}%"></i></div></div>`;
+        })()
         : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}${last.parts ? `<br>Enthält: ${last.parts.map(k => esc((d.parts_info[k] || {}).label || k)).join(", ")}${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).length ? ` · <span class="muted">nicht dabei: ${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).map(k => esc(d.parts_info[k].label)).join(", ")}</span>` : ""}` : ""}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
       el.querySelectorAll("#bkrun,#bkdl").forEach(b => b.disabled = s.running);
       clearTimeout(timer);
-      if (s.running) timer = setTimeout(status, 2000);
+      if (s.running) timer = setTimeout(status, 1000);
       return s;
     };
     const list = async () => {

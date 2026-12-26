@@ -61,7 +61,7 @@ SECRETS = ("password", "secret_key", "rclone_conf", "token", "client_secret")
 DEFAULTS = {"auto": True, "every_days": 3, "at": "", "keep": 5, "parts": ["settings", "library", "avatars", "secrets"],
             "target": {"type": "folder", "path": ""}}
 
-_state = {"running": False, "action": "", "step": "", "done": 0, "total": 0, "error": "", "result": "", "finished_at": 0}
+_state = {"running": False, "action": "", "step": "", "done": 0, "total": 0, "unit": "", "phase": 0, "phases": 0, "error": "", "result": "", "finished_at": 0}
 _lock = threading.Lock()
 
 
@@ -187,7 +187,7 @@ def _key(pw: str, salt: bytes) -> bytes:
     return hashlib.scrypt(pw.encode("utf-8"), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
 
 
-def encrypt_file(src: Path, dst: Path, pw: str) -> None:
+def encrypt_file(src: Path, dst: Path, pw: str, progress=None) -> None:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     salt = os.urandom(16)
     aes = AESGCM(_key(pw, salt))
@@ -200,6 +200,8 @@ def encrypt_file(src: Path, dst: Path, pw: str) -> None:
             nonce = os.urandom(12)
             ct = aes.encrypt(nonce, buf, struct.pack(">QB", i, 1 if last else 0))
             fo.write(struct.pack(">I", len(ct)) + nonce + ct)
+            if progress:
+                progress(min((i + 1) * CHUNK, src.stat().st_size))
             if last:
                 break
             buf, i = nxt, i + 1
@@ -239,7 +241,27 @@ def decrypt_file(src: Path, dst: Path, pw: str) -> None:
 
 # ---------------------------------------------------------------- Ziele
 
+class _Reader:
+    """Datei zum Hochladen, die mitzählt: progress(gesendet, gesamt) nach jedem gelesenen Stück."""
+
+    def __init__(self, f, total: int, progress):
+        self.f, self.total, self.progress, self.done = f, total, progress, 0
+
+    def read(self, n: int = -1) -> bytes:
+        b = self.f.read(n)
+        self.done += len(b)
+        if self.progress:
+            self.progress(self.done, self.total)
+        return b
+
+    def __iter__(self):
+        while b := self.read(CHUNK):
+            yield b
+
+
 class Target:
+    progress = None  # progress(gesendet, gesamt) beim Hochladen - für den Fortschrittsbalken
+
     def __init__(self, t: dict):
         self.t = t
 
@@ -264,7 +286,10 @@ class FolderTarget(Target):
         d = self._p()
         d.mkdir(parents=True, exist_ok=True)
         tmp = d / (name + ".part")
-        shutil.copyfile(local, tmp)
+        size = local.stat().st_size
+        with open(local, "rb") as fi, open(tmp, "wb") as fo:
+            for b in _Reader(fi, size, self.progress):
+                fo.write(b)
         os.replace(tmp, d / name)
 
     def list(self):
@@ -304,7 +329,7 @@ class WebDavTarget(Target):
             if r.status_code == 404:
                 self._check(c.request("MKCOL", self._url()), "Ordner anlegen")
             with open(local, "rb") as f:
-                self._check(c.put(self._url(name), content=f, headers={"Content-Length": str(local.stat().st_size)}), "Hochladen")
+                self._check(c.put(self._url(name), content=_Reader(f, local.stat().st_size, self.progress), headers={"Content-Length": str(local.stat().st_size)}), "Hochladen")
 
     def list(self):
         with self._client() as c:
@@ -393,7 +418,7 @@ class S3Target(Target):
         if local.stat().st_size > 5 * 1024 ** 3:
             raise ValueError("S3: Sicherungen über 5 GB werden nicht unterstützt – „Bilder & Metadaten“ abwählen")
         with open(local, "rb") as f:
-            self._req("PUT", self._key(name), body=f, length=local.stat().st_size)
+            self._req("PUT", self._key(name), body=_Reader(f, local.stat().st_size, self.progress), length=local.stat().st_size)
 
     def list(self):
         prefix = self._cfg()[2]
@@ -574,10 +599,16 @@ def create_archive(parts: list[str], pw: str = "", progress=None) -> Path:
             for root, _, fs in os.walk(base):
                 for f in fs:
                     files.append(Path(root) / f)
+    def _size(f: Path) -> int:
+        try:
+            return f.stat().st_size
+        except OSError:
+            return 0
+    total = sum(_size(f) for f in files) + (_size(config.DB_PATH) if "settings" in parts else 0)
     dbcopy = None
     try:
         if "settings" in parts:
-            step("Datenbank wird kopiert", 0, len(files) + 1)
+            step("Datenbank wird kopiert", 0, total)
             dbcopy = work / f"db-{stamp}.db"
             src = sqlite3.connect(str(config.DB_PATH), timeout=60)
             dst = sqlite3.connect(str(dbcopy))
@@ -597,11 +628,17 @@ def create_archive(parts: list[str], pw: str = "", progress=None) -> Path:
                     "files": len(files), "encrypted": bool(pw)}
         with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
             z.writestr("manifest.json", json.dumps(manifest, indent=1))
+            done = 0
             if dbcopy:
+                step("Datenbank wird gepackt", 0, total)
                 z.write(dbcopy, "laterna.db")
-            for i, f in enumerate(files):
-                if i % 200 == 0:
-                    step("Dateien werden gepackt", i + 1, len(files) + 1)
+                done = _size(config.DB_PATH)
+            last = 0.0
+            for f in files:
+                if time.monotonic() - last > 0.5:
+                    step("Dateien werden gepackt", done, total)
+                    last = time.monotonic()
+                done += _size(f)
                 rel = f.relative_to(config.CONFIG_DIR).as_posix()
                 try:
                     comp = zipfile.ZIP_STORED if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip") else zipfile.ZIP_DEFLATED
@@ -612,9 +649,10 @@ def create_archive(parts: list[str], pw: str = "", progress=None) -> Path:
             out = work / name
             os.replace(zpath, out)
             return out
-        step("Wird verschlüsselt", len(files) + 1, len(files) + 1)
+        zsize = zpath.stat().st_size
+        step("Wird verschlüsselt", 0, zsize)
         out = work / name
-        encrypt_file(zpath, out, pw)
+        encrypt_file(zpath, out, pw, progress=lambda d: step("Wird verschlüsselt", d, zsize))
         return out
     finally:
         if dbcopy:
@@ -633,9 +671,15 @@ def run_backup(parts: list[str] | None = None, t: dict | None = None) -> dict:
     tg = target(t or s["target"])
     local = None
     try:
-        local = create_archive(parts, password(), progress=lambda st, d, n: _set(step=st, done=d, total=n))
-        _set(step="Wird ins Ziel übertragen", done=0, total=0)
+        pw = password()
+        phases = 3 if pw else 2
+        local = create_archive(parts, pw, progress=lambda st, d, n: _set(step=st, done=d, total=n, unit="bytes", phase=2 if st == "Wird verschlüsselt" else 1, phases=phases))
+        size = local.stat().st_size
+        up = "Wird mit rclone übertragen" if isinstance(tg, RcloneTarget) else "Wird ins Ziel hochgeladen"
+        _set(step=up, done=0, total=0 if isinstance(tg, RcloneTarget) else size, unit="bytes", phase=phases, phases=phases)
+        tg.progress = lambda d, n: _set(done=d, total=n)
         tg.put(local, local.name)
+        _set(step="Alte Sicherungen werden aufgeräumt", done=0, total=0)
         old = sorted((x for x in tg.list() if x["name"] != local.name), key=lambda x: x["name"])
         for x in old[:max(0, len(old) - (s["keep"] - 1))]:
             try:
@@ -658,7 +702,7 @@ def start(action: str, fn, *args) -> dict:
     with _lock:
         if _state["running"]:
             raise ValueError("Es läuft bereits eine Sicherung oder Wiederherstellung")
-        _state.update(running=True, action=action, step="Wird vorbereitet", done=0, total=0, error="", result="", finished_at=0)
+        _state.update(running=True, action=action, step="Wird vorbereitet", done=0, total=0, unit="", phase=0, phases=0, error="", result="", finished_at=0)
 
     def go():
         try:
@@ -718,7 +762,7 @@ def run_scheduled(maintenance: bool = True) -> str | None:
     with _lock:
         if _state["running"]:
             return None
-        _state.update(running=True, action="backup", step="Wird vorbereitet", done=0, total=0, error="", result="", finished_at=0)
+        _state.update(running=True, action="backup", step="Wird vorbereitet", done=0, total=0, unit="", phase=0, phases=0, error="", result="", finished_at=0)
     try:
         return run_backup()["name"]
     except Exception as e:  # noqa: BLE001

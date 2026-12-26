@@ -384,3 +384,30 @@ def test_dropbox_login_needs_no_secret_and_no_redirect(monkeypatch):
     q = dict(urllib.parse.parse_qsl(r["auth_url"].split("?", 1)[1]))
     assert q["client_id"] == cloud.BUILTIN["dropbox"][0] and q["code_challenge_method"] == "S256" and q["token_access_type"] == "offline"
     assert "redirect_uri" not in q and "client_secret" not in r["auth_url"]
+
+
+def test_backup_reports_progress_in_bytes_for_every_step(monkeypatch, tmp_path):
+    seen = []
+    orig = backup._set
+    monkeypatch.setattr(backup, "_set", lambda **kw: (seen.append(dict(kw)), orig(**kw)))
+    monkeypatch.setattr(backup, "password", lambda: "pw")
+    dest = tmp_path / "ziel"
+    db.set_setting("backup", json.dumps({"keep": 3, "parts": ["settings"], "target": {"type": "folder", "path": str(dest)}}))
+    r = backup.run_backup()
+    assert (dest / r["name"]).stat().st_size == r["size"]
+    steps = [s for s in seen if "step" in s]
+    assert [s["phase"] for s in steps if s.get("phase")][-1] == 3 and steps[0]["phases"] == 3
+    assert any(s["step"] == "Wird verschlüsselt" and s["phase"] == 2 for s in steps)
+    up = [s for s in seen if "step" not in s and "done" in s]  # Fortschritt beim Hochladen
+    assert up and up[-1]["done"] == up[-1]["total"] == r["size"]
+    assert all(s.get("unit", "bytes") == "bytes" for s in steps if s.get("total"))
+    db.set_setting("backup", "{}")
+
+
+def test_upload_reader_counts_and_streams(tmp_path):
+    f = tmp_path / "x"
+    f.write_bytes(b"a" * (backup.CHUNK + 5))
+    got = []
+    with open(f, "rb") as fh:
+        data = b"".join(backup._Reader(fh, f.stat().st_size, lambda d, n: got.append((d, n))))
+    assert len(data) == backup.CHUNK + 5 and got[-1] == (backup.CHUNK + 5, backup.CHUNK + 5)

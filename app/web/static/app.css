@@ -1038,7 +1038,7 @@ details.offgrp.dlbox{padding:0;margin:0 0 .7em;background:var(--bg2)}details.off
 .offh{margin:1.6em 0 .5em;font-size:1.05rem}.offh .hint{font-weight:normal;margin-left:.4em}
 .offtabs{margin:.4em 0 .2em}
 .offmove{display:flex;flex-wrap:wrap;align-items:center;gap:.4em .9em;margin:.3em 0 1em;padding:.6em .9em;border:1px solid #ffffff14;border-radius:10px;background:#ffffff06}
-.offmove .hbt{flex-basis:100%;max-width:420px}
+.offmove .hbt{flex-basis:100%;max-width:420px}.bkprog .hbt{max-width:none}.bkprog .hbt i{transition:width .8s linear}.hbt.indet i{animation:hbtindet 1.4s ease-in-out infinite}@keyframes hbtindet{0%{margin-left:-30%}100%{margin-left:100%}}
 .offtable .offerr{white-space:normal;max-width:22em;font-size:.82rem;color:#e8a29b}  /* Fehlergrund unter „Fehler“ */
 .offtable td.offact{white-space:nowrap}
 .offtable .vl{min-height:2.6em;display:flex;flex-direction:column;justify-content:center}.offtable .vl+.vl{border-top:1px dashed rgba(255,255,255,.08)}  /* 720p und 1080p desselben Titels: untereinander in einer Zeile, Zellen auf gleicher Höhe */

@@ -284,6 +284,7 @@ class CloudTarget:
         if self.p not in PROVIDERS:
             raise ValueError("Bitte einen Cloud-Speicher wählen")
         self.label = PROVIDERS[self.p]["label"]
+        self.progress = None  # progress(gesendet, gesamt) beim Hochladen
 
     # --- Hilfen
     def _access(self) -> str:
@@ -312,8 +313,7 @@ class CloudTarget:
             raise ValueError(f"{self.label}: {what} fehlgeschlagen (HTTP {r.status_code}) {r.text[:200]}")
         return r
 
-    @staticmethod
-    def _chunks(local: Path):
+    def _chunks(self, local: Path):
         size = local.stat().st_size
         with open(local, "rb") as f:
             pos = 0
@@ -323,6 +323,8 @@ class CloudTarget:
                     return
                 yield pos, b, size
                 pos += len(b)
+                if self.progress:
+                    self.progress(pos, size)
                 if pos >= size:
                     return
 
