@@ -2096,7 +2096,7 @@
     var pct = P.duration ? Math.min(100, sec / P.duration * 100) : 0;
     $("pbar").style.width = pct + "%"; $("pknob").style.left = pct + "%"; $("pcur").textContent = clock(sec);
     if (P.duration) {
-      $("pdur").textContent = clock(P.duration);
+      $("pdur").textContent = "-" + clock(Math.max(0, P.duration - sec));  // Restzeit, läuft herunter
       var end = new Date(Date.now() + Math.max(0, P.duration - sec) * 1000), m = end.getMinutes();
       if ($("pend")) $("pend").textContent = "Endet um " + end.getHours() + ":" + (m < 10 ? "0" : "") + m;
     }

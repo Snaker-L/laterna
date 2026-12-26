@@ -149,7 +149,7 @@ public class PlayerActivity extends Activity {
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) timeCur.setText(fmt((long) video.getDuration() * p / 1000)); }
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { long t = (long) video.getDuration() * p / 1000; timeCur.setText(fmt(t)); timeDur.setText("-" + fmt(video.getDuration() - t)); } }
             public void onStartTrackingTouch(SeekBar s) { dragging = true; h.removeCallbacks(hideControls); }
             public void onStopTrackingTouch(SeekBar s) { dragging = false; video.seekTo((int) ((long) video.getDuration() * s.getProgress() / 1000)); wake(); }
         });
@@ -223,7 +223,7 @@ public class PlayerActivity extends Activity {
         if (startPos < 30000) startPos = 0;
         video.setOnPreparedListener(p -> {
             mp = p;
-            timeDur.setText(fmt(video.getDuration()));
+            timeDur.setText("-" + fmt(video.getDuration() - startPos));
             if (startPos > 0) video.seekTo((int) startPos);
             video.start();
             updatePlay();
@@ -240,9 +240,10 @@ public class PlayerActivity extends Activity {
         h.post(tick);
     }
 
-    /** "Endet um 17:42" like the TV app. */
+    /** Restzeit (läuft herunter) und "Endet um 17:42" wie in der TV-App und im Web-Player. */
     void updateEnd(int dur, int pos) {
         if (dur <= 0) return;
+        timeDur.setText("-" + fmt(dur - pos));
         java.util.Calendar c = java.util.Calendar.getInstance();
         c.add(java.util.Calendar.MILLISECOND, Math.max(0, dur - pos));
         timeEnd.setText(String.format(Locale.ROOT, "Endet um %d:%02d", c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE)));
