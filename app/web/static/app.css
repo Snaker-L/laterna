@@ -516,7 +516,8 @@ details.streams{margin-top:2em}details.streams summary{cursor:pointer;color:var(
 .chart{width:100%;max-width:820px;height:auto;display:block}.chart text{fill:#9ea2a8;font-size:10px}.chart .base{stroke:#ffffff30}
 .hb{display:grid;grid-template-columns:minmax(0,1.4fr) 2fr 3em;gap:.6em;align-items:center;margin:.35em 0;font-size:.9rem}
 .hbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hbt{height:10px;background:#ffffff10;border-radius:5px;overflow:hidden}.hbt i{display:block;height:100%;background:var(--accent);border-radius:5px}.hbn{text-align:right;color:var(--muted)}
-@media (max-width:900px){.setlayout{flex-direction:column}.setnav{position:static;flex:none;width:100%;max-height:none}.frow input:not([type=checkbox]),.frow select{min-width:0;width:100%}.homeuser{grid-template-columns:auto 1fr}}
+@media (max-width:640px){.setlayout{flex-direction:column}.setnav{position:static;flex:none;width:100%;max-height:none}}
+@media (max-width:900px){.frow input:not([type=checkbox]),.frow select{min-width:0;width:100%}.homeuser{grid-template-columns:auto 1fr}}
 
 .st{font-style:normal;color:#5a5d63}.st.full{color:#f2b134}
 .st.half{background:linear-gradient(90deg,#f2b134 50%,#5a5d63 50%);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -561,7 +562,10 @@ details.streams{margin-top:2em}details.streams summary{cursor:pointer;color:var(
 .sbadge{background:var(--danger);color:#fff;font-size:.7rem;border-radius:9px;padding:0 .5em;line-height:1.5}
 .setcrumb{color:var(--muted);font-size:.85rem;margin-top:.3em}.sethead{margin-top:.15em}
 .setmobile{display:none}
-@media (max-width:900px){.setnav{display:none}.setmobile{display:block;width:100%;font-size:1rem;padding:.7em;margin-bottom:.6em}}
+/* Das Menü bleibt links, solange es irgendwie Platz hat (auch bei vergrößerter Browser-Ansicht) - nur schmaler */
+@media (max-width:1300px){.setnav{flex-basis:260px}.setlayout{gap:1.4em}}
+@media (max-width:1000px){.setnav{flex-basis:215px;font-size:.92rem}.setnav .sgitems a{padding-left:1.4em}.setlayout{gap:1em}}
+@media (max-width:640px){.setnav{display:none}.setmobile{display:block;width:100%;font-size:1rem;padding:.7em;margin-bottom:.6em}}
 .setnav a.sethero{display:flex;padding:.6em .7em .9em;color:var(--fg)}
 .setnav .sgitems a[hidden],.setnav .sg[hidden],.setnav [hidden]{display:none}
 .sghead .sgcount{font-weight:500;color:#6f747b;font-size:.75rem;margin-left:auto;margin-right:.5em}
@@ -1344,3 +1348,12 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .pctable .pcacts button.danger{background:transparent;color:#ff8a80;border:1px solid #ff6b5e8c}
 .pctable .pcacts button.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
 .offtable.pctable td:first-child:not(.offq){min-width:14em}
+.pctable .pcwhere{font-size:.88rem;margin-top:.15em;font-weight:600}
+.pctable .pcfile{display:flex;align-items:center;gap:.4em;margin-top:.3em;max-width:24em}
+.pctable .pcfile code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:.8rem}
+.pctable .pcacts button.pcok{background:transparent;color:#7ee2a8;border:1px solid #5fd39a8c}
+.pctable .pcacts button.pcok:hover{background:#2e9e64;color:#fff;border-color:#2e9e64}
+.pctable .pctext{margin-top:.15em}
+.pctable .pctech{margin-top:.25em;font-size:.8rem;color:var(--muted)}
+.pctable .pctech summary{cursor:pointer;width:max-content}
+.pctable .pctech code{display:block;white-space:pre-wrap;word-break:break-all;margin-top:.2em;opacity:.8}

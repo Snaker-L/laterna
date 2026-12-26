@@ -1428,7 +1428,7 @@ def api_playcheck_action(item_id: int, body: PlaycheckAction, user: dict = Depen
             return playcheck.recheck(item_id)
         if body.action in ("ignore", "unignore"):
             playcheck.set_ignored(item_id, body.action == "ignore")
-            return {"message": "Ausgeblendet – erscheint wieder, wenn sich die Datei ändert" if body.action == "ignore" else "Wieder eingeblendet"}
+            return {"message": "Als in Ordnung gemerkt – wird erst wieder geprüft, wenn sich die Datei ändert" if body.action == "ignore" else "Wieder als Problem in der Liste"}
         if body.action == "redownload":
             return {"message": playcheck.redownload(item_id)}
     except LookupError as e:

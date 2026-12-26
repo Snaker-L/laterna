@@ -178,7 +178,24 @@ def test_redownload_deletes_only_the_file_radarr_really_has(monkeypatch):
 
 
 def test_deep_check_reports_a_missing_file():
-    assert playcheck.deep_check(str(Path(tempfile.gettempdir()) / "gibt-es-nicht.mkv"), 100) == "Datei nicht gefunden"
+    assert playcheck.deep_check(str(Path(tempfile.gettempdir()) / "gibt-es-nicht.mkv"), 100) == "[skip] Datei nicht gefunden"
+
+
+def test_failed_checks_are_not_damage_and_damage_knows_where():
+    assert playcheck.classify("[skip] Zeitüberschreitung beim Lesen")[0] == "unchecked"
+    assert playcheck.classify("Zeitüberschreitung beim Lesen (Datei/NAS zu langsam oder hängt)")[0] == "unchecked"  # alte Einträge
+    assert playcheck.classify("ffmpeg rc=-9")[0] == "unchecked"
+    assert playcheck.classify("[hevc @ 0x1] RPU validation failed: 0 <= el_bit_depth_minus8 = 32 <= 8")[0] is None
+    assert playcheck.classify("[at=6720] [h264 @ 0x1] Invalid NAL unit size") == ("damaged", 6720, "[h264 @ 0x1] Invalid NAL unit size")
+    it = _lib_item("Langsam", "/m/langsam.mkv")
+    row = db.q1("SELECT size, mtime FROM items WHERE id = ?", (it,))
+    db.ex("INSERT INTO playcheck(item_id, problem, size, mtime, checked_at) VALUES(?, '[skip] Zeitüberschreitung', ?, ?, ?)", (it, row["size"], row["mtime"], db.now()))
+    assert [p["kind"] for r in playcheck.report()["items"] if r["id"] == it for p in r["problems"]] == ["unchecked"]
+    assert it in playcheck._stale_harmless()  # die nächste Prüfung versucht es wieder
+    assert "Bild" in playcheck.explain("damaged", "[h264 @ 0x1] gray chroma")
+    assert "Ton" in playcheck.explain("damaged", "[eac3 @ 0x1] error decoding the audio block")
+    assert "unvollständig" in playcheck.explain("damaged", "[matroska @ 0x1] Truncating packet")
+    assert "Arbeitsspeicher" in playcheck.explain("unchecked", "Prüfung abgebrochen (Signal 9)")
 
 
 # ---------------------------------------------------------------- Zeitplan und Cloud-Speicher
