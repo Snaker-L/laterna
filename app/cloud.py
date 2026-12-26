@@ -29,7 +29,7 @@ PROVIDERS = {
                  "app_help": "https://learn.microsoft.com/entra/identity-platform/quickstart-register-app"},
     "gdrive": {"label": "Google Drive", "flow": "device", "where": "Ordner „Laterna“ in deinem Google Drive (Laterna sieht nur die eigenen Dateien)",
                "app_help": "https://developers.google.com/identity/protocols/oauth2/limited-input-device"},
-    "dropbox": {"label": "Dropbox", "flow": "code", "where": "Ordner Apps › Laterna in deiner Dropbox",
+    "dropbox": {"label": "Dropbox", "flow": "code", "where": "Ordner Apps › Laterna-Backup in deiner Dropbox",
                 "app_help": "https://www.dropbox.com/developers/apps"},
 }
 
@@ -46,7 +46,7 @@ def _built_secret(key: str) -> str:
 # Öffentliche App-Kennungen des Laterna-Projekts; leer = der Admin trägt unter „Eigene App“ eine eigene ein
 BUILTIN = {"onedrive": ("596ca611-2ca7-4e14-8469-91e60404c684", ""),
            "gdrive": ("1030364377122-8t6o8m65oq50rv13ekcrs0ak7b45gk1b.apps.googleusercontent.com", _built_secret("gdrive_secret")),
-           "dropbox": ("", "")}
+           "dropbox": ("658q10ov486p5f1", "")}
 ENV = {"onedrive": ("LATERNA_ONEDRIVE_CLIENT_ID", ""), "gdrive": ("LATERNA_GDRIVE_CLIENT_ID", "LATERNA_GDRIVE_CLIENT_SECRET"),
        "dropbox": ("LATERNA_DROPBOX_APP_KEY", "")}
 

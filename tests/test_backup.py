@@ -373,3 +373,14 @@ def test_built_secret_file(monkeypatch, tmp_path):
     assert cloud._built_secret("gdrive_secret") == ""
     (tmp_path / "cloud_builtin.json").write_text('{"gdrive_secret": " s1 "}', "utf-8")
     assert cloud._built_secret("gdrive_secret") == "s1"
+
+
+def test_dropbox_login_needs_no_secret_and_no_redirect(monkeypatch):
+    import urllib.parse
+    from app import cloud
+    monkeypatch.delenv("LATERNA_DROPBOX_APP_KEY", raising=False)
+    assert cloud.available()["dropbox"]["builtin"] is True
+    r = cloud.start_login("dropbox")
+    q = dict(urllib.parse.parse_qsl(r["auth_url"].split("?", 1)[1]))
+    assert q["client_id"] == cloud.BUILTIN["dropbox"][0] and q["code_challenge_method"] == "S256" and q["token_access_type"] == "offline"
+    assert "redirect_uri" not in q and "client_secret" not in r["auth_url"]

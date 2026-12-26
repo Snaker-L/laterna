@@ -39,6 +39,9 @@
   if (embedded) window.parent.postMessage({laterna: "url", href: location.pathname + location.search}, location.origin);
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
   const cur = () => offset + (video.currentTime || 0);
+  // rechts neben dem Zeitbalken: Restzeit (läuft herunter) oder Gesamtlänge - Klick schaltet um, wird gemerkt
+  let showRemain = localStorage.getItem("laterna_timeright") !== "total";
+  const updDur = t => { const el = $("#tdur"); if (el) el.textContent = showRemain && duration ? "-" + fmt(duration - t) : fmt(duration); };
   const api = async (p, o = {}) => { const r = await fetch("/api" + p, {headers: {"Content-Type": "application/json"}, ...o, body: o.body ? JSON.stringify(o.body) : undefined}); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); };
 
   // quality rules from the settings: Heimnetz (pref "quality") vs. Internet ("quality_remote" in kbit/s)
@@ -130,7 +133,7 @@
   async function init() {
     [info, item] = await Promise.all([api(`/items/${itemId}/playback-info`), api(`/items/${itemId}`)]);
     duration = info.duration || 0;
-    $("#tdur").textContent = fmt(duration);
+    updDur(cur());
     $("#ptitle").textContent = item.type === "episode" ? `${item.show ? item.show.title + " · " : ""}S${item.season_number} E${item.episode_number} · ${item.title}` : item.title;
     $("#back").href = item.type === "episode" && item.parent ? `/item/${item.parent.id}` : `/item/${itemId}`;
     if (embedded) window.parent.postMessage({laterna: "back", href: toOrigin() ? null : new URL($("#back").href).pathname}, location.origin);  // for the browser/phone back key
@@ -238,8 +241,8 @@
   }
 
   // events
-  video.addEventListener("loadedmetadata", () => { if (mode === "direct" && video.duration && isFinite(video.duration)) { duration = video.duration; $("#tdur").textContent = fmt(duration); } });
-  video.addEventListener("timeupdate", () => { if (inTrailer) { $("#tcur").textContent = fmt(video.currentTime); seek.value = video.duration ? video.currentTime / video.duration * 1000 : 0; return; } if (!seeking) { seek.value = duration ? cur() / duration * 1000 : 0; $("#tcur").textContent = fmt(cur()); } });
+  video.addEventListener("loadedmetadata", () => { if (mode === "direct" && video.duration && isFinite(video.duration)) { duration = video.duration; updDur(cur()); } });
+  video.addEventListener("timeupdate", () => { if (inTrailer) { $("#tcur").textContent = fmt(video.currentTime); seek.value = video.duration ? video.currentTime / video.duration * 1000 : 0; return; } if (!seeking) { seek.value = duration ? cur() / duration * 1000 : 0; $("#tcur").textContent = fmt(cur()); updDur(cur()); } });
   video.addEventListener("waiting", () => player.classList.add("buffering"));
   video.addEventListener("playing", () => { player.classList.remove("buffering"); $("#btnplay").textContent = "⏸"; });
   video.addEventListener("pause", () => { $("#btnplay").textContent = "▶"; if (!inTrailer) report(true); });
@@ -269,7 +272,8 @@
       try { r.body && r.body.cancel(); } catch {}
     }).catch(() => {});
   });
-  seek.addEventListener("input", () => { seeking = true; $("#tcur").textContent = fmt(seek.value / 1000 * duration); });
+  seek.addEventListener("input", () => { seeking = true; $("#tcur").textContent = fmt(seek.value / 1000 * duration); updDur(seek.value / 1000 * duration); });
+  $("#tdur").addEventListener("click", e => { e.stopPropagation(); showRemain = !showRemain; localStorage.setItem("laterna_timeright", showRemain ? "remain" : "total"); updDur(seeking ? seek.value / 1000 * duration : cur()); });
   seek.addEventListener("change", () => { seeking = false; if (inTrailer) { video.currentTime = seek.value / 1000 * (video.duration || 0); return; } doSeek(seek.value / 1000 * duration); });
   $("#btnplay").onclick = () => video.paused ? video.play() : video.pause();
   video.onclick = $("#btnplay").onclick;
