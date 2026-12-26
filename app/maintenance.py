@@ -5,7 +5,6 @@ import shutil
 import sqlite3
 import threading
 import time
-from pathlib import Path
 
 from . import config, db, events, serverconf
 
@@ -37,12 +36,6 @@ def _mark(task: str) -> None:
 
 def _due(task: str, days: float) -> bool:
     return time.time() - _last().get(task, 0) > days * 86400
-
-
-def backup_db() -> Path:
-    """Sofort sichern wie unter System › Sicherung eingestellt (gibt den Namen im Ziel zurück)."""
-    from . import backup
-    return Path(backup.run_backup()["name"])
 
 
 def optimize_db() -> None:

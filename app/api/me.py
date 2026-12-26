@@ -1577,8 +1577,6 @@ def api_troubleshoot(action: str, user: dict = Depends(auth.admin_user)):
         return {"ok": True, "message": f"{maintenance.clean_packages()} verwaiste Pakete entfernt"}
     if action == "clean-cache":
         return {"ok": True, "message": f"{maintenance.clean_cache()} alte Cache-Dateien entfernt"}
-    if action == "backup":
-        return {"ok": True, "message": f"Sicherung erstellt: {maintenance.backup_db().name}"}
     raise HTTPException(404)
 
 

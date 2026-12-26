@@ -2452,6 +2452,13 @@
     $("#runnow", el).onclick = async () => { await api("/maintenance/run", {method: "POST"}); toast("Wartung gestartet"); setTimeout(() => SECTIONS.aufgaben(el.parentElement ? el : el), 1500); };
   };
 
+  // Fortschrittsbalken einer laufenden Sicherung/Wiederherstellung (System › Sicherung)
+  function bkProgress(s) {
+    const pct = s.total ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
+    const amount = s.total ? (s.unit === "bytes" ? `${fmtBytes(s.done) || "0 MB"} von ${fmtBytes(s.total)} · ${pct} %` : `${s.done} von ${s.total} · ${pct} %`) : "";
+    return `<div class="offmove bkprog"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"}${s.phases > 1 ? ` – Schritt ${s.phase} von ${s.phases}` : ""}: ${esc(s.step || "")}</span>${amount ? `<span class="hint">${amount}</span>` : ""}<div class="hbt${s.total ? "" : " indet"}"><i style="width:${s.total ? pct : 30}%"></i></div></div>`;
+  }
+
   // System › Sicherung: was, wohin (Ordner/NAS, OneDrive/Google Drive/Dropbox, WebDAV, S3, rclone), wann, mit Passwort; sichern,
   // herunterladen und wiederherstellen (Ablauf in restore.js, auch für die Ersteinrichtung)
   const loadRestore = () => window.LaternaRestore ? Promise.resolve() : new Promise((ok, fail) => { const sc = document.createElement("script"); sc.src = "/static/restore.js?v=" + (LATERNA.version || ""); sc.onload = ok; sc.onerror = () => fail(new Error("restore.js nicht ladbar")); document.head.appendChild(sc); });
@@ -2578,11 +2585,7 @@
     const status = async () => {
       const s = await api("/backup/status").catch(() => null); if (!s || !document.body.contains(el)) return;
       const last = s.last || {};
-      $("#bkstatus", el).innerHTML = s.running ? (() => {
-          const pct = s.total ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
-          const amount = s.total ? (s.unit === "bytes" ? `${fmtBytes(s.done) || "0 MB"} von ${fmtBytes(s.total)} · ${pct} %` : `${s.done} von ${s.total} · ${pct} %`) : "";
-          return `<div class="offmove bkprog"><span class="ok">${s.action === "restore" ? "Wird wiederhergestellt" : "Sicherung läuft"}${s.phases > 1 ? ` – Schritt ${s.phase} von ${s.phases}` : ""}: ${esc(s.step || "")}</span>${amount ? `<span class="hint">${amount}</span>` : ""}<div class="hbt${s.total ? "" : " indet"}"><i style="width:${s.total ? pct : 30}%"></i></div></div>`;
-        })()
+      $("#bkstatus", el).innerHTML = s.running ? bkProgress(s)
         : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}${last.parts ? `<br>Enthält: ${last.parts.map(k => esc((d.parts_info[k] || {}).label || k)).join(", ")}${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).length ? ` · <span class="muted">nicht dabei: ${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).map(k => esc(d.parts_info[k].label)).join(", ")}</span>` : ""}` : ""}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
       el.querySelectorAll("#bkrun,#bkdl").forEach(b => b.disabled = s.running);
       clearTimeout(timer);
@@ -3055,7 +3058,6 @@
     el.innerHTML = act("optimize-db", "Datenbank optimieren", "Bereinigt die Datenbank und stellt den schnellstmöglichen Betrieb sicher. Besonders wirksam, nachdem viele Medien hinzugefügt oder entfernt wurden.")
       + act("clean-packages", "Pakete aufräumen", "Poster, Hintergründe und Standbilder werden in „Paketen“ abgelegt. Werden Einträge gelöscht, bleiben diese erhalten. Das Aufräumen spart Speicherplatz und läuft sonst wöchentlich unter <a href='#aufgaben' style='color:var(--accent)'>Geplante Aufgaben</a>.")
       + act("clean-cache", "Cache leeren", "Alte Transcode-Reste und fehlgeschlagene Standbilder entfernen, damit sie neu erzeugt werden.")
-      + act("backup", "Sicherung jetzt erstellen", "Legt sofort eine Kopie der Datenbank im Sicherungsverzeichnis an.")
       + `<div class="tsrow"><span><a href="/api/troubleshoot/logs.txt"><button>Protokolle herunterladen</button></a> <a href="/api/troubleshoot/database.db"><button>Datenbank herunterladen</button></a></span>
         <p class="hint">Protokolle und Datenbank helfen bei der Fehlersuche. <span class="bad">Die Datenbank enthält Passwörter für Freigaben und Mail, also vertraulich behandeln.</span></p></div>
         <p class="hint">Weitere Hilfe: <a href="/api/docs" target="_blank" style="color:var(--accent)">API-Dokumentation</a> · <a href="#konsole" style="color:var(--accent)">Konsole</a></p>`;
