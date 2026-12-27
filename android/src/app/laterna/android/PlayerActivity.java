@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -50,6 +51,15 @@ public class PlayerActivity extends Activity {
     boolean locked, dragging;
     long startPos;
     final Handler h = new Handler(Looper.getMainLooper());
+    // preview while dragging the seek bar: a frame of the downloaded file at that spot (works offline)
+    LinearLayout prevBox;
+    ImageView prevImg;
+    TextView prevTime;
+    android.media.MediaMetadataRetriever retriever;
+    final java.util.concurrent.ExecutorService prevExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    volatile long prevWant = -1;
+    long prevShown = -2;
+    String file;
     final Runnable hideControls = () -> setControls(false);
     final Runnable hideUnlock = () -> unlockBar.setVisibility(View.GONE);
     final Runnable hideHint = () -> lockHint.setVisibility(View.GONE);
@@ -149,9 +159,9 @@ public class PlayerActivity extends Activity {
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { long t = (long) video.getDuration() * p / 1000; timeCur.setText(fmt(t)); timeDur.setText("-" + fmt(video.getDuration() - t)); } }
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { long t = (long) video.getDuration() * p / 1000; timeCur.setText(fmt(t)); timeDur.setText("-" + fmt(video.getDuration() - t)); showPreview(p, t); } }
             public void onStartTrackingTouch(SeekBar s) { dragging = true; h.removeCallbacks(hideControls); }
-            public void onStopTrackingTouch(SeekBar s) { dragging = false; video.seekTo((int) ((long) video.getDuration() * s.getProgress() / 1000)); wake(); }
+            public void onStopTrackingTouch(SeekBar s) { dragging = false; prevBox.setVisibility(View.GONE); video.seekTo((int) ((long) video.getDuration() * s.getProgress() / 1000)); wake(); }
         });
         seekRow.addView(timeCur);
         seekRow.addView(seek, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -167,12 +177,27 @@ public class PlayerActivity extends Activity {
         btnRow.setPadding(0, dp(6), 0, 0);
         btnRow.addView(icon(Icon.BACK10, 54, false, v -> { video.seekTo(Math.max(0, video.getCurrentPosition() - 10000)); wake(); }));
         View g1 = new View(this); btnRow.addView(g1, new LinearLayout.LayoutParams(dp(28), 1));
-        playIcon = icon(Icon.PAUSE, 68, true, v -> { if (video.isPlaying()) { video.pause(); savePos(); } else video.start(); updatePlay(); wake(); });
+        playIcon = icon(Icon.PAUSE, 68, true, v -> togglePlay());
         btnRow.addView(playIcon);
         View g2 = new View(this); btnRow.addView(g2, new LinearLayout.LayoutParams(dp(28), 1));
         btnRow.addView(icon(Icon.FWD10, 54, false, v -> { video.seekTo(Math.min(video.getDuration(), video.getCurrentPosition() + 10000)); wake(); }));
         bottom.addView(btnRow);
         root.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        prevBox = new LinearLayout(this);
+        prevBox.setOrientation(LinearLayout.VERTICAL);
+        prevBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        prevBox.setPadding(dp(2), dp(2), dp(2), dp(4));
+        prevBox.setBackground(round(0xEE000000, dp(8)));
+        prevBox.setElevation(dp(8));
+        prevImg = new ImageView(this);
+        prevImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        prevImg.setBackgroundColor(0xFF111111);
+        prevBox.addView(prevImg, new LinearLayout.LayoutParams(dp(176), dp(99)));
+        prevTime = timeText();
+        prevTime.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        prevBox.addView(prevTime);
+        prevBox.setVisibility(View.GONE);
+        root.addView(prevBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
 
         // ---- "Intro überspringen" / "Abspann überspringen" / "Nächste Folge" (like the web player)
         segs = e.optJSONObject("segments");
@@ -213,8 +238,13 @@ public class PlayerActivity extends Activity {
         lockLayer.setOnTouchListener((v, ev) -> { gd.onTouchEvent(ev); return true; });
         root.addView(lockLayer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // tap on the picture: show/hide controls
-        video.setOnTouchListener((v, ev) -> { if (ev.getAction() == MotionEvent.ACTION_UP) setControls(top.getVisibility() != View.VISIBLE); return true; });
+        // tap on the picture: show/hide controls; two quick taps: play/pause (like the web player on phones and tablets)
+        final GestureDetector tap = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent ev) { return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent ev) { setControls(top.getVisibility() != View.VISIBLE); return true; }
+            @Override public boolean onDoubleTap(MotionEvent ev) { togglePlay(); return true; }
+        });
+        video.setOnTouchListener((v, ev) -> { tap.onTouchEvent(ev); return true; });
 
         setContentView(root);
         immersive();
@@ -236,7 +266,8 @@ public class PlayerActivity extends Activity {
                     .setPositiveButton("OK", (d, w) -> finish()).show();
             return true;
         });
-        video.setVideoURI(Uri.fromFile(new File(e.optString("file"))));
+        file = e.optString("file");
+        video.setVideoURI(Uri.fromFile(new File(file)));
         h.post(tick);
     }
 
@@ -390,6 +421,37 @@ public class PlayerActivity extends Activity {
 
     void wake() { setControls(true); }
 
+    void togglePlay() { if (video.isPlaying()) { video.pause(); savePos(); } else video.start(); updatePlay(); wake(); }
+
+    // frame for the spot under the finger, in 10 s steps; the newest wish wins, older ones are skipped
+    void showPreview(int p, long t) {
+        prevTime.setText(fmt(t));
+        if (prevBox.getVisibility() != View.VISIBLE) { prevBox.setVisibility(View.VISIBLE); prevBox.measure(0, 0); }
+        int[] sl = new int[2], rl = new int[2];
+        seek.getLocationInWindow(sl);
+        root.getLocationInWindow(rl);
+        int w = prevBox.getWidth() > 0 ? prevBox.getWidth() : prevBox.getMeasuredWidth(), hh = prevBox.getHeight() > 0 ? prevBox.getHeight() : prevBox.getMeasuredHeight();
+        int track = seek.getWidth() - seek.getPaddingLeft() - seek.getPaddingRight();
+        float x = sl[0] - rl[0] + seek.getPaddingLeft() + track * p / 1000f - w / 2f;
+        prevBox.setX(Math.max(dp(8), Math.min(root.getWidth() - w - dp(8), x)));
+        prevBox.setY(sl[1] - rl[1] - hh - dp(10));
+        long step = Math.round(t / 10000.0) * 10000;
+        if (step == prevShown) return;
+        prevShown = step;
+        prevWant = step;
+        prevExec.execute(() -> {
+            long want = prevWant;
+            if (want < 0 || want != step) return;  // a newer spot is already waiting
+            try {
+                if (retriever == null) { retriever = new android.media.MediaMetadataRetriever(); retriever.setDataSource(file); }
+                android.graphics.Bitmap b = android.os.Build.VERSION.SDK_INT >= 27
+                        ? retriever.getScaledFrameAtTime(want * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dp(176), dp(99))
+                        : retriever.getFrameAtTime(want * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (b != null && prevWant == want) h.post(() -> { if (prevWant == want) prevImg.setImageBitmap(b); });
+            } catch (RuntimeException ignored) { }
+        });
+    }
+
     void updatePlay() { playIcon.set(video.isPlaying() ? Icon.PAUSE : Icon.PLAY); }
 
     TextView timeText() {
@@ -536,6 +598,9 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        prevWant = -1;  // waiting previews are skipped, then the file is let go
+        prevExec.execute(() -> { try { if (retriever != null) retriever.release(); } catch (Exception ignored) { } });
+        prevExec.shutdown();
         if (video != null) savePos();
         finishedItem();  // left during the credits: counts as watched to the end
         super.onDestroy();

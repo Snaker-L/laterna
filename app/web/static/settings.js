@@ -1086,11 +1086,14 @@
     const keepText = d => d ? `${d === 1 ? "1 Tag" : d + " Tage"} nach dem letzten Herunterladen automatisch gelöscht` : "nicht automatisch gelöscht (0 = für immer)";
     // the table re-renders every 15 s: the days field lives outside it, so typing is never overwritten
     const c0 = await api("/offline/copies");
-    el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird <span id="offkeeptxt">${keepText(c0.keep_days)}</span> – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht auch unter <a href="#downloads" style="color:var(--accent)">Downloads auf Geräten</a>.</p>
+    el.innerHTML = `<p class="hint">Wenn jemand in der Handy/Tablet-App auf „Offline verfügbar“ tippt, erstellt der Server zuerst eine handyfreundliche Kopie (MP4, Stereo, Deutsch zuerst) und die App lädt sie aufs Gerät. Die Kopie auf dem Server wird <span id="offkeeptxt">${keepText(c0.keep_days)}</span> – auf den Geräten bleiben die Downloads. Was auf welchem Gerät liegt, steht weiter unten unter <a href="#offdevh" style="color:var(--accent)">Auf den Geräten</a>.</p>
       <div class="row" style="align-items:center;gap:.6em;margin:.4em 0 1em"><label for="offkeep" style="margin:0">Kopien auf dem Server behalten</label>
         <input id="offkeep" type="number" min="0" max="3650" step="1" inputmode="numeric" value="${c0.keep_days}" style="width:6em"><span>Tage</span>
         <button id="offkeepsave" disabled>Speichern</button><span class="hint">0 = für immer behalten</span></div>
-      <div id="offbody"></div><div id="offbar" class="offbar" hidden></div>`;
+      <div id="offbody"></div><div id="offbar" class="offbar" hidden></div>
+      <h2 id="offdevh" class="offh" style="margin-top:2.2em">Auf den Geräten</h2><div id="offdev"></div>`;
+    $("a[href='#offdevh']", el).onclick = e => { e.preventDefault(); $("#offdevh", el).scrollIntoView({behavior: "smooth"}); };
+    SECTIONS.downloads($("#offdev", el)).catch(e => { $("#offdev", el).innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
     const kin = $("#offkeep", el), ksave = $("#offkeepsave", el);
     kin.oninput = () => { ksave.disabled = !/^\d+$/.test(kin.value.trim()); };
     kin.onkeydown = e => { if (e.key === "Enter" && !ksave.disabled) ksave.click(); };
@@ -1127,7 +1130,7 @@
       const t = inShow ? `<a href="/item/${r.item_id}"><b>E${String(r.episode_number || 0).padStart(2, "0")}</b></a> · ${esc(r.title)}` : title(r);
       const q = v => qual(v) + (v.direct ? ` <span class="hint" title="Das Original passt schon für das Gerät (Bild, Ton, Größe): es wird ohne Umwandlung heruntergeladen">Original</span>` : "");
       const sz = v => v.size ? (v.direct ? `<span class="hint" title="Originaldatei – belegt keinen zusätzlichen Platz">${fmtBytes(v.size)}</span>` : fmtBytes(v.size)) : "";
-      const act = v => `${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button>` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : `title="Die ${qual(v)}-Kopie vom Server löschen"`}>${v.direct ? "Entfernen" : v.status === "queued" || v.status === "running" ? "Abbrechen" : "Löschen"}</button>`;
+      const act = v => `${v.status === "error" ? `<button data-retry="${v.id}" title="Diese Kopie noch einmal erstellen">Nochmal</button>` : ""}<button class="danger" data-rmopt="${v.id}" ${v.direct ? `data-direct="1" title="Nur den Eintrag entfernen – die Originaldatei bleibt"` : `title="${v.status === "queued" || v.status === "running" ? `Die ${qual(v)}-Kopie wird noch nicht fertig – löschen heißt: sie wird nicht erstellt` : `Die ${qual(v)}-Kopie vom Server löschen`}"`}>${v.direct ? "Entfernen" : "Löschen"}</button>`;
       return vs.map((v, i) => {
         const req = v.requests.length ? v.requests.map(x => `<div>${esc(x.user)} <span class="hint">${when(x.requested_at)}</span></div>`).join("")
           : v.keep ? `<span class="hint">vom Admin bereitgestellt</span>` : `<span class="hint">unbekannt</span>`;
@@ -1160,7 +1163,7 @@
         devs.length ? `<span title="${esc(devs.join(", "))}">auf ${devs.length === 1 ? esc(devs[0]) : devs.length + " Geräten"}</span>` : `<span title="${esc(devHint)}">auf keinem Gerät gemeldet</span>`,
         last ? `zuletzt geladen ${when(last)}` : "", del ? `<span title="${when(del)}">Löschung ${inH(del)}</span>` : ""].filter(Boolean).join(" · ")};
     };
-    const rmBtn = (rows, label) => `<button class="danger" data-rmids="${rows.map(r => r.id).join(",")}" data-rmwhat="${esc(label)}">${rows.every(r => r.status === "queued" || r.status === "running") ? "Abbrechen" : "Löschen"}</button>`;
+    const rmBtn = (rows, label) => `<button class="danger" data-rmids="${rows.map(r => r.id).join(",")}" data-rmwhat="${esc(label)}" title="${rows.some(r => r.status === "queued" || r.status === "running") ? "Fertige Kopien vom Server löschen, wartende werden nicht mehr erstellt" : "Die Kopien vom Server löschen"}">Löschen</button>`;
     const group = (key, head, rows, inner, label, cls = "") => {
       const s = summary(rows);
       const failed = rows.filter(r => r.status === "error");

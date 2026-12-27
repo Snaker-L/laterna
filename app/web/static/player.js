@@ -276,7 +276,7 @@
   $("#tdur").addEventListener("click", e => { e.stopPropagation(); showRemain = !showRemain; localStorage.setItem("laterna_timeright", showRemain ? "remain" : "total"); updDur(seeking ? seek.value / 1000 * duration : cur()); });
   seek.addEventListener("change", () => { seeking = false; if (inTrailer) { video.currentTime = seek.value / 1000 * (video.duration || 0); return; } doSeek(seek.value / 1000 * duration); });
   $("#btnplay").onclick = () => video.paused ? video.play() : video.pause();
-  video.onclick = $("#btnplay").onclick;
+  video.onclick = $("#btnplay").onclick;  // mouse: click = pause; touch devices: see below (tap = controls, double tap = pause)
   $("#btnback").onclick = () => doSeek(cur() - 10);
   $("#btnfwd").onclick = () => doSeek(cur() + 10);
   $("#back").addEventListener("click", e => { if (embedded || toOrigin()) { e.preventDefault(); leaveBack(); } });
@@ -392,6 +392,38 @@
   // while locked no key or gesture may control the player (the Android back button is blocked by the app)
   document.addEventListener("keydown", e => { if (locked) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 
+  // Handy/Tablet: one tap shows or hides the controls, two quick taps play/pause (like the offline player of the app)
+  if (touchDevice) {
+    let wasIdle = false, tapTimer = 0;
+    video.style.touchAction = "manipulation";  // no zoom on double tap
+    video.addEventListener("touchstart", () => { wasIdle = player.classList.contains("idle"); }, {passive: true});  // before wake() shows them
+    video.onclick = () => {
+      if (locked) return;
+      if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; $("#btnplay").onclick(); wake(); return; }
+      const idleBefore = wasIdle;
+      tapTimer = setTimeout(() => { tapTimer = 0; if (!idleBefore) { clearTimeout(idleTimer); player.classList.add("idle"); } else wake(); }, 280);
+    };
+  }
+  // preview while seeking (drag on the bar, on a computer also when the mouse is over it): a still frame of that spot from the server
+  const prev = document.createElement("div"); prev.className = "seekprev"; prev.hidden = true;
+  prev.innerHTML = `<img alt=""><span></span>`; seek.parentNode.style.position = "relative"; seek.parentNode.appendChild(prev);
+  let prevT = -1;
+  const showPrev = frac => {
+    if (inTrailer || !duration) return;
+    frac = Math.max(0, Math.min(1, frac));
+    const t = frac * duration, step = Math.round(t / 10) * 10, r = seek.getBoundingClientRect(), pr = seek.parentNode.getBoundingClientRect();
+    if (step !== prevT) { prevT = step; prev.querySelector("img").src = `/api/items/${itemId}/frame?t=${step}&w=480`; }
+    prev.querySelector("span").textContent = fmt(t);
+    prev.hidden = false;
+    const w = prev.offsetWidth || 200, x = r.left - pr.left + frac * r.width - w / 2;
+    prev.style.left = Math.max(0, Math.min(pr.width - w, x)) + "px";
+  };
+  const hidePrev = () => { prev.hidden = true; };
+  seek.addEventListener("input", () => showPrev(seek.value / 1000));
+  seek.addEventListener("change", hidePrev);
+  seek.addEventListener("touchend", hidePrev);
+  seek.addEventListener("mousemove", e => { if (e.buttons) return; const r = seek.getBoundingClientRect(); showPrev((e.clientX - r.left) / r.width); });
+  seek.addEventListener("mouseleave", () => { if (!seeking) hidePrev(); });
   const wake = () => { if (locked) return; player.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => !video.paused && player.classList.add("idle"), 3000); };
   ["mousemove", "touchstart", "keydown"].forEach(ev => document.addEventListener(ev, wake));
   window.addEventListener("beforeunload", saveNow);

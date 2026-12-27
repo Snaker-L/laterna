@@ -155,6 +155,10 @@ body.playerbody{background:#000;overflow:hidden}
 .ptitle{font-weight:600;font-size:1.1rem}.pmethod{margin-left:auto;color:var(--muted);font-size:.85rem}
 .seekrow{display:flex;align-items:center;gap:.8em;font-variant-numeric:tabular-nums}
 .seekrow input{flex:1;accent-color:var(--accent)}
+.seekprev{position:absolute;bottom:calc(100% + 10px);width:200px;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 6px 24px rgba(0,0,0,.6);border:2px solid rgba(255,255,255,.85);pointer-events:none;z-index:5}
+.seekprev[hidden]{display:none}
+.seekprev img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#111}
+.seekprev span{position:absolute;left:0;right:0;bottom:0;text-align:center;font-size:.85rem;font-weight:700;padding:.15em 0;background:linear-gradient(transparent,rgba(0,0,0,.8))}
 .buttons{display:flex;gap:.6em;align-items:center;margin-top:.5em;flex-wrap:wrap}
 .buttons .spacer{flex:1}
 .buttons button{background:#ffffff1a;border-color:transparent}
