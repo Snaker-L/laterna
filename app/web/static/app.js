@@ -2685,10 +2685,10 @@ async function artworkDialog(it) {
     catch (err) { b.classList.remove("busy"); alert(err.message); }
   };
   $("#artfile", m).onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
+    const f = e.target.files[0]; e.target.value = ""; if (!f || !["poster", "backdrop"].includes(kind)) return;  // Staffeln/Folgen: erst eine wählen
     const fd = new FormData(); fd.append("file", f);
     const r = await fetch(`/api/items/${it.id}/${kind}`, {method: "POST", body: fd});
-    if (r.ok) done(); else alert("Hochladen fehlgeschlagen");
+    if (r.ok) done(); else alert("Hochladen fehlgeschlagen" + (await r.json().then(j => j.detail ? ": " + j.detail : "", () => "")));
   };
   render();
   try { data = await api(`/items/${it.id}/artwork`); } catch (err) { data = {tmdb: false, posters: [], backdrops: []}; }

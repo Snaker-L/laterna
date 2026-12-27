@@ -1125,7 +1125,7 @@ details.offgrp.dlbox{padding:0;margin:0 0 .7em;background:var(--bg2)}details.off
 .arttabs button.on{background:var(--accent,#7c5cff);color:#fff;border-color:transparent}
 .artcur{display:flex;align-items:center;gap:.8em;margin-bottom:.6em}
 .artcur img.poster{height:120px;border-radius:6px}.artcur img.backdrop{height:90px;border-radius:6px}
-.artup{display:flex;align-items:center;gap:.8em;flex-wrap:wrap;margin-bottom:.8em}
+.artup{display:flex;align-items:center;gap:.8em;flex-wrap:wrap;margin-bottom:.8em}.artup[hidden]{display:none}
 .btnlike{display:inline-block;padding:.45em 1em;border-radius:8px;background:#ffffff14;border:1px solid #ffffff26;cursor:pointer}
 .btnlike:hover{background:#ffffff22}
 .artgrid{display:grid;gap:.6em;margin-bottom:1em}
