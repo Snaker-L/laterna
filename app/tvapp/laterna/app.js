@@ -628,7 +628,7 @@
     var n = ++LTN, name = (u && u.display_name) || "?", pic, photo = "";
     if (add) pic = '<text x="32" y="41.6" text-anchor="middle" font-size="16" font-weight="300" fill="#f3efff">+</text>';
     if (!add && u.avatar_url)  // the picture lies over the glass as a plain element: older Samsung TVs draw no <image> inside an SVG
-      photo = '<div class="ltpic" style="' + bg(u.avatar_url + (u.avatar_url.indexOf("?") > 0 ? "&" : "?") + "token=" + token) + '"></div>';
+      photo = '<div class="ltpic" data-src="' + esc(u.avatar_url) + '"></div>';  // loaded by loadPics()
     if (!add) {  // the initial underneath: stays visible if the picture does not load
       var hue = 0; for (var i = 0; i < name.length; i++) hue = (hue * 31 + name.charCodeAt(i)) % 360;
       pic = '<rect x="19.5" y="23.5" width="25" height="25" rx="1.5" fill="hsl(' + hue + ',45%,42%)"/><text x="32" y="40.3" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">' + esc(name.charAt(0).toUpperCase()) + "</text>";
@@ -669,8 +669,46 @@
       if (canAddProfiles()) h += '<div class="pbtn"><span class="btn f" data-id="p-manage" data-manage="' + (manage ? "0" : "1") + '">' + (manage ? "Fertig" : "Profile verwalten") + "</span></div>";
       render("profiles", h + "</div>", null, {focus: args.fsel || (me ? '[data-user="' + me.id + '"]' : null)});
       delete args.fsel;
+      loadPics();
     });
   };
+  // Profile pictures: first as a plain picture with ?token=; if that fails (older Samsung TVs), fetched with the login header and
+  // shown as a data: URL. What fails goes to the server log (laterna.tvapp), once per picture and app start.
+  var PICLOG = {};
+  function loadPics() {
+    var els = document.querySelectorAll(".ltpic[data-src]");
+    for (var i = 0; i < els.length; i++) (function (el) {
+      var path = el.getAttribute("data-src"), url = img(path) + (path.indexOf("?") > 0 ? "&" : "?") + "token=" + encodeURIComponent(token || "");
+      el.removeAttribute("data-src");
+      var im = new Image();
+      im.onload = function () { el.style.backgroundImage = "url('" + url.replace(/'/g, "%27") + "')"; };
+      im.onerror = function () {
+        var x = new XMLHttpRequest();
+        x.open("GET", img(path), true);
+        x.timeout = 20000;
+        x.responseType = "arraybuffer";
+        if (token) x.setRequestHeader("X-Laterna-Token", token);
+        x.onload = function () {
+          if (x.status !== 200 || !x.response) return piclog(path, "direkt nicht geladen, mit Anmeldung: Fehler " + x.status);
+          var b = new Uint8Array(x.response), s = "";
+          for (var k = 0; k < b.length; k += 8192) s += String.fromCharCode.apply(null, b.subarray(k, k + 8192));
+          var data = "data:image/jpeg;base64," + btoa(s), t = new Image();
+          t.onload = function () { el.style.backgroundImage = "url('" + data + "')"; piclog(path, "direkt nicht geladen, über Anmeldung geladen (" + b.length + " Bytes)"); };
+          t.onerror = function () { piclog(path, "geladen (" + b.length + " Bytes), aber der Fernseher kann das Bild nicht anzeigen"); };
+          t.src = data;
+        };
+        x.onerror = x.ontimeout = function () { piclog(path, "direkt und mit Anmeldung nicht erreichbar"); };
+        x.send(null);
+      };
+      im.src = url;
+    })(els[i]);
+  }
+  function piclog(path, what) {
+    var key = path.split("?")[0];
+    if (PICLOG[key]) return;
+    PICLOG[key] = 1;
+    dlog("Profilbild " + key + ": " + what + " · " + navigator.userAgent);
+  }
   // "Profile verwalten" / "+": as the owner right away, otherwise after the owner's PIN (a session just for managing)
   function ensureManage(then) {
     var run = function () {

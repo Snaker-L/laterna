@@ -428,3 +428,17 @@ def test_backup_name_tells_automatic_from_manual(monkeypatch, tmp_path):
     assert json.loads(db.get_setting("backup_last"))["kind"] == "auto"
     assert {x["name"] for x in backup.target().list()} == {hand, auto}
     db.set_setting("backup", "{}")
+
+
+def test_next_run_wartung_und_feste_uhrzeit(monkeypatch):
+    import datetime as dt
+    import json
+    from app import backup, db
+    last = dt.datetime(2026, 1, 10, 0, 2).timestamp()  # von Hand kurz nach Mitternacht
+    monkeypatch.setattr(db, "get_setting", lambda k, *a: json.dumps({"at": last}) if k == "backup_last" else None)
+    monkeypatch.setattr(backup, "_maint_start", lambda: 2)
+    now = dt.datetime(2026, 1, 10, 12, 0).timestamp()
+    s = {"auto": True, "every_days": 3, "at": ""}
+    assert dt.datetime.fromtimestamp(backup.next_run(s, now)) == dt.datetime(2026, 1, 13, 2, 0)
+    assert dt.datetime.fromtimestamp(backup.next_run({**s, "at": "23:30"}, now)) == dt.datetime(2026, 1, 12, 23, 30)
+    assert backup.next_run({**s, "auto": False}, now) == 0

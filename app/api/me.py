@@ -90,7 +90,7 @@ def _store_avatar(user_id: int, data: bytes) -> None:
     src.write_bytes(data)
     # square crop + 256 px with ffmpeg (no imaging library needed)
     r = subprocess.run([config.FFMPEG_PATH, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-frames:v", "1",
-                        "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=256:256", "-q:v", "3", str(dst)], capture_output=True, timeout=60)
+                        "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=256:256", "-pix_fmt", "yuvj420p", "-q:v", "3", str(dst)], capture_output=True, timeout=60)
     src.unlink(missing_ok=True)
     if r.returncode != 0 or not dst.exists():
         raise HTTPException(400, "Bild konnte nicht gelesen werden (JPG, PNG oder WebP verwenden)")

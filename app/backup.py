@@ -103,7 +103,36 @@ def public_settings() -> dict:
             t[k + "_set"] = True
     from . import cloud
     return {**s, "target": t, "password_set": bool(password()), "parts_info": {k: {"label": v[0], "hint": v[1]} for k, v in PARTS.items()},
-            "rclone": bool(shutil.which("rclone")), "cloud": cloud.available()}
+            "rclone": bool(shutil.which("rclone")), "cloud": cloud.available(), "maint_start": _maint_start(), "next_at": next_run(s)}
+
+
+def _maint_start() -> int:
+    from . import serverconf
+    return int(serverconf.get("maint_start") or 0)
+
+
+def next_run(s: dict | None = None, now: float | None = None) -> int:
+    """Wann die nächste automatische Sicherung voraussichtlich läuft (Unix-Zeit, 0 = keine). Die Wartung beginnt zur
+    vollen Stunde ihres Fensters und sichert als Erstes; mit fester Uhrzeit zu dieser Zeit - jeweils sobald die Tage um sind."""
+    s = s or settings()
+    if not s["auto"]:
+        return 0
+    now = now or time.time()
+    try:
+        last = json.loads(db.get_setting("backup_last") or "{}").get("at", 0)
+    except ValueError:
+        last = 0
+    if s.get("at"):
+        h, m = map(int, s["at"].split(":"))
+        earliest = max(now, last + s["every_days"] * 86400 - 6 * 3600)
+    else:
+        h, m = _maint_start(), 0
+        earliest = max(now, last + s["every_days"] * 86400 - 3600)
+    d = datetime.datetime.fromtimestamp(earliest)
+    slot = d.replace(hour=h, minute=m, second=0, microsecond=0)
+    if slot.timestamp() < earliest:
+        slot += datetime.timedelta(days=1)
+    return int(slot.timestamp())
 
 
 def complete_target(t: dict, cur: dict | None = None) -> dict:
