@@ -411,3 +411,20 @@ def test_upload_reader_counts_and_streams(tmp_path):
     with open(f, "rb") as fh:
         data = b"".join(backup._Reader(fh, f.stat().st_size, lambda d, n: got.append((d, n))))
     assert len(data) == backup.CHUNK + 5 and got[-1] == (backup.CHUNK + 5, backup.CHUNK + 5)
+
+
+def test_backup_name_tells_automatic_from_manual(monkeypatch, tmp_path):
+    monkeypatch.setattr(backup, "password", lambda: "")
+    dest = tmp_path / "ziel"
+    db.set_setting("backup", json.dumps({"keep": 5, "parts": ["settings"], "target": {"type": "folder", "path": str(dest)}}))
+    hand = backup.run_backup()["name"]
+    time.sleep(1.1)
+    db.set_setting("backup_last", "{}")
+    monkeypatch.setattr(backup, "due", lambda s=None: True)
+    auto = backup.run_scheduled()
+    assert hand.endswith("-manuell.laterna") and auto.endswith("-auto.laterna")
+    assert backup.kind_of(hand) == "manual" and backup.kind_of(auto) == "auto"
+    assert backup.kind_of("laterna-backup-20261226-020056.laterna") == ""  # ältere Sicherungen: unbekannt
+    assert json.loads(db.get_setting("backup_last"))["kind"] == "auto"
+    assert {x["name"] for x in backup.target().list()} == {hand, auto}
+    db.set_setting("backup", "{}")

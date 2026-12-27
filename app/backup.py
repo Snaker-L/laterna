@@ -42,6 +42,9 @@ log = logging.getLogger("laterna.backup")
 
 PREFIX = "laterna-backup-"
 EXT = ".laterna"
+# im Namen vermerkt, wie die Sicherung entstand (laterna-backup-20261227-020014-auto.laterna) - bleibt so auch auf einem
+# anderen System erkennbar; ältere Sicherungen haben keinen Zusatz
+KINDS = {"auto": "-auto", "manual": "-manuell"}
 MAGIC = b"LATERNA-ENC1\n"
 CHUNK = 1024 * 1024
 PARTS = {
@@ -269,6 +272,11 @@ class Target:
     def list(self) -> list[dict]: raise NotImplementedError
     def get(self, name: str, local: Path) -> None: raise NotImplementedError
     def delete(self, name: str) -> None: raise NotImplementedError
+
+
+def kind_of(name: str) -> str:
+    """"auto", "manual" oder "" (vor 1.4.32 entstanden, unbekannt) - aus dem Dateinamen."""
+    return next((k for k, s in KINDS.items() if name.endswith(s + EXT)), "")
 
 
 def _ours(name: str) -> bool:
@@ -577,7 +585,7 @@ def estimate(parts: list[str] | None = None) -> dict:
     return sizes
 
 
-def create_archive(parts: list[str], pw: str = "", progress=None) -> Path:
+def create_archive(parts: list[str], pw: str = "", progress=None, kind: str = "") -> Path:
     """Erstellt die Sicherung als Datei im Arbeitsordner und gibt den Pfad zurück (Aufrufer räumt auf)."""
     parts = [p for p in parts if p in PARTS]
     if "library" in parts and "settings" not in parts:
@@ -589,7 +597,7 @@ def create_archive(parts: list[str], pw: str = "", progress=None) -> Path:
     if _free_gb(work) < need + 1:
         raise ValueError(f"Zu wenig Platz für die Sicherung in {work}: etwa {need:.1f} GB nötig, {_free_gb(work):.1f} GB frei")
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    name = f"{PREFIX}{stamp}{EXT}"
+    name = f"{PREFIX}{stamp}{KINDS.get(kind, '')}{EXT}"
     zpath = work / (name + ".zip")
     step = progress or (lambda *a: None)
     files = []
@@ -664,7 +672,7 @@ def _set(**kw):
     _state.update(kw)
 
 
-def run_backup(parts: list[str] | None = None, t: dict | None = None) -> dict:
+def run_backup(parts: list[str] | None = None, t: dict | None = None, kind: str = "manual") -> dict:
     """Sicherung erstellen und ins Ziel legen, alte über "keep" hinaus löschen. Synchron (Aufrufer startet den Thread)."""
     s = settings()
     parts = parts or s["parts"]
@@ -673,7 +681,7 @@ def run_backup(parts: list[str] | None = None, t: dict | None = None) -> dict:
     try:
         pw = password()
         phases = 3 if pw else 2
-        local = create_archive(parts, pw, progress=lambda st, d, n: _set(step=st, done=d, total=n, unit="bytes", phase=2 if st == "Wird verschlüsselt" else 1, phases=phases))
+        local = create_archive(parts, pw, progress=lambda st, d, n: _set(step=st, done=d, total=n, unit="bytes", phase=2 if st == "Wird verschlüsselt" else 1, phases=phases), kind=kind)
         size = local.stat().st_size
         up = "Wird mit rclone übertragen" if isinstance(tg, RcloneTarget) else "Wird ins Ziel hochgeladen"
         _set(step=up, done=0, total=0 if isinstance(tg, RcloneTarget) else size, unit="bytes", phase=phases, phases=phases)
@@ -686,7 +694,7 @@ def run_backup(parts: list[str] | None = None, t: dict | None = None) -> dict:
                 tg.delete(x["name"])
             except (OSError, ValueError) as e:
                 log.warning("Alte Sicherung %s nicht gelöscht: %s", x["name"], e)
-        db.set_setting("backup_last", json.dumps({"at": int(time.time()), "name": local.name, "size": local.stat().st_size, "ok": True,
+        db.set_setting("backup_last", json.dumps({"at": int(time.time()), "name": local.name, "size": local.stat().st_size, "ok": True, "kind": kind,
                                                   "parts": [p for p in PARTS if p in parts or (p == "settings" and "library" in parts)]}))
         log.info("Sicherung erstellt: %s (%.1f MB)", local.name, local.stat().st_size / 2 ** 20)
         return {"name": local.name, "size": local.stat().st_size}
@@ -764,7 +772,7 @@ def run_scheduled(maintenance: bool = True) -> str | None:
             return None
         _state.update(running=True, action="backup", step="Wird vorbereitet", done=0, total=0, unit="", phase=0, phases=0, error="", result="", finished_at=0)
     try:
-        return run_backup()["name"]
+        return run_backup(kind="auto")["name"]
     except Exception as e:  # noqa: BLE001
         log.warning("Automatische Sicherung fehlgeschlagen: %s", e)
         from . import events

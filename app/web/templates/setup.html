@@ -78,7 +78,7 @@
     try {
       const r = await fetch("/api/backup/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({target: tgt()})});
       const d = await r.json(); if (!r.ok) throw new Error(d.detail || "Fehler");
-      box.innerHTML = d.items.length ? d.items.map(x => `<button type="button" class="rstpick" data-n="${esc(x.name)}">${esc(x.name)} <span class="asub">${LaternaRestore.size(x.size)}</span></button>`).join("") : `<p class="asub">Dort liegt keine Laterna-Sicherung.</p>`;
+      box.innerHTML = d.items.length ? d.items.map(x => `<button type="button" class="rstpick" data-n="${esc(x.name)}">${esc(x.name)} <span class="asub">${{auto: "automatisch · ", manual: "von Hand · "}[x.kind] || ""}${LaternaRestore.size(x.size)}</span></button>`).join("") : `<p class="asub">Dort liegt keine Laterna-Sicherung.</p>`;
       box.querySelectorAll(".rstpick").forEach(b => b.onclick = () => LaternaRestore.fromTarget(b.dataset.n, tgt()));
     } catch (e) { box.innerHTML = `<p class="aerror">${esc(e.message)}</p>`; }
   };

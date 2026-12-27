@@ -73,7 +73,8 @@ def api_backup_list(body: TargetBody, user=Depends(admin_or_setup)):
     try:
         # Admin mit einem noch nicht gespeicherten Ziel: Geheimnisse aus dem gespeicherten ergänzen
         t = backup.complete_target(body.target, {} if user is None else None) if body.target else backup.settings()["target"]
-        return {"items": sorted(backup.target(t).list(), key=lambda x: x["name"], reverse=True)}
+        items = sorted(backup.target(t).list(), key=lambda x: x["name"], reverse=True)
+        return {"items": [{**x, "kind": backup.kind_of(x["name"])} for x in items]}
     except (ValueError, OSError) as e:
         _err(e)
 

@@ -2452,6 +2452,7 @@
     $("#runnow", el).onclick = async () => { await api("/maintenance/run", {method: "POST"}); toast("Wartung gestartet"); setTimeout(() => SECTIONS.aufgaben(el.parentElement ? el : el), 1500); };
   };
 
+  const BK_KIND = {auto: "Automatisch", manual: "Von Hand"};
   // Fortschrittsbalken einer laufenden Sicherung/Wiederherstellung (System › Sicherung)
   function bkProgress(s) {
     const pct = s.total ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
@@ -2586,7 +2587,7 @@
       const s = await api("/backup/status").catch(() => null); if (!s || !document.body.contains(el)) return;
       const last = s.last || {};
       $("#bkstatus", el).innerHTML = s.running ? bkProgress(s)
-        : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}${last.parts ? `<br>Enthält: ${last.parts.map(k => esc((d.parts_info[k] || {}).label || k)).join(", ")}${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).length ? ` · <span class="muted">nicht dabei: ${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).map(k => esc(d.parts_info[k].label)).join(", ")}</span>` : ""}` : ""}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
+        : `<p class="hint">${last.at ? (last.ok ? `<span class="ok">Letzte Sicherung: ${when(last.at)}${BK_KIND[last.kind] ? ` (${BK_KIND[last.kind].toLowerCase()})` : ""}</span> · ${esc(last.name || "")} · ${fmtBytes(last.size)}${last.parts ? `<br>Enthält: ${last.parts.map(k => esc((d.parts_info[k] || {}).label || k)).join(", ")}${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).length ? ` · <span class="muted">nicht dabei: ${Object.keys(d.parts_info).filter(k => !last.parts.includes(k)).map(k => esc(d.parts_info[k].label)).join(", ")}</span>` : ""}` : ""}` : `<span class="bad">Letzte Sicherung fehlgeschlagen (${when(last.at)}): ${esc(last.error || "")}</span>`) : "Noch keine Sicherung erstellt."}${s.error && !s.running && s.finished_at ? ` · <span class="bad">${esc(s.error)}</span>` : ""}</p>`;
       el.querySelectorAll("#bkrun,#bkdl").forEach(b => b.disabled = s.running);
       clearTimeout(timer);
       if (s.running) timer = setTimeout(status, 1000);
@@ -2596,7 +2597,7 @@
       const box = $("#bklist", el); box.innerHTML = `<p class="hint">Sicherungen im Ziel werden geladen …</p>`;
       try {
         const r = await api("/backup/list", {method: "POST", body: {}});
-        box.innerHTML = r.items.length ? `<table class="tvtable"><tr><th>Sicherung</th><th>Erstellt</th><th>Größe</th><th></th></tr>${r.items.map(x => `<tr><td><code>${esc(x.name)}</code></td><td>${when(x.mtime)}</td><td>${fmtBytes(x.size)}</td><td style="white-space:nowrap"><button data-bkrestore="${esc(x.name)}">Wiederherstellen</button> <button class="danger" data-bkdel="${esc(x.name)}">Löschen</button></td></tr>`).join("")}</table>` : `<p class="hint">Im Ziel liegt noch keine Sicherung.</p>`;
+        box.innerHTML = r.items.length ? `<table class="tvtable"><tr><th>Sicherung</th><th>Art</th><th>Erstellt</th><th>Größe</th><th></th></tr>${r.items.map(x => `<tr><td><code>${esc(x.name)}</code></td><td>${BK_KIND[x.kind] || '<span class="muted" title="vor Version 1.4.32 erstellt">–</span>'}</td><td>${when(x.mtime)}</td><td>${fmtBytes(x.size)}</td><td style="white-space:nowrap"><button data-bkrestore="${esc(x.name)}">Wiederherstellen</button> <button class="danger" data-bkdel="${esc(x.name)}">Löschen</button></td></tr>`).join("")}</table>` : `<p class="hint">Im Ziel liegt noch keine Sicherung.</p>`;
       } catch (e) { box.innerHTML = `<p class="hint bad">${esc(e.message)}</p>`; }
     };
     const waitJob = async () => { for (;;) { await new Promise(r => setTimeout(r, 1500)); const s = await status(); if (!s || !s.running) return s; } };
