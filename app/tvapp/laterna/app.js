@@ -210,7 +210,13 @@
     // (↓ from the names goes to the results, not back to the digits); → from a key lands on what sits right next to it,
     // ← from the first column of results goes back to the key one came from (user wish 2026-12-27)
     var fromZone = searchZone(focused);
-    if (dir === "right" && fromZone === "keys") {
+    // only at the right edge of the keyboard: a → b stays on the keyboard (fix 2026-12-27)
+    var keyRight = false;
+    if (dir === "right" && fromZone === "keys") for (var k0 = 0; k0 < list.length && !keyRight; k0++) {
+      if (list[k0] === focused || searchZone(list[k0]) !== "keys") continue;
+      var kr = rect(list[k0]); keyRight = kr.left >= a.right - 4 && kr.top < a.bottom && kr.bottom > a.top;
+    }
+    if (dir === "right" && fromZone === "keys" && !keyRight) {
       var side1 = null, s1 = 1e9;
       for (var j = 0; j < list.length; j++) {
         if (searchZone(list[j]) !== "res") continue;
