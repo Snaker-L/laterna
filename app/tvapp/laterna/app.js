@@ -625,12 +625,11 @@
   // blue-violet glass with the picture, base, light rays and glow
   var LTN = 0;
   function lantern(u, add) {
-    var n = ++LTN, name = (u && u.display_name) || "?", pic;
+    var n = ++LTN, name = (u && u.display_name) || "?", pic, photo = "";
     if (add) pic = '<text x="32" y="41.6" text-anchor="middle" font-size="16" font-weight="300" fill="#f3efff">+</text>';
-    else if (u.avatar_url) {
-      var src = esc(img(u.avatar_url + (u.avatar_url.indexOf("?") > 0 ? "&" : "?") + "token=" + token));
-      pic = '<image xlink:href="' + src + '" href="' + src + '" x="19.5" y="23.5" width="25" height="25" preserveAspectRatio="xMidYMid slice" clip-path="url(#ltc' + n + ')"/>';
-    } else {
+    if (!add && u.avatar_url)  // the picture lies over the glass as a plain element: older Samsung TVs draw no <image> inside an SVG
+      photo = '<div class="ltpic" style="' + bg(u.avatar_url + (u.avatar_url.indexOf("?") > 0 ? "&" : "?") + "token=" + token) + '"></div>';
+    if (!add) {  // the initial underneath: stays visible if the picture does not load
       var hue = 0; for (var i = 0; i < name.length; i++) hue = (hue * 31 + name.charCodeAt(i)) % 360;
       pic = '<rect x="19.5" y="23.5" width="25" height="25" rx="1.5" fill="hsl(' + hue + ',45%,42%)"/><text x="32" y="40.3" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">' + esc(name.charAt(0).toUpperCase()) + "</text>";
     }
@@ -650,7 +649,7 @@
       + '<g class="ltcol"><path d="M26 9a6 6 0 0 1 12 0" fill="none" stroke="url(#ltb' + n + ')" stroke-width="2.4" stroke-linecap="round"/>'
       + '<rect x="30" y="8.5" width="4" height="4.5" rx="1" fill="#8ab4ff"/><path d="M18 13h28l-4 7H22z" fill="url(#ltb' + n + ')"/>'
       + '<rect x="16" y="20" width="32" height="31.5" rx="2.5" fill="none" stroke="url(#ltb' + n + ')" stroke-width="2.2"/>'
-      + '<rect x="13" y="51.5" width="38" height="5" rx="1.8" fill="url(#ltb' + n + ')"/><rect x="18" y="56.5" width="28" height="3.5" rx="1" fill="#5b4fd0"/></g></svg></div>';
+      + '<rect x="13" y="51.5" width="38" height="5" rx="1.8" fill="url(#ltb' + n + ')"/><rect x="18" y="56.5" width="28" height="3.5" rx="1" fill="#5b4fd0"/></g></svg>' + photo + '</div>';
   }
   function canAddProfiles() { return isOwner() || !!MT || !!handlers.hhOwner; }
   screens.profiles = function (args) {
