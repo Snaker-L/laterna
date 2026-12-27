@@ -1681,8 +1681,8 @@ def api_item_related(item_id: int, user: dict = Depends(auth.current_user)):
         if r["id"] == item_id:
             continue
         same_kind = r["type"] == item["type"]
-        if same_kind and (r["tmdb_id"] in col or _same_series(item["title"], r["title"])):
-            first.append(r)  # the film series / other versions of the show: always, in order of release
+        if same_kind and r["tmdb_id"] in col or _same_series(item["title"], r["title"]):
+            first.append(r)  # the film series / other versions - also the show of a film series and vice versa - always, by year
             continue
         linked = same_kind and (r["tmdb_id"] in me["recs"] or item["tmdb_id"] in r["recs"])  # TMDB recommends one for the other
         similar = same_kind and (r["tmdb_id"] in me["sim"] or item["tmdb_id"] in r["sim"])
@@ -1694,10 +1694,12 @@ def api_item_related(item_id: int, user: dict = Depends(auth.current_user)):
         jac = len(g & want) / len(g | want) if g | want else 0
         same_studio = bool(studio) and r["studio"] == studio and same_kind  # Pixar next to Pixar
         if not (linked and (kws > 0 or same_studio) or kws >= RELATED_MIN_KW and jac > 0 or jac >= 0.75 and similar and kws > 0 or same_studio and jac >= 0.5):
-            if same_kind and jac >= RELATED_FALLBACK_JAC and (item["type"] == "show" or kws > 0 or same_studio):  # only to fill up a short list; films need more than a genre
+            if (same_kind or kws > 0) and jac >= RELATED_FALLBACK_JAC and (item["type"] == "show" or kws > 0 or same_studio):  # only to fill up a short list; films need more than a genre
                 fallback.append((2 * jac + 2 * same_studio + (r["rating"] or 0) / 40 - abs((r["year"] or 2000) - (item["year"] or 2000)) / 80, r))
             continue  # better a short list than titles that only share "Komödie"
-        scored.append((1.5 * linked + similar + 6 * kws + 1.5 * jac + 2 * same_studio + (r["rating"] or 0) / 40
+        # TMDB only recommends within the same kind: a show next to a film gets that bonus from its keywords instead
+        cross = 0 if same_kind else RELATED_CROSS_BONUS * min(1.0, kws / (2 * RELATED_MIN_KW))
+        scored.append((1.5 * linked + similar + cross + 6 * kws + 1.5 * jac + 2 * same_studio + (r["rating"] or 0) / 40
                        - abs((r["year"] or 2000) - (item["year"] or 2000)) / 80, r))
     out, seen_key = [], {_rel_key(item)}
 
@@ -1711,16 +1713,10 @@ def api_item_related(item_id: int, user: dict = Depends(auth.current_user)):
     if scored:  # keep the list tight: nothing that matches far worse than the best ones
         cut = scored[min(2, len(scored) - 1)][0] * RELATED_REL_CUT
         scored = [x for x in scored if x[0] >= cut]
-    for _, r in scored:  # films for films, shows for shows
+    for _, r in scored:  # films and shows in one list, best match first (user wish 2026-12-27: not films for films only)
         if len(out) >= RELATED_LIMIT:
             break
-        if r["type"] == item["type"]:
-            take(r)
-    for sc, r in scored:  # a show next to a film (or the other way round) only when it is a strong match and the list is short
-        if len(out) >= RELATED_MIN_SAME:
-            break
-        if r["type"] != item["type"] and sc >= RELATED_MIN_OTHER:
-            take(r)
+        take(r)
     for _, r in sorted(fallback, key=lambda x: x[0], reverse=True):
         if len(out) >= RELATED_FILL_TO:
             break
@@ -1744,7 +1740,7 @@ def api_item_related(item_id: int, user: dict = Depends(auth.current_user)):
 
 RELATED_LIMIT = 20
 RELATED_MIN_KW = 0.08  # minimum keyword similarity (0..1) for a title TMDB does not recommend itself
-RELATED_MIN_OTHER = 2.2  # score a title of the other kind needs
+RELATED_CROSS_BONUS = 2.0  # films next to shows and vice versa: stand-in for the TMDB recommendation bonus
 RELATED_FILL_TO = 8  # shorter lists are filled up with titles of clearly overlapping genres
 RELATED_FALLBACK_JAC = 0.5
 RELATED_REL_CUT = 0.6  # share of the third-best score a title needs
@@ -1754,7 +1750,6 @@ RELATED_KW_STOP = {179431, 179430, 9663, 9675, 278823, 383507, 10159, 10121, 967
                    245230, 209220, 11107, 11477, 267848, 263548, 297442, 350689, 208349, 9672, 240119, 240315, 240303, 240237,
                    240485, 242, 12670, 212, 10685, 9748, 9826, 34079, 9713, 3289, 322942, 322268}
 RELATED_NOT_TRAILER = re.compile(r"teaser|special look|first look|comic-?con|tv spot|featurette|clip|behind|interview", re.I)
-RELATED_MIN_SAME = 10  # with fewer matches of the same kind, films may fill up the list of a show and vice versa
 _KIDS = {"Kids", "Familie"}
 
 

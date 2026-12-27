@@ -206,9 +206,24 @@
       if (dir === "right") return;
     }
     var a = rect(focused), ax = a.left + a.width / 2, ay = a.top + a.height / 2, best = null, bestScore = 1e9, fromSide = inSide(focused);
+    // search page: two areas - keyboard + genres on the left, names + results on the right. Up/down stay in their area
+    // (↓ from the names goes to the results, not back to the digits); → from a key lands on what sits right next to it,
+    // ← from the first column of results goes back to the key one came from (user wish 2026-12-27)
+    var fromZone = searchZone(focused);
+    if (dir === "right" && fromZone === "keys") {
+      var side1 = null, s1 = 1e9;
+      for (var j = 0; j < list.length; j++) {
+        if (searchZone(list[j]) !== "res") continue;
+        var c = rect(list[j]); if (c.bottom < 0 || c.top > 1080) continue;
+        var over = c.top < a.bottom && c.bottom > a.top, sc = (over ? 0 : 1e5 + Math.abs(c.top + c.height / 2 - ay) * 10) + c.left;
+        if (sc < s1) { s1 = sc; side1 = list[j]; }
+      }
+      if (side1) { lastKey = focused; return setFocus(side1); }
+    }
     for (var i = 0; i < list.length; i++) {
       var el = list[i]; if (el === focused) continue;
       if ((dir === "up" || dir === "down") && inSide(el) !== fromSide) continue;  // rows end at the rail, the rail ends at the rows
+      if ((dir === "up" || dir === "down") && fromZone && searchZone(el) !== fromZone) continue;
       var b = rect(el), bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay, main, cross;
       if (dir === "left") { if (b.right > a.left + 4 || dx >= 0) continue; main = -dx; cross = Math.abs(dy); }
       else if (dir === "right") { if (b.left < a.right - 4 || dx <= 0) continue; main = dx; cross = Math.abs(dy); }
@@ -224,9 +239,19 @@
       var first = best.parentNode.querySelector(".f");
       if (first) best = first;
     }
+    if (best && dir === "left" && fromZone === "res" && searchZone(best) === "keys" && lastKey && document.body.contains(lastKey)) best = lastKey;
     if (best) return setFocus(best);
     var sn = stack.length ? stack[stack.length - 1].name : "?", mk = sn + ":" + dir;
     if (!moveMiss[mk] && sn !== "play") { moveMiss[mk] = 1; dlog("Navigation " + dir + " auf " + sn + " ohne Ziel (von " + (focused.getAttribute("data-id") || "?") + ", " + list.length + " Elemente, " + Math.round(a.left) + "," + Math.round(a.top) + " " + Math.round(a.width) + "x" + Math.round(a.height) + ")"); }
+  }
+  var lastKey = null;
+  function searchZone(el) {  // "keys" (keyboard, genres) / "res" (names, results) on the search page, "" elsewhere
+    for (var n = el; n && n !== document.body; n = n.parentNode) {
+      var cn = typeof n.className === "string" ? n.className : "";
+      if (/\b(kb|sug)\b/.test(cn)) return "keys";
+      if (/\bsres\b/.test(cn)) return "res";
+    }
+    return "";
   }
   function keepVisible(el) {
     // horizontal rows: shift the track so the card stays in view
