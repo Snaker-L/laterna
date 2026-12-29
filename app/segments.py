@@ -20,7 +20,7 @@ CREDITS_WINDOW = 480.0
 INTRO_MIN, INTRO_MAX = 15.0, 200.0  # plausible intro length
 CREDITS_MIN = 20.0
 _lock = threading.Lock()
-state = {"running": False, "show": None, "done": 0}
+state = {"running": False, "show": None, "done": 0, "total": 0}
 
 
 def _window(duration: float, want: float) -> float:
@@ -325,6 +325,21 @@ def pending_shows(library_id: int | None = None) -> list[dict]:
                       AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.item_id = e.id)""", (library_id,) if library_id else ())
 
 
+def overview() -> dict:
+    """For the page "Intro & Abspann": per show how many episodes were analysed and what was found."""
+    rows = db.q("""SELECT sh.id, sh.title, COUNT(*) AS episodes,
+                         SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'intro')) AS intro,
+                         SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'credits')) AS credits,
+                         SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'recap')) AS recap,
+                         SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id)) AS open,
+                         MAX((SELECT MAX(g.updated_at) FROM segments g WHERE g.item_id = e.id)) AS checked
+                  FROM items e JOIN items s ON s.id = e.parent_id JOIN items sh ON sh.id = s.parent_id
+                  WHERE e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL AND e.duration > 120
+                  GROUP BY sh.id ORDER BY sh.sort_title, sh.title""")
+    tot = {k: sum(r[k] or 0 for r in rows) for k in ("episodes", "intro", "credits", "recap", "open")}
+    return {"state": state, "totals": {**tot, "shows": len(rows), "open_shows": sum(1 for r in rows if r["open"])}, "shows": rows}
+
+
 def detect_async(library_id: int | None = None, show_id: int | None = None, force: bool = False) -> bool:
     """Analyse in the background, one show after the other (runs after library scans)."""
     def run():
@@ -332,7 +347,7 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
             return
         try:
             shows = db.q("SELECT id, title FROM items WHERE id = ?", (show_id,)) if show_id else pending_shows(library_id)
-            state.update({"running": True, "done": 0})
+            state.update({"running": True, "done": 0, "total": len(shows)})
             for sh in shows:
                 state["show"] = sh["title"]
                 t0 = time.time()

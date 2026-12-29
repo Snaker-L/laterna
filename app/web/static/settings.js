@@ -69,7 +69,7 @@
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"], ["anfragen", "Anfragen", "search"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["abspielcheck", "Abspiel-Check", "wrench"]]},
+      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["sicherung", "Sicherung", "lock"], ["email", "E-Mail", "mail"],
@@ -229,7 +229,7 @@
   // ------------------------------------------------------------ Konto
   const SECTIONS = {};
   const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder", "dienste",
-    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres", "abspielcheck", "sicherung"]);
+    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres", "abspielcheck", "sicherung", "introabspann"]);
 
   SECTIONS.konto = async el => {
     const me = await api("/me/profile"), full = await api("/auth/me");
@@ -1288,6 +1288,26 @@
 
   // Abspiel-Check: Dateien, die sich nicht abspielen lassen (ISO, kaputt, abgebrochen) – schnell aus den Scan-Daten,
   // gründlich im Hintergrund (Anfang und Ende jeder Datei anspielen)
+  // Intro & Abspann: status of the detection (runs after every scan) and what was found per show
+  SECTIONS.introabspann = async el => {
+    const d = await api("/admin/segments"), st = d.state || {}, t = d.totals;
+    const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
+    const done = t.episodes - t.open;
+    el.innerHTML = `<p class="hint">Laterna erkennt bei Serien Intro, Abspann und Rückblick („Bisher bei …“) selbst: Die Folgen einer Staffel haben dieselbe Musik am Anfang und am Ende, Laterna vergleicht sie. Daraus werden „Intro überspringen“, „Abspann überspringen“ und „Nächste Folge“ auf allen Geräten. Die Erkennung läuft nach jedem Scan für neue Folgen; einzelne Serien lassen sich auf ihrer Seite über „Intro/Abspann neu erkennen“ noch einmal prüfen.</p>
+      <div class="sgstat">${st.running
+        ? `<p><b>⏳ Erkennung läuft:</b> ${esc(st.show || "")} <span class="hint">· Serie ${Math.min(st.done + 1, st.total || 1)} von ${st.total || 1}</span></p><div class="hbt" style="max-width:420px"><i style="width:${st.total ? Math.round(st.done / st.total * 100) : 0}%"></i></div>`
+        : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun">Jetzt erkennen</button></p>`
+        : t.episodes ? `<p class="ok">✓ Alle Folgen sind untersucht.</p>` : `<p class="muted">Noch keine Serien in den Mediatheken.</p>`}</div>
+      ${t.episodes ? `<p><b>${done}</b> von ${t.episodes} Folgen untersucht (${pct(done, t.episodes)}) · Intro bei <b>${t.intro}</b> · Abspann bei <b>${t.credits}</b> · Rückblick bei <b>${t.recap}</b> <span class="hint">· ${t.shows} Serien</span></p>
+      <div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th></tr>
+        ${d.shows.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ' <span class="ok">· läuft</span>' : ""}</td><td>${s.episodes}</td>
+          <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
+          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : ""}`;
+    const b = el.querySelector("#sgrun");
+    if (b) b.onclick = async () => { b.disabled = true; await api("/admin/segments/run", {method: "POST"}); setTimeout(() => SECTIONS.introabspann(el), 1500); };
+    if (st.running) setTimeout(() => { if (el.isConnected) SECTIONS.introabspann(el); }, 5000);
+  };
+
   SECTIONS.abspielcheck = async el => {
     let filter = "all", timer = 0;
     el.innerHTML = `<p class="hint">Findet Dateien, die sich nicht oder nicht richtig abspielen lassen: Disc-Abbilder (ISO), beschädigte und abgebrochene Downloads, Dateien ohne Bild oder Ton. Die schnelle Prüfung nutzt die Daten des letzten Scans. Die gründliche spielt jede Datei am Anfang und am Ende kurz an – das findet auch Dateien, die mitten im Film abbrechen, dauert bei großen Mediatheken aber Stunden (läuft im Hintergrund, schon geprüfte Dateien werden übersprungen, solange sie sich nicht ändern).</p><div id="pcbody"><div class="empty">Prüfe …</div></div>`;

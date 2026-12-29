@@ -2099,6 +2099,18 @@ def api_segments_status(user: dict = Depends(auth.admin_user)):
     return segments.state
 
 
+@router.get("/admin/segments")
+def api_admin_segments(user: dict = Depends(auth.admin_user)):
+    """Page "Intro & Abspann": status of the detection and per show what was found."""
+    return segments.overview()
+
+
+@router.post("/admin/segments/run")
+def api_admin_segments_run(user: dict = Depends(auth.admin_user)):
+    """Analyse every episode that was never analysed, now instead of after the next scan."""
+    return {"started": segments.detect_async()}
+
+
 # Shown once per profile on every app (web, TV): what Laterna stores and why. Raise the version to show it again.
 POLICY = {
     "version": 1,
