@@ -695,7 +695,8 @@ const pages = {
       ${lib.type === "music" ? `<div class="seg"><a href="?view=artists" class="${view === "artists" ? "on" : ""}">Künstler</a><a href="?view=albums" class="${view === "albums" ? "on" : ""}">Alben</a></div>` : ""}
       <span style="flex:1"></span>
       <select id="sort">${conf.sorts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-      ${LATERNA.user.is_admin ? `<button id="editlib" title="Mediathek bearbeiten">${ICON.pencil}</button><button id="rescan">Scannen</button>` : ""}</div>
+      ${LATERNA.user.is_admin ? `<button id="editlib" title="Mediathek bearbeiten">${ICON.pencil}</button><button id="rescan"${lib.blocked_by ? ` disabled title="Die Freigabe „${esc(lib.blocked_by)}“ ist nicht verbunden"` : ""}>Scannen</button>` : ""}</div>
+      ${LATERNA.user.is_admin && lib.blocked_by ? shareNote([lib.blocked_by]) : ""}
       ${items.length ? `<div class="grid ${lib.type === "other" ? "widegrid" : ""}">${items.map(i => card(i)).join("")}</div>` : `<div class="empty"><b>${libIcon(lib.type)}</b>Noch nichts gefunden${lib.reachable ? "" : " – Ordner nicht erreichbar"}.</div>`}`;
     $("#sort").value = sort;
     $("#sort").onchange = e => { params.set("sort", e.target.value); if (musicCtx) musicGo(location.pathname + "?" + params); else location.search = params; };
@@ -2997,6 +2998,80 @@ document.addEventListener("click", e => { const l = e.target.closest && e.target
       else if (document.visibilityState === "visible") location.reload();
     } catch (e) {}
   }, 20000);
+})();
+
+// note shown where an action needs a share that is not connected; "Beheben …" opens the share notice (below)
+function shareNote(names) {
+  return [...new Set(names)].map(n => `<div class="sharenote">⚠ Die Freigabe <b>„${esc(n)}“</b> ist nicht verbunden – das geht erst wieder, wenn sie behoben ist.<button type="button" data-sharefix="${esc(n)}">Beheben …</button></div>`).join("");
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-sharefix]");
+  if (b && window.shareFix) window.shareFix(b.dataset.sharefix);
+});
+
+// Admins: a network share that should be connected but is not (wrong password, NAS off, connection lost) pops up once -
+// with "change access", "connect again" or "hide"; hidden ones stay as a yellow bar at the bottom until fixed.
+(function shareAlerts() {
+  try { if (!window.LATERNA || !LATERNA.user || !LATERNA.user.is_admin) return; } catch (e) { return; }
+  if (["wizard", "websetup"].includes(LATERNA.page)) return;
+  const KEY = "laterna.hiddenShareAlerts";
+  const hidden = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; } };
+  const setHidden = h => localStorage.setItem(KEY, JSON.stringify(h));
+  let list = [], popped = null, seen = null;
+  const what = p => p.libraries.length ? `Mediathek${p.libraries.length === 1 ? "" : "en"} ${p.libraries.map(n => `„${esc(n)}“`).join(", ")} ${p.libraries.length === 1 ? "ist" : "sind"} nicht erreichbar` : "ihre Inhalte sind nicht erreichbar";
+  async function edit(p) {
+    const d = await api("/shares"), s = d.shares.find(x => x.id === p.id);
+    if (s) shareDialog(s, check); else location.href = "/settings#netzwerk";
+  }
+  function popup(p) {
+    if (popped) return;
+    const m = modal(`<h2>⚠ Freigabe „${esc(p.name)}“ ist nicht verbunden</h2>
+      <p>${what(p)}. Neue Titel werden nicht gefunden, Vorhandenes lässt sich nicht abspielen.</p>
+      <p class="hint"><code>${esc(p.source)}</code></p><p class="bad shalerr">${esc(p.error)}</p>
+      <p class="hint">${p.auth ? "Das sieht nach falschem Benutzer oder Passwort aus – oder der Benutzer hat am Gerät keinen Zugriff mehr auf diese Freigabe. Laterna versucht es mit den alten Daten nur alle 30 Minuten erneut, damit das Gerät die Adresse nicht sperrt."
+        : "Laterna versucht alle 2 Minuten selbst, die Verbindung wiederherzustellen."}</p>
+      <div class="row"><button class="primary" id="sha_edit">${p.auth ? "Benutzer / Passwort ändern …" : "Adresse / Zugang ändern …"}</button><button id="sha_retry">Erneut verbinden</button><button id="sha_hide" style="margin-left:auto">Ausblenden</button></div>`, "shalert");
+    popped = m;
+    new MutationObserver((_, o) => { if (!m.isConnected) { popped = null; o.disconnect(); } }).observe(document.body, {childList: true});
+    $("#sha_edit", m).onclick = () => { m.remove(); edit(p); };
+    $("#sha_hide", m).onclick = () => { const h = hidden(); h[p.id] = 1; setHidden(h); m.remove(); bar(); };
+    $("#sha_retry", m).onclick = async e => {
+      const b = e.target; b.disabled = true; b.textContent = "Verbinde …";
+      try { await api(`/shares/${p.id}/mount`, {method: "POST"}); m.remove(); toast(`„${p.name}“ ist wieder verbunden`); check(); }
+      catch (err) { $(".shalerr", m).textContent = err.message; b.disabled = false; b.textContent = "Erneut verbinden"; }
+    };
+  }
+  function bar() {
+    const h = hidden(), off = list.filter(p => h[p.id]);
+    let el = document.getElementById("shalertbar");
+    if (!off.length) { if (el) el.remove(); document.body.classList.remove("hasshalert"); return; }
+    if (!el) { el = document.createElement("div"); el.id = "shalertbar"; document.body.appendChild(el); }
+    document.body.classList.add("hasshalert");
+    el.innerHTML = off.map(p => `<div class="shaline">⚠ <b>Freigabe „${esc(p.name)}“ nicht verbunden</b> – ${what(p)}.<button data-sha="${p.id}">Beheben …</button></div>`).join("");
+    el.querySelectorAll("[data-sha]").forEach(b => b.onclick = () => popup(list.find(p => p.id === +b.dataset.sha)));
+  }
+  window.shareFix = async name => {
+    await check(true);
+    const p = list.find(x => x.name === name) || list[0];
+    if (p) popup(p); else location.href = "/settings#netzwerk";
+  };
+  async function check(silent) {
+    try { list = (await api("/admin/alerts")).shares || []; } catch (e) { return; }
+    const now = list.map(p => p.id).sort().join(",");
+    if (seen !== null && now !== seen) {  // a share broke or is back: pages that grey out buttons show the new state
+      window.dispatchEvent(new CustomEvent("laterna:shares", {detail: list}));
+      if (LATERNA.page !== "settings" && document.querySelector(".sharenote") && document.visibilityState === "visible") location.reload();
+    }
+    seen = now;
+    const h = hidden(); let changed = false;
+    for (const id of Object.keys(h)) if (!list.some(p => p.id === +id)) { delete h[id]; changed = true; }  // fixed: next time it pops up again
+    if (changed) setHidden(h);
+    bar();
+    const fresh = list.find(p => !h[p.id]);
+    if (fresh && !silent && LATERNA.page !== "player") popup(fresh);
+  }
+  setTimeout(check, 1500);
+  setInterval(check, 30000);
 })();
 
 // horizontal rows (.hscroll): arrow buttons instead of a scrollbar; wraps rows whenever a page renders them

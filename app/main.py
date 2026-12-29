@@ -105,6 +105,7 @@ async def lifespan(app: FastAPI):
     scanner.ensure_initial_libraries()
     shares.probe_sweep(all_=True)  # leftovers of the share browser from a previous run
     shares.mount_all()  # before the first scan, so share-based libraries are reachable
+    threading.Thread(target=shares.watch_loop, args=(_stop,), daemon=True, name="laterna-share-watch").start()
     from . import mover  # copies of a move cut off by a restart go (the originals were never touched)
     threading.Thread(target=mover.cleanup_leftovers, daemon=True, name="laterna-move-cleanup").start()
     from . import hls
@@ -277,12 +278,25 @@ def user_prefs(user: dict) -> dict:
         return {}
 
 
+def _asset_rev() -> str:
+    """Version plus the newest change of the web files: ?v= in the page changes with every edit, so no browser keeps an
+    old script after an update - not even when files changed under the same version (development)."""
+    try:
+        static = Path(__file__).parent / "web" / "static"
+        return f"{__version__}-{max(int(f.stat().st_mtime) for f in static.iterdir() if f.is_file()):x}"
+    except (OSError, ValueError):
+        return __version__
+
+
+ASSET_REV = _asset_rev()
+
+
 def _render(request: Request, name: str, **ctx) -> HTMLResponse:
     user = auth.resolve_user(request)
     ctx.update({"request": request, "user": auth.public_user(user) if user else None,
                 "prefs": user_prefs(user) if user else {}, "providers": oauth.status(),
                 "password_rules": [label for _, label, _ in auth.PASSWORD_RULES],
-                "server_name": db.get_setting("server_name") or "Laterna", "version": __version__,
+                "server_name": db.get_setting("server_name") or "Laterna", "version": ASSET_REV,
                 "downloads_shared": db.get_setting("downloads_shared") == "1"})
     return templates.TemplateResponse(request, name, ctx)
 

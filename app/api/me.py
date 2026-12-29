@@ -1402,7 +1402,10 @@ class PlaycheckStart(BaseModel):
 
 @router.post("/playcheck/deep")
 def api_playcheck_deep(body: PlaycheckStart, user: dict = Depends(auth.admin_user)):
-    from .. import playcheck
+    from .. import playcheck, shares
+    used = [p["name"] for p in shares.problems() if p["libraries"]]
+    if used:  # every file there would be "not found": wait until the share is back
+        raise HTTPException(409, shares.blocked_message(used[0]))
     try:
         return playcheck.start_deep(only_new=not body.all)
     except ValueError as e:

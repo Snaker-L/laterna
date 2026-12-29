@@ -299,6 +299,7 @@ def _library_view(lib: dict) -> dict:
     ph = ",".join("?" * len(tops))
     lib["item_count"] = db.q1(f"SELECT COUNT(*) AS c FROM items WHERE library_id = ? AND type IN ({ph}) AND missing = 0", (lib["id"], *tops))["c"]
     lib["reachable"] = all(shares.path_available_cached(f) for f in lib["folders"])
+    lib["blocked_by"] = next((n for n in (shares.blocked_by(f) for f in lib["folders"]) if n), None)
     lib["allow_upload"] = bool(lib.get("allow_upload"))
     return lib
 
@@ -562,6 +563,11 @@ async def api_upload_data(lib: int, name: str, size: int, request: Request, kind
 
 @router.post("/libraries/{lib_id}/scan")
 def api_scan_library(lib_id: int, user: dict = Depends(auth.admin_user)):
+    folders = scanner.library_roots(lib_id)
+    bad = shares.broken()
+    names = [shares.blocked_by(f, bad) for f in folders]
+    if folders and all(names):  # nothing of it reachable: a scan would find nothing
+        raise HTTPException(409, shares.blocked_message(names[0]))
     return {"started": scanner.scan_async(lib_id)}
 
 
@@ -962,6 +968,12 @@ def api_share_progress(share_id: int, user: dict = Depends(auth.admin_user)):
     return _share_ops.get(share_id) or {"steps": [], "step": 0, "detail": "", "done": True, "error": None}
 
 
+@router.get("/admin/alerts")
+def api_admin_alerts(user: dict = Depends(auth.admin_user)):
+    """Problems the admin should see on every page (network shares that are not connected)."""
+    return {"shares": shares.problems()}
+
+
 @router.post("/shares/{share_id}/mount")
 def api_mount_share(share_id: int, user: dict = Depends(auth.admin_user)):
     err = shares.try_mount(_share_or_404(share_id))
@@ -976,6 +988,7 @@ def api_unmount_share(share_id: int, user: dict = Depends(auth.admin_user)):
         shares.unmount(_share_or_404(share_id))
     except RuntimeError as e:
         raise HTTPException(409, str(e))
+    shares._set_error(share_id, None)  # disconnected on purpose: no notice, and the watchdog leaves it alone
     return {"ok": True, "share": _share_view(share_id)}
 
 
@@ -2091,6 +2104,9 @@ def api_detect_segments(item_id: int, force: bool = True, user: dict = Depends(a
         show = season["parent_id"] if season else None
     if not show:
         raise HTTPException(400, "Nur für Serien")
+    name = segments.blocked(show)
+    if name:
+        raise HTTPException(409, shares.blocked_message(name))
     return {"started": segments.detect_async(show_id=show, force=force), **segments.state}
 
 

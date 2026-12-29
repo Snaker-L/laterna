@@ -386,10 +386,99 @@ def unmount(share: dict, lazy: bool = True) -> None:
 
 
 def _set_error(share_id: int, err: str | None) -> None:
-    if err:
+    old = db.q1("SELECT name, last_error FROM shares WHERE id = ?", (share_id,)) or {}
+    if err and err != old.get("last_error"):  # the watchdog retries: only a new error is an event, not every attempt
         from . import events
-        events.record("share", f"Freigabe {share_id}: {err[:160]}")
+        events.record("share", f"Freigabe {old.get('name') or share_id}: {err[:160]}")
     db.ex("UPDATE shares SET last_error = ? WHERE id = ?", (err, share_id))
+
+
+LOST = "Verbindung verloren: die Freigabe ist eingebunden, antwortet aber nicht (Gerät aus, Netzwerk weg oder Zugang geändert)"
+
+
+def auth_error(err: str | None) -> bool:
+    return bool(err) and ("Permission denied" in err or "Benutzername/Passwort" in err or "error(13)" in err)
+
+
+def _responds(path: Path, timeout: float = 15.0) -> bool:
+    """Whether a mounted share still answers: a dead SMB server leaves the mount in place, but every access hangs."""
+    box: list[bool] = []
+
+    def look():
+        try:
+            os.listdir(path)
+            box.append(True)
+        except OSError:
+            pass
+    t = threading.Thread(target=look, daemon=True, name="share-check")
+    t.start()
+    t.join(timeout)
+    return bool(box)
+
+
+def problems() -> list[dict]:
+    """Shares that should be there but are not: mounting failed or the connection was lost (for the admin notice).
+    A share the admin disconnected by hand has no error and is not listed."""
+    out = []
+    for s in list_shares():
+        if s["enabled"] and s["last_error"]:
+            out.append({"id": s["id"], "name": s["name"], "source": s["source"], "error": s["last_error"], "mount_point": s["mount_point"],
+                        "auth": auth_error(s["last_error"]), "mounted": s["mounted"],
+                        "libraries": sorted({l["name"] for l in libraries_using(s)})})
+    return out
+
+
+def broken() -> list[tuple[str, str]]:
+    """(mount point, name) of the shares with a problem - cheap, for marking titles and blocking actions."""
+    return [(str(mount_point(s)), s["name"]) for s in db.q("SELECT name, slug FROM shares WHERE enabled = 1 AND last_error IS NOT NULL AND last_error != ''")]
+
+
+def blocked_by(path: str | None, bad: list[tuple[str, str]] | None = None) -> str | None:
+    """Name of the share a path lies on if that share is not connected, else None."""
+    if not path:
+        return None
+    for mp, name in (broken() if bad is None else bad):
+        if path == mp or path.startswith(mp + "/"):
+            return name
+    return None
+
+
+def blocked_message(name: str) -> str:
+    return f"Die Freigabe „{name}“ ist nicht verbunden – zuerst unter Netzwerk & Freigaben beheben."
+
+
+WATCH_EVERY = 120          # seconds between checks
+AUTH_RETRY = 30 * 60       # a wrong password is only tried again every half hour: NAS block an address after a few failures
+_last_try: dict[int, float] = {}
+
+
+def watch_once() -> None:
+    for s in db.q("SELECT * FROM shares WHERE enabled = 1 ORDER BY id"):
+        mp = mount_point(s)
+        try:
+            if is_mounted(mp):
+                if not _responds(mp):
+                    if s["last_error"] != LOST:
+                        log.warning("Freigabe %s antwortet nicht mehr", s["name"])
+                    _set_error(s["id"], LOST)
+                elif s["last_error"]:
+                    log.info("Freigabe %s wieder erreichbar", s["name"])
+                    _set_error(s["id"], None)
+            elif s["last_error"]:  # failed before (not disconnected by hand): try again
+                wait = AUTH_RETRY if auth_error(s["last_error"]) else WATCH_EVERY
+                if time.time() - _last_try.get(s["id"], 0) >= wait:
+                    _last_try[s["id"]] = time.time()
+                    if try_mount(s) is None:
+                        log.info("Freigabe %s wieder eingebunden", s["name"])
+        except Exception:  # noqa: BLE001
+            log.exception("Freigaben-Überwachung: %s", s["name"])
+
+
+def watch_loop(stop: threading.Event) -> None:
+    for s in db.q("SELECT id FROM shares"):
+        _last_try[s["id"]] = time.time()  # mount_all just tried them
+    while not stop.wait(WATCH_EVERY):
+        watch_once()
 
 
 def try_mount(share: dict) -> str | None:

@@ -155,6 +155,11 @@
       catch (e) { body.innerHTML = `<p class="bad">${esc(e.message)}</p>`; console.error(e); }
     };
     window.addEventListener("hashchange", show);
+    // a share broke or is connected again: sections that depend on it are drawn again (buttons, yellow note)
+    window.addEventListener("laterna:shares", () => {
+      const key = (location.hash || "#konto").slice(1).split("?")[0];
+      if (["introabspann", "abspielcheck", "mediatheken", "netzwerk"].includes(key) || document.querySelector("#secbody .sharenote")) show();
+    });
     show();
   };
 
@@ -1296,10 +1301,10 @@
     const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
     const opened = {now: true, open: true, done: false};
     let d = null, q = "", timer = 0;
-    const table = (list, st, none = "Keine.") => list.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th></tr>
+    const table = (list, st, none = "Keine.") => list.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th><th></th></tr>
         ${list.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ' <span class="ok">· läuft</span>' : ""}</td><td>${s.episodes}</td>
           <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
-          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
+          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td><td><button class="sgre" data-id="${s.id}"${s.blocked ? ` disabled title="Die Freigabe „${esc(s.blocked)}“ ist nicht verbunden – zuerst beheben"` : st.running ? ' disabled title="Es läuft gerade eine Erkennung – danach wieder möglich"' : ' title="Alle Folgen dieser Serie noch einmal untersuchen (bisherige Ergebnisse werden ersetzt)"'}>Neu erkennen</button></td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
     const draw = () => {
       const st = d.state || {}, t = d.totals, done = t.episodes - t.open - (t.single || 0);
       const hit = s => !q || s.title.toLowerCase().includes(q);
@@ -1307,16 +1312,25 @@
       const open = d.shows.filter(s => s.open && hit(s) && !now.includes(s));
       const fin = d.shows.filter(s => !s.open && hit(s) && !now.includes(s));
       const sec = (k, label, list, extra = "", none) => `<details class="sgsec" data-k="${k}"${opened[k] || (q && list.length) ? " open" : ""}><summary><b>${label}</b> <span class="hint">${list.length} Serie${list.length === 1 ? "" : "n"}</span>${extra}</summary>${table(list, st, none)}</details>`;
-      body.innerHTML = `<div class="sgstat">${st.running
+      const openAll = d.shows.filter(s => s.open), openBlocked = openAll.length && openAll.every(s => s.blocked);
+      body.innerHTML = `${shareNote(d.shows.filter(s => s.blocked).map(s => s.blocked))}<div class="sgstat">${st.running
         ? `<p><b>⏳ Erkennung läuft:</b> ${esc(st.show || "")} <span class="hint">· Serie ${Math.min(st.done + 1, st.total || 1)} von ${st.total || 1}</span></p><div class="hbt" style="max-width:420px"><i style="width:${st.total ? Math.round(st.done / st.total * 100) : 0}%"></i></div>`
-        : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun">Jetzt erkennen</button></p>`
+        : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun"${openBlocked ? ' disabled title="Die offenen Folgen liegen auf einer Freigabe, die nicht verbunden ist"' : ""}>Jetzt erkennen</button></p>`
         : t.episodes ? `<p class="ok">✓ Alle Folgen sind untersucht.</p>` : `<p class="muted">Noch keine Serien in den Mediatheken.</p>`}</div>
       ${t.episodes ? `<p><b>${done}</b> von ${t.episodes} Folgen untersucht (${pct(done, t.episodes)}) · Intro bei <b>${t.intro}</b> · Abspann bei <b>${t.credits}</b> · Rückblick bei <b>${t.recap}</b> <span class="hint">· ${t.shows} Serien</span></p>
+      <details class="sginfo"><summary>ℹ Was bedeuten die Prozentzahlen?</summary><p class="hint"><b>„Fertig untersucht“</b> heißt: jede Folge wurde einmal geprüft. Die <b>Prozentzahl</b> sagt, bei wie vielen Folgen dabei wirklich ein Intro bzw. Abspann <b>gefunden</b> wurde. Unter 100 % ist oft richtig so, zum Beispiel wenn
+        die Serie gar kein Intro mit Musik hat (nur eine kurze Titeleinblendung) · der Abspann jedes Mal andere Musik hat oder nur Schrift ist · einzelne Folgen abweichen (Pilotfolge, Doppelfolge, Special, Finale ohne Intro) · das Intro erst nach einer langen Szene kommt (gesucht wird in den ersten 8 Minuten) · die Folgen einer Staffel aus verschiedenen Quellen stammen und die Musik dadurch nicht genau übereinstimmt.<br>
+        Wenn du weißt, dass eine Serie ein Intro hat und trotzdem wenig gefunden wurde, prüf sie mit <b>„Neu erkennen“</b> noch einmal.</p></details>
       ${t.single ? `<p class="hint">${t.single} Folge${t.single === 1 ? " ist" : "n sind"} allein in ihrer Staffel: Laterna erkennt Intro und Abspann durch den Vergleich mit den anderen Folgen der Staffel, hier gibt es keine. Kommt eine zweite Folge dazu, wird die Staffel automatisch untersucht.</p>` : ""}
-      ${sec("now", "Gerade untersucht", now, "", "Gerade läuft keine Erkennung – sie startet nach jedem Scan für neue Folgen oder mit „Jetzt erkennen“.")}
+      ${sec("now", "Gerade untersucht", now, now.length ? ` <span class="hint">· ${now.reduce((n, s) => n + s.episodes, 0)} Folgen${now.reduce((n, s) => n + s.open, 0) ? `, davon ${now.reduce((n, s) => n + s.open, 0)} offen` : ""}</span>` : "", "Gerade läuft keine Erkennung – sie startet nach jedem Scan für neue Folgen oder mit „Jetzt erkennen“.")}
       ${sec("open", "Offen", open, open.length ? ` <span class="hint">· ${open.reduce((n, s) => n + s.open, 0)} Folgen</span>` : "")}
       ${sec("done", "Fertig untersucht", fin)}` : ""}`;
       body.querySelectorAll("details.sgsec").forEach(x => x.ontoggle = () => { if (!q) opened[x.dataset.k] = x.open; });
+      body.querySelectorAll(".sgre").forEach(x => x.onclick = async () => {
+        x.disabled = true; x.textContent = "Startet …";
+        try { await api(`/items/${x.dataset.id}/segments/detect`, {method: "POST"}); } catch (e) { alert(e.message); }
+        clearTimeout(timer); timer = setTimeout(load, 1500);
+      });
       const b = $("#sgrun", body);
       if (b) b.onclick = async () => { b.disabled = true; await api("/admin/segments/run", {method: "POST"}); clearTimeout(timer); timer = setTimeout(load, 1500); };
     };
@@ -1339,15 +1353,17 @@
     const body = $("#pcbody", el);
     const name = r => r.type === "episode" ? `<b>${esc(r.show_title || "")}</b> <span class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</span>` : `<b>${esc(r.title)}</b>`;
     const render = async () => {
-      const d = await api("/playcheck");
+      const [d, al] = await Promise.all([api("/playcheck"), api("/admin/alerts").catch(() => ({shares: []}))]);
       if (!document.body.contains(body)) return;
+      const shareBad = al.shares.filter(p => p.libraries.length).map(p => p.name);
+      const noDeep = shareBad.length ? ` disabled title="Die Freigabe „${esc(shareBad[0])}“ ist nicht verbunden – zuerst beheben"` : "";
       const dp = d.deep, counts = {}, open = d.items.filter(r => !r.ignored), hidden = d.items.length - open.length;
       open.forEach(r => r.problems.forEach(p => counts[p.kind] = (counts[p.kind] || 0) + 1));
       if (filter !== "all" && filter !== "ignored" && !counts[filter]) filter = "all";
       if (filter === "ignored" && !hidden) filter = "all";
       const rows = filter === "ignored" ? d.items.filter(r => r.ignored) : filter === "all" ? open : open.filter(r => r.problems.some(p => p.kind === filter));
       const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> ${dp.skipped ? `<span class="hint">${dp.skipped} schon geprüft, übersprungen${dp.current ? " |" : ""}</span>` : ""}${dp.current ? ` <span class="bad">Jetzt:</span> <span class="hint">${esc(dp.current)}</span>` : ""}<div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
-        : `<div class="row" style="gap:.5em;flex-wrap:wrap;margin:.6em 0"><button class="primary" data-pcdeep="new">Gründlich prüfen${d.deep_checked ? " (nur neue/geänderte)" : ""}</button>${d.deep_checked ? `<button data-pcdeep="all">Alles noch einmal</button>` : ""}<span class="hint">${d.deep_checked} von ${d.total} Dateien gründlich geprüft${dp.finished_at ? ` · zuletzt ${new Date(dp.finished_at * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}` : ""}</span></div>`;
+        : `<div class="row" style="gap:.5em;flex-wrap:wrap;margin:.6em 0">${shareNote(shareBad)}<button class="primary" data-pcdeep="new"${noDeep}>Gründlich prüfen${d.deep_checked ? " (nur neue/geänderte)" : ""}</button>${d.deep_checked ? `<button data-pcdeep="all"${noDeep}>Alles noch einmal</button>` : ""}<span class="hint">${d.deep_checked} von ${d.total} Dateien gründlich geprüft${dp.finished_at ? ` · zuletzt ${new Date(dp.finished_at * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}` : ""}</span></div>`;
       const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${open.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}${hidden ? `<button class="${filter === "ignored" ? "primary" : ""}" data-pcf="ignored">✓ Als in Ordnung markiert <span class="hint">${hidden}</span></button>` : ""}</div>` : "";
       const clock = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
       const atOf = r => (r.problems.find(p => p.at != null) || {}).at;
@@ -2749,10 +2765,10 @@
     const render = async () => {
       const [libs, scan, s] = await Promise.all([api("/libraries?all=1"), api("/scan/status"), srv()]);
       el.innerHTML = `<div class="evbar"><span>${libs.length} Mediathek(en) · Reihenfolge mit ▲▼ gilt überall (Seitenleiste, Startseite, TV)<br><span class="hint">Wer welche Mediathek sieht: <a href="#zugriff">Zugriff &amp; Altersfreigaben</a></span></span><span class="evbtns"><button id="srcmgr" title="NAS-Freigaben (SMB/NFS) hinzufügen, bearbeiten, einbinden">Quellen verwalten</button> <button id="movemedia" title="Filme und Serien auf ein anderes NAS verschieben, mit gleicher Ordnerstruktur">Medien verschieben</button> <button id="addlib">Mediathek hinzufügen</button> ${scan.running ? `<button id="cancelscan">Suchlauf abbrechen</button>` : `<button id="scanall">Alle durchsuchen</button>`}</span></div>
-        <div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
-          <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
+        ${shareNote(libs.filter(l => l.blocked_by).map(l => l.blocked_by))}<div class="liblist">${libs.map(l => `<div class="libline" draggable="true" data-lib="${l.id}"><span class="libgrip" title="Ziehen zum Verschieben">⠿</span>${scan.running && scan.library === l.name ? `<span class="spin"></span>` : `<span class="libico">${ICON[l.icon] || ICON[l.type]}</span>`}
+          <div class="libtext"><b>${esc(l.name)}</b><span class="muted">${LIB_TYPES[l.type]} · ${l.item_count} Einträge · ${l.folders.map(esc).join(", ")}${l.blocked_by ? ` · <span class='bad'>Freigabe „${esc(l.blocked_by)}“ nicht verbunden</span>` : l.reachable ? "" : " · <span class='bad'>nicht erreichbar</span>"} · zuletzt ${fmtDate(l.last_scan)}</span>
           ${scan.running && scan.library === l.name ? `<span class="hint">${esc(scan.progress || "")}</span>` : ""}</div>
-          <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" title="Durchsuchen">⟳</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
+          <span class="libmove"><button data-up="${l.id}" title="Nach oben" ${libs[0].id === l.id ? "disabled" : ""}>▲</button><button data-down="${l.id}" title="Nach unten" ${libs[libs.length - 1].id === l.id ? "disabled" : ""}>▼</button></span><button data-scan="${l.id}" ${l.blocked_by ? `disabled title="Die Freigabe „${esc(l.blocked_by)}“ ist nicht verbunden – zuerst beheben"` : 'title="Durchsuchen"'}>⟳</button><button data-edit="${l.id}" title="Bearbeiten">${ICON.pencil}</button><button class="danger" data-del="${l.id}" title="Löschen">✕</button></div>`).join("")}</div>`;
       form(el, [{k: "combine_recent", type: "check", label: "„Kürzlich hinzugefügt“ zusammenfassen", hint: "Kürzlich hinzugefügte Einträge aus Mediatheken gleichen Typs erscheinen auf der Startseite in einer gemeinsamen Reihe."}], s.values, saveServer);
       $("#addlib", el).onclick = () => libraryDialog(null, {onSaved: render});
       $("#srcmgr", el).onclick = () => { location.hash = "netzwerk?from=mediatheken"; };  // Quellen = Netzwerkfreigaben (SMB/NFS) unter Netzwerk & Freigaben

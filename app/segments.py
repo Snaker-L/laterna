@@ -5,6 +5,7 @@ the last minutes of every episode into an audio fingerprint (one 32-bit value pe
 compared: the longest stretch of near-identical fingerprints at the start is the intro, at the end the credits.
 Results are kept in the 'segments' table and handed to the players with the item."""
 import logging
+import os
 import re
 import struct
 import subprocess
@@ -49,6 +50,8 @@ def _cached(item_id: int, part: str, start: float, length: float, path: str, aud
     if row:
         n = len(row["data"]) // 4
         return list(struct.unpack(f"<{n}I", row["data"][:n * 4]))
+    if not os.path.exists(path):  # share not mounted: do not start ffmpeg for thousands of missing files
+        return []
     fp = fingerprint(path, start, length, audio_index)
     if fp:
         db.ex("INSERT OR REPLACE INTO fingerprints(item_id, part, length, data) VALUES(?,?,?,?)", (item_id, part, length, struct.pack(f"<{len(fp)}I", *fp)))
@@ -192,6 +195,11 @@ def detect_season(season_id: int, force: bool = False) -> dict:
             start = 0.0 if kind == "intro" else max(0.0, e["duration"] - win)
             part = f"{kind}:{lang}" if lang and amap[e["id"]] is not None else kind
             fps[e["id"]] = (start, _cached(e["id"], part, start, win, e["path"], amap[e["id"]] if part != kind else None))
+        # a file that could not be read (share not mounted, file renamed) has no fingerprint: nothing may be marked
+        # "analysed, nothing found" then - its neighbours lack a partner too - so the season is tried again next time
+        unread = [e for e in eps if not fps[e["id"]][1]]
+        if unread:
+            log.warning("Intro/Abspann: %d Datei(en) nicht lesbar, Staffel bleibt offen (z. B. %s)", len(unread), unread[0]["path"])
         results: dict[int, tuple[float, float]] = {}
         for i, e in enumerate(eps):
             # compare with the next episodes; the best (longest) stretch wins
@@ -213,7 +221,7 @@ def detect_season(season_id: int, force: bool = False) -> dict:
             seg = results.get(e["id"])
             if seg:
                 _save(e["id"], kind, round(seg[0], 1), round(seg[1], 1)); found[kind] += 1
-            elif not db.q1("SELECT 1 FROM segments WHERE item_id = ? AND kind = ?", (e["id"], kind)):
+            elif not unread and not db.q1("SELECT 1 FROM segments WHERE item_id = ? AND kind = ?", (e["id"], kind)):
                 _save(e["id"], f"no_{kind}", None, None)  # analysed, nothing found: not tried again until forced
     try:
         found["recap"] = detect_recaps(eps, lang, amap, force)
@@ -289,14 +297,23 @@ def detect_recaps(eps: list[dict], lang: str | None, amap: dict, force: bool = F
             lo, hi = (intro["start"] - 2) / STEP, (intro["end"] + 2) / STEP
             return [c for c in clips if c[1] <= lo or c[0] >= hi]
         prev = eps[k - 1]
-        if not usable(_clips(a, _cached_any(prev["id"], "credits"), limit)):
+        prev_end = _cached_any(prev["id"], "credits")
+        if not prev_end:  # previous episode not readable: try again next time instead of "no recap"
+            continue
+        if not usable(_clips(a, prev_end, limit)):
             _save(e["id"], "no_recap", None, None)
             continue
         clips: list[tuple[int, int]] = []
         for p in eps[max(0, k - 2):k]:
             part = f"full:{lang}" if lang and amap.get(p["id"]) is not None else "full"
             full = _cached(p["id"], part, 0.0, float(p["duration"]), p["path"], amap.get(p["id"]) if part != "full" else None)
+            if not full:
+                break
             clips += usable(_clips(a, full, limit))
+        else:
+            full = True
+        if not full:
+            continue
         clips.sort()
         if clips:
             start, end = clips[0][0] * STEP, max(c[1] for c in clips) * STEP
@@ -338,12 +355,40 @@ def overview() -> dict:
                          SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'recap')) AS recap,
                          SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id) AND {_PEERS} >= 2) AS open,
                          SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id) AND {_PEERS} < 2) AS single,
-                         MAX((SELECT MAX(g.updated_at) FROM segments g WHERE g.item_id = e.id)) AS checked
+                         MAX((SELECT MAX(g.updated_at) FROM segments g WHERE g.item_id = e.id)) AS checked, MIN(e.path) AS sample
                   FROM items e JOIN items s ON s.id = e.parent_id JOIN items sh ON sh.id = s.parent_id
                   WHERE e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL AND e.duration > 120
                   GROUP BY sh.id ORDER BY sh.sort_title, sh.title""")
+    from . import shares
+    bad = shares.broken()
+    for r in rows:  # on a share that is not connected: nothing can be analysed now
+        r["blocked"] = shares.blocked_by(r.pop("sample"), bad)
     tot = {k: sum(r[k] or 0 for r in rows) for k in ("episodes", "intro", "credits", "recap", "open", "single")}
     return {"state": state, "totals": {**tot, "shows": len(rows), "open_shows": sum(1 for r in rows if r["open"])}, "shows": rows}
+
+
+def _sample_path(show_id: int) -> str | None:
+    r = db.q1("""SELECT MIN(e.path) AS p FROM items e JOIN items s ON s.id = e.parent_id
+                 WHERE s.parent_id = ? AND e.type = 'episode' AND e.missing = 0""", (show_id,))
+    return r["p"] if r else None
+
+
+def blocked(show_id: int) -> str | None:
+    from . import shares
+    return shares.blocked_by(_sample_path(show_id))
+
+
+def reopen_unread() -> int:
+    """"Nothing found" without a fingerprint means the file could not be read back then (share missing): such episodes
+    are open again, so the next run looks at them."""
+    n = 0
+    for kind in ("intro", "credits"):
+        with db.cursor() as conn:
+            n += conn.execute(f"""DELETE FROM segments WHERE kind = 'no_{kind}' AND NOT EXISTS
+                (SELECT 1 FROM fingerprints f WHERE f.item_id = segments.item_id AND (f.part = '{kind}' OR f.part LIKE '{kind}:%'))""").rowcount
+    if n:
+        log.info("Intro/Abspann: %d Ergebnisse ohne gelesene Datei verworfen, die Folgen werden erneut untersucht", n)
+    return n
 
 
 def detect_async(library_id: int | None = None, show_id: int | None = None, force: bool = False) -> bool:
@@ -352,7 +397,12 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
         if not _lock.acquire(blocking=False):
             return
         try:
+            reopen_unread()
             shows = db.q("SELECT id, title FROM items WHERE id = ?", (show_id,)) if show_id else pending_shows(library_id)
+            from . import shares
+            bad = shares.broken()
+            if bad:  # shows on a share that is not connected wait until it is back
+                shows = [sh for sh in shows if not shares.blocked_by(_sample_path(sh["id"]), bad)]
             state.update({"running": True, "done": 0, "total": len(shows)})
             for sh in shows:
                 state["show"] = sh["title"]
