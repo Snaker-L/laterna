@@ -52,6 +52,15 @@ def test_identify_login_page_and_instance_name():
             s.shutdown()
 
 
+def test_identify_seerr_title_with_attributes():
+    s = _server('<html><head><meta charSet="utf-8"/><title data-next-head="">Anmelden - Seerr</title></head></html>')
+    try:
+        f = services._identify(f"http://127.0.0.1:{s.server_port}")
+        assert f["type"] == "seerr" and f["title"] == "Seerr", f
+    finally:
+        s.shutdown()
+
+
 def test_discover_lists_found_and_marks_known(monkeypatch):
     a = _server("<title>Login - Lidarr</title>")
     b = _server("<title>Login - Radarr</title>")

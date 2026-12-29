@@ -246,7 +246,7 @@
       const id = b.dataset.wl, it = ITEMS.get(id) || {}, on = b.classList.contains("on");
       try { await api(`/items/${id}/watchlist`, {method: on ? "DELETE" : "POST"}); it.in_watchlist = !on;
         document.querySelectorAll(`[data-wl="${id}"]`).forEach(x => { x.classList.toggle("on", !on); x.innerHTML = !on ? IC.check : IC.plus; }); }
-      catch (err) { alert(err.message); }
+      catch (err) { await uiAlert(err.message); }
     });
   }
 

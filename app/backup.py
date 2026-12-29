@@ -49,8 +49,8 @@ MAGIC = b"LATERNA-ENC1\n"
 CHUNK = 1024 * 1024
 PARTS = {
     "settings": ("Einstellungen & Benutzer (Datenbank)", "Die Datenbank mit Server-Einstellungen, Dienste, Netzwerkfreigaben, Benutzer, Profile, Haushalte, Webhooks, Geräte – und welche Mediatheken es gibt (Name, Art, Ordner). Die Titel darin, Gesehen-Status und Fortschritt sind nur mit „Mediathek & Gesehen-Status“ dabei; ohne das liest Laterna die Mediatheken nach dem Wiederherstellen neu ein"),
-    "library": ("Mediathek & Gesehen-Status", "Alle Titel mit Metadaten, Gesehen-Status, Fortschritt, Merkliste, Bewertungen, Verlauf, Intro-Marken – danach geht es ohne neues Scannen weiter"),
-    "images": ("Bilder & Metadaten", "Poster, Hintergründe und Episodenbilder – ohne sie lädt Laterna die Bilder beim nächsten Scan neu"),
+    "library": ("Mediathek & Gesehen-Status", "Alle Titel mit Metadaten, Gesehen-Status, Fortschritt, Merkliste, Bewertungen, Verlauf, Intro-Marken, selbst gewählte Standardbilder und die Bildauswahl für „Wechselnde Bilder“ – danach geht es ohne neues Scannen weiter"),
+    "images": ("Bilder & Metadaten", "Poster, Hintergründe und Episodenbilder, auch selbst hochgeladene Standardbilder – ohne sie lädt Laterna die Bilder beim nächsten Scan neu"),
     "avatars": ("Profilbilder", "Profilbilder und die eigenen Bilder für alle"),
     "secrets": ("Zugangsdaten & Schlüssel", "Passwörter der Netzwerkfreigaben (NAS), E-Mail-Schlüssel, Signaturschlüssel der Samsung-TV-App"),
 }

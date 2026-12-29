@@ -495,10 +495,10 @@ const pages = {
       root.querySelector("#dlselq").hidden = !canSwitch();
       main.innerHTML = view ? showPage(view) : overview();
     };
-    const delIds = (ids, what) => {
+    const delIds = async (ids, what) => {
       if (!ids.length) return;
       const bytes = data.items.filter(e => ids.includes(e.id)).reduce((n, e) => n + (e.size || 0), 0);
-      if (!confirm(`${what} vom Gerät löschen?${bytes ? `\n${gb(bytes)} werden frei.` : ""}`)) return;
+      if (!await uiConfirm(`${what} vom Gerät löschen?${bytes ? `\n${gb(bytes)} werden frei.` : ""}`)) return;
       const delOne = id => window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id);
       ids.forEach(id => { delOne(id); sel.delete(id); });
       toast(ids.length === 1 ? "Gelöscht" : `${ids.length} Downloads gelöscht`);
@@ -511,15 +511,15 @@ const pages = {
       view = v; window.scrollTo(0, 0); render(true);
     };
     window.addEventListener("popstate", () => { view = history.state && history.state.dlshow || null; render(true); });
-    root.addEventListener("click", e => {
+    root.addEventListener("click", async e => {
       const b = e.target.closest("#dlorph"); if (!b) return;
-      if (!confirm(`${b.dataset.n} alte Download${b.dataset.n === "1" ? "" : "s"} (${gb(+b.dataset.size)}) von diesem Gerät löschen?\n\nSie stammen aus einer früheren Laterna-Datenbank und sind keinem Titel oder Profil mehr zugeordnet.`)) return;
+      if (!await uiConfirm(`${b.dataset.n} alte Download${b.dataset.n === "1" ? "" : "s"} (${gb(+b.dataset.size)}) von diesem Gerät löschen?\n\nSie stammen aus einer früheren Laterna-Datenbank und sind keinem Titel oder Profil mehr zugeordnet.`)) return;
       const freed = A.removeOrphans();
       toast(`Alte Downloads entfernt – ${gb(freed)} frei`);
       b.remove();
     });
     root.addEventListener("change", e => { if (e.target.id === "dlwifi") A.setWifiOnly(e.target.checked); else if (e.target.id === "dlauto") { A.setAutoDelete(e.target.checked); toast(e.target.checked ? "Fertig geschaute Downloads werden ab jetzt vom Gerät gelöscht" : "Downloads bleiben auch nach dem Schauen auf dem Gerät"); } });
-    root.addEventListener("click", e => {
+    root.addEventListener("click", async e => {
       const t = e.target.closest("button,[data-pick]");
       if (!t) return;
       const d = t.dataset;
@@ -536,8 +536,8 @@ const pages = {
         if (selecting) { sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
         else if (!m) return;
         else if (m.state === "done") A.offlinePlay(String(id));
-        else if (m.state === "error") { if (confirm(`${errTxt(m)}\n\nNochmal versuchen?`)) A.offlineRetry(String(id)); }
-        else if (confirm("Download abbrechen und löschen?")) { window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id); render(true); }
+        else if (m.state === "error") { if (await uiConfirm(`${errTxt(m)}\n\nNochmal versuchen?`)) A.offlineRetry(String(id)); }
+        else if (await uiConfirm("Download abbrechen und löschen?")) { window.LATERNA_DL_SHARED || !A.offlineDeleteFor ? A.offlineDelete(String(id)) : A.offlineDeleteFor(String(id), LATERNA.user.id); render(true); }
       }
       else if (d.show) { if (selecting) pickMany((shows()[d.show] || []).map(x => x.id)); else openView(d.show); }
       else if (d.pick) { const id = +d.pick; sel.has(id) ? sel.delete(id) : sel.add(id); render(true); }
@@ -851,9 +851,9 @@ async function accountSettings(inner = false) {
 function bindAccount() {
   const hv = $("#histvis");
   if (hv) { hv.value = LATERNA.prefs.history_visibility || "private"; hv.onchange = async () => { await api("/me/prefs", {method: "PUT", body: {history_visibility: hv.value, history_prompt_done: true}}); }; }
-  document.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { if (!confirm("Verknüpfung trennen?")) return; try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { alert(e.message); } });
+  document.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Verknüpfung trennen?")) return; try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { await uiAlert(e.message); } });
   const b = $("#savepw");
-  if (b) b.onclick = async () => { try { await api("/auth/password", {method: "POST", body: {password: $("#mypw").value}}); alert("Passwort geändert"); } catch (e) { alert(e.message); } };
+  if (b) b.onclick = async () => { try { await api("/auth/password", {method: "POST", body: {password: $("#mypw").value}}); await uiAlert("Passwort geändert"); } catch (e) { await uiAlert(e.message); } };
 }
 
 // Classic Doctor Who: the BBC wiped the original - the episode is an official animation or a reconstruction (app/replacements.py)
@@ -978,7 +978,7 @@ async function shareDialog(s, onSaved) {
   $("#e_mpname", m).onclick = () => { $("#e_mp", m).value = $("#e_name", m).value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "share"; };
   $("#e_save", m).onclick = async () => {
     const mp = $("#e_mp", m).value.trim();
-    if (mp && mp !== s.slug && !confirm(`Einbindeordner von „${s.slug}“ auf „${mp}“ ändern?\n\nLaterna hält einen laufenden Suchlauf an, trennt die Freigabe kurz, bindet sie unter ${s.mount_point.slice(0, -s.slug.length)}${mp} ein und schreibt die Pfade der Mediatheken und Titel darauf um.`)) return;
+    if (mp && mp !== s.slug && !await uiConfirm(`Einbindeordner von „${s.slug}“ auf „${mp}“ ändern?\n\nLaterna hält einen laufenden Suchlauf an, trennt die Freigabe kurz, bindet sie unter ${s.mount_point.slice(0, -s.slug.length)}${mp} ein und schreibt die Pfade der Mediatheken und Titel darauf um.`)) return;
     // SMB version as "vers=…" in the mount options; the newest (automatic) writes nothing
     const vers = $("#e_type", m).value === "smb" ? (m.querySelector("input[name=e_vers]:checked") || {}).value : "";
     const options = [...$("#e_opts", m).value.split(",").map(o => o.trim()).filter(o => o && !o.startsWith("vers=")), ...(vers ? [`vers=${vers}`] : [])].join(",");
@@ -1167,7 +1167,7 @@ async function browseDialog(input, opts = {}) {
       if (input) input.value = path;
       if (opts.nameInput && !opts.nameInput.value) opts.nameInput.value = path.replace(/\/+$/, "").split("/").pop() || "";
       finish();
-    } catch (e) { hint.textContent = ""; sel.disabled = false; alert(e.message); }
+    } catch (e) { hint.textContent = ""; sel.disabled = false; await uiAlert(e.message); }
   };
   go(opts.shareOnly ? {kind: "net"} : input && input.value ? {kind: "local", path: input.value, initial: true} : {kind: "root"});
 }
@@ -1274,7 +1274,7 @@ function libraryDialog(lib, opts = {}) {
     content.querySelectorAll("[data-sdel]").forEach(b => b.onclick = async e => {
       e.stopPropagation(); err.textContent = "";
       const sh = shares.find(x => x.id === +b.dataset.sdel);
-      if (!confirm(`Freigabe „${sh.name}“ entfernen? Laterna trennt die Verbindung, die Dateien auf dem NAS bleiben unberührt.`)) return;
+      if (!await uiConfirm(`Freigabe „${sh.name}“ entfernen? Laterna trennt die Verbindung, die Dateien auf dem NAS bleiben unberührt.`)) return;
       try {
         await api(`/shares/${sh.id}`, {method: "DELETE"});
         if (st.source && st.source.key === "share:" + sh.id) { st.source = null; st.folders = []; }
@@ -1394,7 +1394,7 @@ function libraryDialog(lib, opts = {}) {
     if (!st.type) { st.step = IDX.general; render(); err.textContent = "Bitte einen Typ wählen"; return; }
     if (!st.name.trim()) { st.step = IDX.general; render(); err.textContent = "Bitte einen Namen eingeben"; return; }
     if (!st.folders.length) { st.step = IDX.general; render(); err.textContent = "Bitte einen Pfad angeben"; return; }
-    if (edit && st.type !== lib.type && !confirm("Typ ändern? Alle Einträge werden entfernt und neu eingelesen (Dateien bleiben erhalten).")) return;
+    if (edit && st.type !== lib.type && !await uiConfirm("Typ ändern? Alle Einträge werden entfernt und neu eingelesen (Dateien bleiben erhalten).")) return;
     next.disabled = true;
     try {
       const body = {name: st.name, type: st.type, folders: st.folders, language: st.language, options: st.options, icon: st.icon || null, allow_upload: st.allow_upload};
@@ -1468,7 +1468,7 @@ function assignDialog(path, opts = {}) {
     try {
       const r = await api("/folders/assign", {method: "POST", body: {assignments}});
       close(true);
-      if (!opts.onSaved) alert(`${r.created.length} Mediatheken angelegt, der Scan läuft.`);
+      if (!opts.onSaved) await uiAlert(`${r.created.length} Mediatheken angelegt, der Scan läuft.`);
     } catch (e) { err.textContent = e.message; save.disabled = false; }
   };
   load(path);
@@ -1527,6 +1527,8 @@ function wizardSummary(onDone) {
     ["Netzwerkfreigaben (NAS)", "Einstellungen › Server › Zugriff &amp; Geräte › Netzwerk &amp; Freigaben"],
     ["Transcoder &amp; Grafikchip", "Einstellungen › Server › System › Transcoder"],
     ["E-Mail", "Einstellungen › Server › System › E-Mail"],
+    ["Startbildschirm &amp; Bildschirmschoner", "Einstellungen › Haushalt › Startbildschirm bzw. Bildschirmschoner"],
+    ["Wechselnde Bilder", "Einstellungen › Server › Medien › Wechselnde Bilder"],
     ["Sender, Studios &amp; Genre", "Einstellungen › Mein Konto › Sender, Studios &amp; Genre"],
     ["Seitenleiste", "Einstellungen › Mein Konto › Profil &amp; Sicherheit › Seitenleiste anpassen"],
   ];
@@ -1541,7 +1543,7 @@ function wizardSummary(onDone) {
 }
 
 async function serverWizard(app) {
-  const labels = ["Name", "Metadaten", "Mediathek", "Dienste", "Transcoder", "E-Mail", "Startseite", "Fertig"];
+  const labels = ["Name", "Metadaten", "Mediathek", "Dienste", "Transcoder", "E-Mail", "Aussehen", "Startseite", "Fertig"];
   const el = $("#app");
   const st = {step: 0, name: LATERNA.server === "Laterna" ? "" : LATERNA.server, remote: el.dataset.remote === "1", url: el.dataset.publicUrl || ""};
   const finish = async (target) => {
@@ -1609,7 +1611,7 @@ async function serverWizard(app) {
       f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Weiter</button>`;
       $("#waddlib", c).onclick = () => libraryDialog(null, {onSaved: render});
       c.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
-      c.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek entfernen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
+      c.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await uiConfirm("Mediathek entfernen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
       $("#wback", f).onclick = () => { st.step = 1; render(); };
       $("#wnext", f).onclick = () => { st.step = 3; render(); };
     } else if (st.step >= 3 && st.step <= 5) {
@@ -1634,6 +1636,26 @@ async function serverWizard(app) {
         st.step = step + 1; render();
       };
     } else if (st.step === 6) {
+      // Aussehen: start screen, screensaver and changing pictures - the sections of the settings, each with its preview
+      const parts = [["startbildschirm", "Startbildschirm"], ["bildschirmschoner", "Bildschirmschoner"], ["wechselbilder", "Wechselnde Bilder"]];
+      c.innerHTML = `<h3 class="wh">Aussehen</h3>
+        <p class="wtext">Was beim Öffnen von Laterna erscheint, was bei längerer Pause den Bildschirm füllt und ob Filme und Serien alle paar Tage ein anderes Bild zeigen. Das gilt für alle Geräte – Browser, Apps und Fernseher – und lässt sich später jederzeit ändern.</p>
+        ${parts.map(([k, t]) => `<h3 class="wh wsub">${t}</h3><div class="settings wsettings" data-k="${k}"></div>`).join("")}`;
+      f.innerHTML = `<button id="wback">Zurück</button><button class="primary" id="wnext">Weiter</button>`;
+      for (const [k] of parts) {
+        const box = c.querySelector(`.wsettings[data-k="${k}"]`);
+        try { await window.LaternaSections[k](box); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+      }
+      $("#wback", f).onclick = () => { st.step = 5; render(); };
+      $("#wnext", f).onclick = async () => {
+        const open = [...c.querySelectorAll(".fsavebtn:not([disabled])")];
+        open.forEach(b => b.click());
+        if (open.length) await new Promise(r => setTimeout(r, 800));
+        const err = c.querySelector(".fmsg.bad");
+        if (err && err.textContent) { err.scrollIntoView({block: "center"}); return; }
+        st.step = 7; render();
+      };
+    } else if (st.step === 7) {
       c.innerHTML = `<h3 class="wh">Sender, Studios &amp; Genre</h3>
         <p class="wtext">Auf der Startseite zeigt Laterna Reihen mit Sendern, Studios und Genres. Wähle aus, welche Reihen und Kacheln du sehen möchtest. Die Liste füllt sich, sobald der Scan die Infos von TMDB geholt hat.</p>
         <div id="wscan"></div><div class="settings wsettings"></div>`;
@@ -1642,8 +1664,8 @@ async function serverWizard(app) {
       const show = async () => { try { await window.LaternaSections.senderstudios(box); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; } };
       await show();
       scanProgress($("#wscan", c), show);  // nach dem Scan die Liste mit allen neuen Sendern, Studios und Genres neu zeigen
-      $("#wback", f).onclick = () => { st.step = 5; render(); };
-      $("#wnext", f).onclick = () => { st.step = 7; render(); };
+      $("#wback", f).onclick = () => { st.step = 6; render(); };
+      $("#wnext", f).onclick = () => { st.step = 8; render(); };
     } else {
       c.innerHTML = `<div class="wdone">${DEVICES_SVG}<button class="wsecondary" id="winstall">Laterna als App installieren</button></div>
         <p class="wtext">Fast fertig! Dein Laterna-Server ist gerade eifrig dabei, deine Mediendateien zu durchschauen, um sie bestmöglich präsentieren zu können. Öffne Laterna auf deinen Lieblingsgeräten im Browser oder installiere es als App und streame überall!</p>
@@ -1657,7 +1679,7 @@ async function serverWizard(app) {
           : "Chrome/Edge: Symbol „App installieren“ rechts in der Adressleiste. iPhone/iPad (Safari): Teilen › „Zum Home-Bildschirm“. Android: Menü › „App installieren“.";
       };
       scanProgress($("#wscan", c));
-      $("#wback", f).onclick = () => { st.step = 6; render(); };
+      $("#wback", f).onclick = () => { st.step = 7; render(); };
       $("#wnext", f).onclick = () => wizardSummary(() => finish());
     }
   };
@@ -2140,6 +2162,56 @@ function modal(html, cls = "") {
   document.addEventListener("keydown", key);
   return m;
 }
+// Laterna's own notice / question / input windows instead of the browser's (alert, confirm, prompt): same look as the
+// rest, a real "Abbrechen", the text with its line breaks. All return a Promise (await them).
+// The first paragraph is the headline; a question about deleting/removing gets a red button named after the action.
+function uiDialog(text, {input = null, cancel = true, ok = null} = {}) {
+  return new Promise(resolve => {
+    const parts = String(text ?? "").split(/\n\s*\n/);
+    const head = parts.shift(), rest = parts.join("\n\n");
+    const danger = cancel && input === null && /lösch|entfern|zurücksetzen|abmelden|trennen|beenden|abbrechen und/i.test(head);
+    const verb = (head.match(/\b(löschen|entfernen|zurücksetzen|abmelden|trennen|beenden|verschieben|übernehmen|wiederherstellen|neu starten|starten)\b/i) || [])[1];
+    const okText = ok || (input !== null ? "OK" : cancel && verb ? verb[0].toUpperCase() + verb.slice(1) : "OK");
+    const m = modal(`<div class="uidlg"><p class="uihead">${esc(head)}</p>${rest ? `<p class="uitext">${esc(rest)}</p>` : ""}
+      ${input !== null ? `<input class="uiinput" value="${esc(input)}" autocomplete="off" spellcheck="false">` : ""}
+      <div class="row uibtns">${cancel ? '<button class="uino">Abbrechen</button>' : ""}<button class="uiyes ${danger ? "danger" : "primary"}">${esc(okText)}</button></div></div>`, "uidlgm");
+    const inp = m.querySelector(".uiinput");
+    const done = v => { resolve(v); Element.prototype.remove.call(m); document.removeEventListener("keydown", key, true); };
+    const yes = () => done(input !== null ? inp.value : true);
+    const no = () => done(input !== null ? null : cancel ? false : undefined);
+    const key = e => {
+      if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); no(); }
+      else if (e.key === "Enter" && (inp ? document.activeElement === inp : true)) { e.preventDefault(); yes(); }
+    };
+    document.addEventListener("keydown", key, true);  // before the windows below (an Escape closes only this one)
+    m.remove = no;  // click next to it
+    m.querySelector(".uiyes").onclick = yes;
+    if (cancel) m.querySelector(".uino").onclick = no;
+    setTimeout(() => (inp ? (inp.focus(), inp.select()) : m.querySelector(".uiyes").focus()), 0);
+  });
+}
+const uiAlert = text => uiDialog(text, {cancel: false});
+const uiConfirm = (text, opts) => uiDialog(text, opts);
+const uiPrompt = (text, value = "") => uiDialog(text, {input: value ?? ""});
+
+// Picture chosen in the picture dialog: as the new standard, or only for now? Resolves true / false, null = cancelled.
+function askArtDefault(src, kind) {
+  const what = kind === "poster" ? "Poster" : "Hintergrund";
+  return new Promise(resolve => {
+    const m = modal(`<h3 style="margin-top:0">${what} übernehmen</h3>
+      <div class="adask"><img src="${esc(src)}" alt="" class="${kind}">
+        <div class="adopts">
+          <button class="primary adbtn" data-v="1"><b>Als Standard setzen</b><span>Ersetzt das bisherige Standardbild (z. B. von TMDB) und bleibt auch nach „Metadaten neu laden“.</span></button>
+          <button class="adbtn" data-v="0"><b>Nur jetzt verwenden</b><span>Das Standardbild bleibt gemerkt – „Auf Standard zurücksetzen“ holt es zurück.</span></button>
+        </div></div>
+      <div class="row" style="justify-content:flex-end;margin-top:.8em"><button class="adcancel">Abbrechen</button></div>`, "adaskm");
+    const done = v => { resolve(v); Element.prototype.remove.call(m); };
+    m.remove = () => done(null);  // backdrop click, Escape
+    m.querySelectorAll(".adbtn").forEach(b => b.onclick = () => done(b.dataset.v === "1"));
+    m.querySelector(".adcancel").onclick = () => done(null);
+    m.querySelector(".adbtn").focus();
+  });
+}
 function stars(v, max = 5) {
   if (v == null) return "";
   let out = "";
@@ -2336,14 +2408,14 @@ async function switchUser(app) {
     let pin = null;
     if (u.has_pin) { pin = await askPin(`PIN für ${esc(u.display_name)}`); if (pin === undefined) return; }
     try { await api("/home/switch", {method: "POST", body: {user_id: u.id, pin}}); sessionStorage.setItem("laterna.picked", "1"); location.href = u.must_rename ? "/rename" : "/"; }
-    catch (e) { alert(e.message); }
+    catch (e) { await uiAlert(e.message); }
   });
   if (owner) app.querySelectorAll("[data-manage]").forEach(a => a.onclick = async e => {
     e.preventDefault();
     let pin = null;
     if (owner.has_pin) { pin = await askPin(`PIN von ${esc(owner.display_name)} eingeben, um Profile zu verwalten`); if (pin === undefined) return; }
     try { await api("/home/switch", {method: "POST", body: {user_id: owner.id, pin}}); location.href = a.dataset.manage === "add" ? "/settings?add=profile#home" : "/settings#home"; }
-    catch (err) { alert(err.message); }
+    catch (err) { await uiAlert(err.message); }
   });
 }
 
@@ -2487,7 +2559,7 @@ async function detailPage(app, it) {
   const mo = $("#moreov"); if (mo) mo.onclick = e => { e.preventDefault(); $("#ov").classList.toggle("open"); mo.textContent = $("#ov").classList.contains("open") ? "Weniger ⌃" : "Mehr ⌄"; };
   const wl = $("#wl"); if (wl) wl.onclick = async () => { await api(`/items/${it.id}/watchlist`, {method: it.in_watchlist ? "DELETE" : "POST"}); location.reload(); };
   $("#watched").onclick = async () => { await api(`/items/${it.id}/watched?value=${!$("#watched").classList.contains("on")}`, {method: "POST"}); watchedChanged(); location.reload(); };
-  $("#share").onclick = async () => { const url = location.origin + "/item/" + it.id; try { await navigator.clipboard.writeText(url); toast("Link kopiert"); } catch { prompt("Link:", url); } };
+  $("#share").onclick = async () => { const url = location.origin + "/item/" + it.id; try { await navigator.clipboard.writeText(url); toast("Link kopiert"); } catch { await uiPrompt("Link:", url); } };
   $("#rate").onclick = () => ratingDialog(it);
   const off = $("#offline"); if (off) off.onclick = () => offlineDialog(it);
   const tr = $("#trailer"); if (tr) tr.onclick = () => trailerDialog(it);
@@ -2586,7 +2658,7 @@ function editDialog(it) {
       const f = $("#e_p", m).files[0];
       if (f) { const fd = new FormData(); fd.append("file", f); const r = await fetch(`/api/items/${it.id}/poster`, {method: "POST", body: fd}); if (!r.ok) throw new Error("Poster-Upload fehlgeschlagen"); }
       location.reload();
-    } catch (e) { alert(e.message); }
+    } catch (e) { await uiAlert(e.message); }
   };
 }
 
@@ -2621,8 +2693,8 @@ function moreMenu(anchor, it, pos) {
     if (k === "optimize") optimizeDialog(it);
     if (k === "offprep") offlineDialog(it, true);
     if (k === "delete") {
-      if (!confirm(`Datei wirklich vom Datenträger löschen?\n${it.filename || it.title}\nDas lässt sich nicht rückgängig machen.`)) return;
-      try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { alert(err.message); }
+      if (!await uiConfirm(`Datei wirklich vom Datenträger löschen?\n${it.filename || it.title}\nDas lässt sich nicht rückgängig machen.`)) return;
+      try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { await uiAlert(err.message); }
     }
   });
 }
@@ -2668,11 +2740,24 @@ async function artworkDialog(it) {
     if (kind === "seasons") { $("#artinfo", m).textContent = ""; renderSeasons(); return; }
     if (kind === "episodes") { $("#artinfo", m).textContent = ""; renderEpisodes(); return; }
     const cur = kind === "poster" ? it.poster_url : it.backdrop_url;
-    $("#artcur", m).innerHTML = cur ? `<span class="muted">Aktuell:</span><img src="${cur}" alt="" class="${kind}">` : `<span class="muted">Aktuell kein ${kind === "poster" ? "Poster" : "Hintergrundbild"}.</span>`;
+    $("#artcur", m).innerHTML = cur ? `<span class="muted">Aktuell:</span><img src="${cur}" alt="" class="${kind}">${data && (data.manual || []).includes(kind) ? `<button id="artreset" title="Eigenes oder ausgewähltes Bild entfernen – Laterna nimmt wieder das automatische (Bild im Ordner, TMDB, Radarr/Sonarr)">Auf Standard zurücksetzen</button>` : ""}` : `<span class="muted">Aktuell kein ${kind === "poster" ? "Poster" : "Hintergrundbild"}.</span>`;
+    const rb = $("#artreset", m);
+    if (rb) rb.onclick = async () => {
+      if (!await uiConfirm(`${kind === "poster" ? "Poster" : "Hintergrund"} auf das automatische Bild zurücksetzen?`)) return;
+      rb.disabled = true; rb.textContent = "Setze zurück …";
+      try { const r = await api(`/items/${it.id}/artwork?kind=${kind}`, {method: "DELETE"}); changed = true;
+        toast(r.source ? "Standardbild wiederhergestellt" : "Bild entfernt – es gibt kein automatisches"); setTimeout(() => location.reload(), 700); }
+      catch (err) { rb.disabled = false; rb.textContent = "Auf Standard zurücksetzen"; await uiAlert(err.message); }
+    };
     const list = data ? data[kind === "poster" ? "posters" : "backdrops"] : [];
-    $("#artinfo", m).textContent = !data ? "Lade Bilder von TMDB…" : !data.tmdb ? `Dieser ${label} ist keinem TMDB-Eintrag zugeordnet – nur Hochladen möglich.` : list.length ? `${list.length} Bilder von TMDB – anklicken zum Übernehmen` : "TMDB hat dafür keine Bilder.";
+    const bySrc = {}; list.forEach(x => { const s = (x.src || "TMDB").replace(" (Serie)", "").replace(/^Seerr:.*/, "Seerr"); bySrc[s] = (bySrc[s] || 0) + 1; });
+    const srcText = Object.entries(bySrc).map(([s, n]) => `${n} von ${s}`).join(", ");
+    $("#artinfo", m).textContent = !data ? "Lade Bilder …"
+      : list.length ? `${list.length} Bilder (${srcText}) – anklicken zum Übernehmen${data.tmdb ? "" : ` · dieser ${label} ist keinem TMDB-Eintrag zugeordnet`}`
+      : data.arr_error ? `${data.tmdb ? "TMDB hat dafür keine Bilder" : `Dieser ${label} ist keinem TMDB-Eintrag zugeordnet`}, und ${data.arr_error}.`
+      : !data.tmdb ? `Dieser ${label} ist keinem TMDB-Eintrag zugeordnet, und Radarr/Sonarr haben kein Bild dafür – nur Hochladen möglich.` : "TMDB, Radarr und Sonarr haben dafür keine Bilder.";
     const g = $("#artgrid", m); g.className = `artgrid ${kind}`;
-    g.innerHTML = list.map(x => `<button class="artpick" data-path="${esc(x.path)}" title="${x.w || "?"}×${x.h || "?"}${x.lang ? " · " + x.lang : " · ohne Text"}"><img src="${x.thumb}" alt="" loading="lazy">${x.lang ? `<i>${esc(x.lang)}</i>` : ""}</button>`).join("");
+    g.innerHTML = list.map(x => `<button class="artpick" data-path="${esc(x.path)}" title="${x.src && x.src !== "TMDB" ? esc(x.src) : `${x.w || "?"}×${x.h || "?"}${x.lang ? " · " + x.lang : " · ohne Text"}`}"><img src="${esc(x.thumb)}" alt="" loading="lazy">${x.src && x.src !== "TMDB" ? `<i>${esc(x.src)}</i>` : x.lang ? `<i>${esc(x.lang)}</i>` : ""}</button>`).join("");
   };
   m.querySelectorAll(".arttabs button").forEach(b => b.onclick = () => {
     kind = b.dataset.kind; m.querySelectorAll(".arttabs button").forEach(x => x.classList.toggle("on", x === b)); render();
@@ -2681,15 +2766,20 @@ async function artworkDialog(it) {
     const b = e.target.closest(".artpick"); if (!b || changed) return;
     if (b.dataset.ep) { m.remove(); episodePictureDialog(+b.dataset.ep); return; }
     if (b.dataset.season) { const s = seasons.find(x => x.id === +b.dataset.season); m.remove(); artworkDialog({...s, title: `${it.title} – ${s.title}`}); return; }
+    const asDefault = await askArtDefault(b.querySelector("img")?.src || "", kind);
+    if (asDefault === null) return;
     b.classList.add("busy");
-    try { await api(`/items/${it.id}/artwork`, {method: "POST", body: {kind, path: b.dataset.path}}); done(); }
-    catch (err) { b.classList.remove("busy"); alert(err.message); }
+    try { await api(`/items/${it.id}/artwork`, {method: "POST", body: {kind, path: b.dataset.path, default: asDefault}}); done(); }
+    catch (err) { b.classList.remove("busy"); await uiAlert(err.message); }
   };
   $("#artfile", m).onchange = async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f || !["poster", "backdrop"].includes(kind)) return;  // Staffeln/Folgen: erst eine wählen
+    const url = URL.createObjectURL(f), asDefault = await askArtDefault(url, kind);
+    URL.revokeObjectURL(url);
+    if (asDefault === null) return;
     const fd = new FormData(); fd.append("file", f);
-    const r = await fetch(`/api/items/${it.id}/${kind}`, {method: "POST", body: fd});
-    if (r.ok) done(); else alert("Hochladen fehlgeschlagen" + (await r.json().then(j => j.detail ? ": " + j.detail : "", () => "")));
+    const r = await fetch(`/api/items/${it.id}/${kind}?default=${asDefault}`, {method: "POST", body: fd});
+    if (r.ok) done(); else await uiAlert("Hochladen fehlgeschlagen" + (await r.json().then(j => j.detail ? ": " + j.detail : "", () => "")));
   };
   render();
   try { data = await api(`/items/${it.id}/artwork`); } catch (err) { data = {tmdb: false, posters: [], backdrops: []}; }
@@ -2781,7 +2871,7 @@ async function episodePictureDialog(id) {
     <div class="artgrid backdrop" id="epgrid"></div>
     <div class="row"><button id="epx">Schließen</button></div>`, "artmodal");
   const done = msg => { toast(msg); setTimeout(() => location.reload(), 700); };
-  const run = async (fn, msg) => { try { await fn(); done(msg); } catch (err) { alert(err.message); } };
+  const run = async (fn, msg) => { try { await fn(); done(msg); } catch (err) { await uiAlert(err.message); } };
   $("#epx", m).onclick = () => m.remove();
   const bl = $("#epblock", m);
   if (bl) bl.onclick = () => run(() => api(`/items/${it.id}/still/block`, {method: "POST"}), "Bild gesperrt – jetzt Standbild aus der Datei");
@@ -2874,7 +2964,7 @@ async function offlineDialog(it, prepare = false) {
     if (prepare) {
       try { const r = await api("/offline/prepare", {method: "POST", body: {ids, quality}}); m.remove();
         toast(r.ready && r.ready === r.total ? `Alle ${r.total} liegen schon bereit` : `${r.total} Kopie${r.total === 1 ? "" : "n"} bereitgestellt${r.ready ? ` (${r.ready} schon fertig)` : ""} – Fortschritt unter Offline & Downloads`); }
-      catch (e) { alert(e.message); }
+      catch (e) { await uiAlert(e.message); }
       return;
     }
     ids.forEach(id => LaternaAndroid.offlineAdd(String(id), quality));
@@ -2889,7 +2979,7 @@ async function optimizeDialog(it) {
     <div class="settings"><label>Profil</label><select id="op" style="width:100%">${Object.entries(profiles).map(([k, l]) => `<option value="${k}" ${k === "tv" ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="row" style="margin-top:1em"><button class="primary" id="ogo">Optimieren</button><button id="ox">Abbrechen</button></div>`);
   $("#ox", m).onclick = () => m.remove();
-  $("#ogo", m).onclick = async () => { try { const r = await api(`/items/${it.id}/optimize`, {method: "POST", body: {profile: $("#op", m).value}}); m.remove(); toast(`${r.queued.length} Konvertierung${r.queued.length === 1 ? "" : "en"} eingereiht`); } catch (e) { alert(e.message); } };
+  $("#ogo", m).onclick = async () => { try { const r = await api(`/items/${it.id}/optimize`, {method: "POST", body: {profile: $("#op", m).value}}); m.remove(); toast(`${r.queued.length} Konvertierung${r.queued.length === 1 ? "" : "en"} eingereiht`); } catch (e) { await uiAlert(e.message); } };
 }
 
 async function policyDialog() {
@@ -3017,7 +3107,54 @@ document.addEventListener("click", e => {
   const KEY = "laterna.hiddenShareAlerts";
   const hidden = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; } };
   const setHidden = h => localStorage.setItem(KEY, JSON.stringify(h));
-  let list = [], popped = null, seen = null;
+  let list = [], svcs = [], popped = null, seen = null;
+  // what stops working when an outside service fails
+  const SVC_USE = {tmdb: "Neue Titel bekommen keine Beschreibungen, Poster und Folgenbilder, „Bilder ändern“ zeigt keine TMDB-Bilder",
+    sonarr: "Serien: Bilder und Daten aus Sonarr, Anfragen, fehlende Folgen und das Verschieben auf ein anderes NAS gehen nicht",
+    radarr: "Filme: Bilder und Daten aus Radarr, Anfragen und das Verschieben auf ein anderes NAS gehen nicht",
+    lidarr: "Musik: Daten aus Lidarr, fehlende Alben und Anfragen gehen nicht", seerr: "Anfragen über Seerr und die Suche nach nicht vorhandenen Titeln gehen nicht",
+    whisparr: "Titel aus Whisparr bekommen keine Daten", listenarr: "Hörbücher aus Listenarr bekommen keine Daten"};
+  function svcPopup(p) {
+    if (popped) return;
+    const m = modal(`<h2>⚠ ${esc(p.name)}: ${p.auth ? "Anmeldung abgelehnt" : "nicht erreichbar"}</h2>
+      <p>${esc(SVC_USE[p.kind] || "Was diesen Dienst braucht, geht nicht")}.</p><p class="bad shalerr">${esc(p.error)}</p>
+      <p class="hint">${p.auth ? (p.kind === "tmdb" ? "Einen neuen Schlüssel (API-Key v3 oder Lesezugriffs-Token) gibt es im eigenen Konto auf themoviedb.org unter Einstellungen › API." : `Den API-Schlüssel findest du in ${esc(p.name)} unter Settings › General › API Key.`)
+        : "Läuft der Dienst noch, und stimmt die Adresse? Laterna prüft alle 10 Minuten von selbst."}</p>
+      <div class="settings shafix">${p.kind === "tmdb" ? "" : `<label>Adresse</label><input id="sha_url" style="width:100%" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="http://…">`}
+        <label>${p.kind === "tmdb" ? "Neuer TMDB-Schlüssel (API-Key v3 oder Lesezugriffs-Token)" : "Neuer API-Schlüssel"}</label><input id="sha_key" type="password" style="width:100%" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${p.auth ? "hier einfügen" : "leer lassen = unverändert"}"></div>
+      <div class="row"><button class="primary" id="sha_save">Speichern &amp; prüfen</button><button id="sha_retry">Erneut prüfen</button><button id="sha_edit" title="Alle Einstellungen der Dienste">Einstellungen …</button><button id="sha_hide" style="margin-left:auto">Ausblenden</button></div>`, "shalert");
+    let svc = null;
+    if (p.kind !== "tmdb") api("/services").then(d => { svc = (d.services || []).find(x => "svc:" + x.id === p.key); if (svc && m.isConnected) $("#sha_url", m).value = svc.url || ""; }).catch(() => {});
+    $("#sha_save", m).onclick = async e => {
+      const b = e.target, key = $("#sha_key", m).value.trim(), err = $(".shalerr", m);
+      if (p.kind === "tmdb" && !key) { err.textContent = "Bitte den neuen Schlüssel eintragen."; return; }
+      b.disabled = true; b.textContent = "Prüfe …";
+      try {
+        if (p.kind === "tmdb") await api("/settings", {method: "POST", body: {tmdb_api_key: key}});
+        else {
+          if (!svc) throw new Error("Dienst nicht gefunden – bitte unter Einstellungen bearbeiten");
+          const body = {id: svc.id, type: svc.type, name: svc.name, url: $("#sha_url", m).value.trim(), api_key: key || null};
+          const t = await api("/services/test", {method: "POST", body});  // only a working key is saved
+          if (!t.ok) throw new Error(`${svc.name}: ${t.error}`);
+          await api("/services", {method: "POST", body});
+        }
+        const r = await api("/admin/alerts/recheck", {method: "POST"}), still = (r.services || []).find(x => x.key === p.key);
+        if (still) throw new Error(still.error);
+        m.remove(); toast(`${p.name} funktioniert wieder`); check();
+      } catch (x) { err.textContent = x.message; b.disabled = false; b.textContent = "Speichern & prüfen"; }
+    };
+    popped = m;
+    new MutationObserver((_, o) => { if (!m.isConnected) { popped = null; o.disconnect(); } }).observe(document.body, {childList: true});
+    $("#sha_edit", m).onclick = () => { m.remove(); location.href = "/settings#agenten"; };
+    $("#sha_hide", m).onclick = () => { const h = hidden(); h[p.key] = 1; setHidden(h); m.remove(); bar(); };
+    $("#sha_retry", m).onclick = async e => {
+      const b = e.target; b.disabled = true; b.textContent = "Prüfe …";
+      try { const r = await api("/admin/alerts/recheck", {method: "POST"}); const still = (r.services || []).find(x => x.key === p.key);
+        if (still) { $(".shalerr", m).textContent = still.error; b.disabled = false; b.textContent = "Erneut prüfen"; }
+        else { m.remove(); toast(`${p.name} funktioniert wieder`); check(); } }
+      catch (err) { $(".shalerr", m).textContent = err.message; b.disabled = false; b.textContent = "Erneut prüfen"; }
+    };
+  }
   const what = p => p.libraries.length ? `Mediathek${p.libraries.length === 1 ? "" : "en"} ${p.libraries.map(n => `„${esc(n)}“`).join(", ")} ${p.libraries.length === 1 ? "ist" : "sind"} nicht erreichbar` : "ihre Inhalte sind nicht erreichbar";
   async function edit(p) {
     const d = await api("/shares"), s = d.shares.find(x => x.id === p.id);
@@ -3042,13 +3179,23 @@ document.addEventListener("click", e => {
     };
   }
   function bar() {
-    const h = hidden(), off = list.filter(p => h[p.id]);
+    const h = hidden(), off = list.filter(p => h[p.id]), offSvc = svcs.filter(p => h[p.key]);
     let el = document.getElementById("shalertbar");
-    if (!off.length) { if (el) el.remove(); document.body.classList.remove("hasshalert"); return; }
+    if (!off.length && !offSvc.length) { if (el) el.remove(); document.body.classList.remove("hasshalert"); document.documentElement.style.removeProperty("--shabar"); return; }
     if (!el) { el = document.createElement("div"); el.id = "shalertbar"; document.body.appendChild(el); }
     document.body.classList.add("hasshalert");
-    el.innerHTML = off.map(p => `<div class="shaline">⚠ <b>Freigabe „${esc(p.name)}“ nicht verbunden</b> – ${what(p)}.<button data-sha="${p.id}">Beheben …</button></div>`).join("");
+    // one line when there are several (the page stays usable, e.g. the settings menu); a click shows all of them
+    const n = off.length + offSvc.length, open = n === 1 || sessionStorage.getItem("laterna.shabarOpen") === "1";
+    const names = [...off.map(p => `Freigabe „${esc(p.name)}“`), ...offSvc.map(p => esc(p.name))].join(", ");
+    el.classList.toggle("multi", n > 1);
+    el.innerHTML = (n > 1 ? `<div class="shaline shahead">⚠ <b>${n} Probleme:</b> <span class="shanames">${names}</span><button data-shatoggle="1">${open ? "Weniger ▾" : "Anzeigen ▴"}</button></div>` : "")
+      + (!open ? "" : off.map(p => `<div class="shaline">⚠ <b>Freigabe „${esc(p.name)}“ nicht verbunden</b> – ${what(p)}.<button data-sha="${p.id}">Beheben …</button></div>`).join("")
+      + offSvc.map(p => `<div class="shaline">⚠ <b>${esc(p.name)}: ${p.auth ? "Anmeldung abgelehnt" : "nicht erreichbar"}</b> – ${esc(SVC_USE[p.kind] || "was diesen Dienst braucht, geht nicht")}.<button data-shs="${esc(p.key)}">Beheben …</button></div>`).join(""));
+    const t = el.querySelector("[data-shatoggle]");
+    if (t) t.onclick = () => { sessionStorage.setItem("laterna.shabarOpen", open ? "0" : "1"); bar(); };
+    document.documentElement.style.setProperty("--shabar", el.offsetHeight + "px");  // the page keeps this much room
     el.querySelectorAll("[data-sha]").forEach(b => b.onclick = () => popup(list.find(p => p.id === +b.dataset.sha)));
+    el.querySelectorAll("[data-shs]").forEach(b => b.onclick = () => svcPopup(svcs.find(p => p.key === b.dataset.shs)));
   }
   window.shareFix = async name => {
     await check(true);
@@ -3056,22 +3203,25 @@ document.addEventListener("click", e => {
     if (p) popup(p); else location.href = "/settings#netzwerk";
   };
   async function check(silent) {
-    try { list = (await api("/admin/alerts")).shares || []; } catch (e) { return; }
-    const now = list.map(p => p.id).sort().join(",");
+    let a;
+    try { a = await api("/admin/alerts"); list = a.shares || []; svcs = a.services || []; } catch (e) { return; }
+    if (a.pending) setTimeout(() => check(silent), 4000);  // the server is still doing its first check after a start
+    const now = [...list.map(p => String(p.id)), ...svcs.map(p => p.key)].sort().join(",");
     if (seen !== null && now !== seen) {  // a share broke or is back: pages that grey out buttons show the new state
       window.dispatchEvent(new CustomEvent("laterna:shares", {detail: list}));
       if (LATERNA.page !== "settings" && document.querySelector(".sharenote") && document.visibilityState === "visible") location.reload();
     }
     seen = now;
     const h = hidden(); let changed = false;
-    for (const id of Object.keys(h)) if (!list.some(p => p.id === +id)) { delete h[id]; changed = true; }  // fixed: next time it pops up again
+    for (const id of Object.keys(h)) if (!list.some(p => String(p.id) === id) && !svcs.some(p => p.key === id)) { delete h[id]; changed = true; }  // fixed: next time it pops up again
     if (changed) setHidden(h);
     bar();
-    const fresh = list.find(p => !h[p.id]);
-    if (fresh && !silent && LATERNA.page !== "player") popup(fresh);
+    const fresh = list.find(p => !h[p.id]), freshSvc = svcs.find(p => !h[p.key]);
+    if (!silent && LATERNA.page !== "player") { if (fresh) popup(fresh); else if (freshSvc) svcPopup(freshSvc); }
   }
-  setTimeout(check, 1500);
+  setTimeout(check, 800);
   setInterval(check, 30000);
+  window.addEventListener("laterna:alerts", () => check());  // settings saved a key: show the new state at once
 })();
 
 // horizontal rows (.hscroll): arrow buttons instead of a scrollbar; wraps rows whenever a page renders them
@@ -3147,7 +3297,8 @@ document.addEventListener("click", e => {
 (() => {
   if (!window.LaternaScreensaver || window.top !== window || /^\/play\//.test(location.pathname) || !window.LATERNA || !LATERNA.user) return;
   LaternaScreensaver.init({
-    fetchMinutes: cb => api("/screensaver").then(r => cb(r.minutes)).catch(() => {}),
+    fetchMinutes: cb => api("/screensaver").then(r => cb({minutes: r.minutes, style: r.style})).catch(() => {}),
+    fetchArt: cb => api("/screensaver/art?n=40").then(r => cb(r.items)).catch(() => cb([])),
     busy: () => !!document.querySelector(".playerframe, .mvprogmodal, .mvwait") || [...document.querySelectorAll("video,audio")].some(m => !m.paused && !m.ended),
   });
 })();

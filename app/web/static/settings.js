@@ -64,12 +64,12 @@
   // [key, label, icon, restriction?]  restriction: true = admins only, "home" = household members (Laterna Home) and admins
   const NAV = [
     {id: "account", title: "Mein Konto", items: [["konto", "Profil & Sicherheit", "user"], ["meinesprachen", "Sprachen", "lang"], ["layout", "Layout & Design", "palette"], ["meinemediatheken", "Mediatheken", "library"], ["senderstudios", "Sender, Studios & Genre", "tv"], ["datenschutz", "Datenschutz", "lock"]]},
-    {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", "hhadmin"], ["bildschirmschoner", "Bildschirmschoner", "lantern", "hhadmin"]]},
+    {id: "household", title: "Haushalt", items: [["home", "Laterna Home", "home", "home"], ["zugriff", "Zugriff & Altersfreigaben", "shield", "hhadmin"], ["startbildschirm", "Startbildschirm", "lantern", "hhadmin"], ["bildschirmschoner", "Bildschirmschoner", "lantern", "hhadmin"]]},
     {id: "apps", title: "Apps & Fernseher", items: [["geraete", "Alle Geräte", "devices"], ["desktop", "Desktop-App", "desktop"], ["mobile", "Handy & Tablet", "phone"], ["samsungtv", "Samsung TV", "tv"], ["androidtv", "Android TV & Fire TV", "tv"]]},
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"], ["anfragen", "Anfragen", "search"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"]]},
+      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"], ["wechselbilder", "Wechselnde Bilder", "palette"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["sicherung", "Sicherung", "lock"], ["email", "E-Mail", "mail"],
@@ -135,6 +135,10 @@
     $("#setq").onkeydown = e => { if (e.key === "Enter") { const a = nav.querySelector(".sg a:not([hidden])"); if (a) { location.hash = a.getAttribute("href"); e.target.value = ""; e.target.oninput({target: e.target}); } } };
     $("#setmobile").onchange = e => location.hash = "#" + e.target.value;
     if (admin()) api("/setup/checklist").then(c => { const b = nav.querySelector('[data-badge="dashboard"]'); if (b && c.open) { b.textContent = c.open; b.hidden = false; b.title = "Offene Punkte der Einrichtung"; } }).catch(() => {});
+    // yellow "!" at "Metadaten & Dienste" while a service or TMDB fails; drawn again whenever that changes
+    const svcBadge = () => admin() && api("/admin/alerts").then(a => { const b = nav.querySelector('[data-badge="agenten"]'), bad = a.services || []; if (!b) return;
+      b.hidden = !bad.length; b.textContent = bad.length ? "!" : ""; b.classList.toggle("sbwarn", !!bad.length); b.title = bad.map(p => p.error).join("\n"); }).catch(() => {});
+    svcBadge(); window.addEventListener("laterna:alerts", svcBadge);
     if (admin()) api("/reports").then(r => { const n = r.reports.filter(x => x.status === "open").length; const b = nav.querySelector('[data-badge="probleme"]'); if (b && n) { b.textContent = n; b.hidden = false; } }).catch(() => {});
     const show = async () => {
       clearTimers();
@@ -157,8 +161,9 @@
     window.addEventListener("hashchange", show);
     // a share broke or is connected again: sections that depend on it are drawn again (buttons, yellow note)
     window.addEventListener("laterna:shares", () => {
+      svcBadge();
       const key = (location.hash || "#konto").slice(1).split("?")[0];
-      if (["introabspann", "abspielcheck", "mediatheken", "netzwerk"].includes(key) || document.querySelector("#secbody .sharenote")) show();
+      if (["introabspann", "abspielcheck", "mediatheken", "netzwerk", "agenten"].includes(key) || document.querySelector("#secbody .sharenote")) show();
     });
     show();
   };
@@ -228,13 +233,14 @@
   }
   const savePrefs = async v => { const p = await api("/me/prefs", {method: "PUT", body: v}); Object.assign(LATERNA.prefs, p); };
   const saveServer = v => api("/server/settings", {method: "POST", body: v});
-  const saveSettings = v => api("/settings", {method: "POST", body: v});
+  const alertsRecheck = () => api("/admin/alerts/recheck", {method: "POST"}).catch(() => null).then(() => window.dispatchEvent(new Event("laterna:alerts")));
+  const saveSettings = async v => { const r = await api("/settings", {method: "POST", body: v}); if (v && v.tmdb_api_key) await alertsRecheck(); return r; };
   const srv = async () => (await api("/server/settings"));
 
   // ------------------------------------------------------------ Konto
   const SECTIONS = {};
   const SERVER_ONLY = new Set(["profilbilder", "allegeraete", "downloads", "dlna", "dashboard", "benachrichtigungen", "konvertierungen", "allgemein", "fernzugriff", "agenten", "mediathek", "netzwerk", "transcoder", "dienste",
-    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres", "abspielcheck", "sicherung", "introabspann"]);
+    "sprachen", "spracherkannt", "aufgaben", "extras", "email", "anmeldung", "webhooks", "mediatheken", "optimiert", "benutzer", "fehlerbehebung", "konsole", "zugriff", "saisongenres", "abspielcheck", "sicherung", "introabspann", "wechselbilder"]);
 
   SECTIONS.konto = async el => {
     const me = await api("/me/profile"), full = await api("/auth/me");
@@ -287,7 +293,7 @@
       linked: () => { const ed = open("linked", `<div class="row">${[["google", "Google"], ["apple", "Apple"]].filter(([k]) => full.providers[k] || linked[k]).map(([k, l]) => linked[k]
           ? `<span>${l}: <b>${esc(linked[k].email || "verknüpft")}</b></span><button data-unlink="${k}">Trennen</button>` : `<a href="/auth/${k}/start?link=1&next=/settings%23konto"><button>Mit ${l} verknüpfen</button></a>`).join("") || "<span class='muted'>Google/Apple sind auf diesem Server nicht eingerichtet.</span>"}</div>`, async () => {});
         ed.querySelector(".kok").hidden = true;
-        ed.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { alert(e.message); } }); },
+        ed.querySelectorAll("[data-unlink]").forEach(b => b.onclick = async () => { try { await api(`/auth/identities/${b.dataset.unlink}`, {method: "DELETE"}); location.reload(); } catch (e) { await uiAlert(e.message); } }); },
       twofa: async () => {
         if (me.totp_enabled) { open("twofa", `<input id="v" inputmode="numeric" placeholder="Aktueller 6-stelliger Code">`, ed => api("/me/2fa/disable", {method: "POST", body: {code: $("#v", ed).value}})); return; }
         const s = await api("/me/2fa/setup", {method: "POST"});
@@ -299,9 +305,9 @@
     el.querySelectorAll("[data-edit]").forEach(a => a.onclick = e => { e.preventDefault(); editors[a.dataset.edit] && editors[a.dataset.edit](); });
     if ($("#delacc", el)) $("#delacc", el).onclick = async e => {
       e.preventDefault();
-      const pw = me.has_password ? prompt("Konto endgültig löschen? Abspielverlauf, Merkliste und Bewertungen gehen verloren.\nZur Bestätigung dein Passwort:") : (confirm("Konto endgültig löschen?") ? "" : null);
+      const pw = me.has_password ? await uiPrompt("Konto endgültig löschen? Abspielverlauf, Merkliste und Bewertungen gehen verloren.\nZur Bestätigung dein Passwort:") : (await uiConfirm("Konto endgültig löschen?") ? "" : null);
       if (pw === null) return;
-      try { await api("/me/delete", {method: "POST", body: {password: pw}}); location.href = "/login"; } catch (err) { alert(err.message); }
+      try { await api("/me/delete", {method: "POST", body: {password: pw}}); location.href = "/login"; } catch (err) { await uiAlert(err.message); }
     };
   };
 
@@ -332,18 +338,18 @@
       </div>`;
   }).join("") || "<p class='muted'>Keine Geräte angemeldet.</p>"}</div>`;
   const signOutHere = async () => {
-    if (!confirm("Von diesem Gerät abmelden?")) return;
+    if (!await uiConfirm("Von diesem Gerät abmelden?")) return;
     try { await api("/auth/logout", {method: "POST"}); } catch {}
     try { sessionStorage.removeItem("laterna.splash"); } catch {}
     location.href = "/login";
   };
   const bindDevices = (el, base, reload) => {
-    el.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { if (!confirm(`„${b.dataset.name}“ abmelden?`)) return; await api(`${base}/${b.dataset.rm}`, {method: "DELETE"}); reload(); });
+    el.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { if (!await uiConfirm(`„${b.dataset.name}“ abmelden?`)) return; await api(`${base}/${b.dataset.rm}`, {method: "DELETE"}); reload(); });
     el.querySelectorAll("[data-here]").forEach(b => b.onclick = signOutHere);
     el.querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
-      const v = prompt(`Name für dieses Gerät, damit man weiß, wer es verwendet (z. B. „Handy Natascha“). Leer = „${b.dataset.auto}“.`, b.dataset.cur);
+      const v = await uiPrompt(`Name für dieses Gerät, damit man weiß, wer es verwendet (z. B. „Tablet Wohnzimmer“). Leer = „${b.dataset.auto}“.`, b.dataset.cur);
       if (v === null) return;
-      try { await api(`${base}/${b.dataset.ren}`, {method: "PATCH", body: {label: v}}); reload(); } catch (e) { alert(e.message); }
+      try { await api(`${base}/${b.dataset.ren}`, {method: "PATCH", body: {label: v}}); reload(); } catch (e) { await uiAlert(e.message); }
     });
   };
   SECTIONS.geraete = async el => {
@@ -382,7 +388,7 @@
     const hidRows = new Set(d.hidden_rows || []), hidTiles = new Set(d.hidden_tiles || []);
     let saveT = null;
     const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("/me/prefs", {method: "PUT", body: {tile_order: mode, network_order: order.net, studio_order: order.stud, genre_order: order.genre,
-      hidden_rows: [...hidRows], hidden_tiles: [...hidTiles]}}).then(() => toast("Gespeichert")).catch(e => alert(e.message)), 400); };
+      hidden_rows: [...hidRows], hidden_tiles: [...hidTiles]}}).then(() => toast("Gespeichert")).catch(async e => await uiAlert(e.message)), 400); };
     const man = () => mode === "manual";
     const list = key => {
       const names = man() ? order[key] : auto[key], rowOff = hidRows.has(key);
@@ -465,10 +471,10 @@
       el.querySelectorAll("[data-tog]").forEach(b => b.onclick = async () => {
         const id = +b.dataset.tog;
         s.fixed.flatMap(f => f.items).filter(t => t.id === id).forEach(t => t.removed = !t.removed);
-        await save(s).catch(e => alert(e.message)); render();
+        await save(s).catch(async e => await uiAlert(e.message)); render();
       });
       el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-        s.added = s.added.filter(t => t.id !== +b.dataset.del); await save(s).catch(e => alert(e.message)); render();
+        s.added = s.added.filter(t => t.id !== +b.dataset.del); await save(s).catch(async e => await uiAlert(e.message)); render();
       });
       const q = $("#sgq", el), res = $("#sgres", el);
       let qT = null;
@@ -482,7 +488,7 @@
           const t = titles.find(x => x.id === +b.dataset.add);
           s.added.push({id: t.id, type: t.type, title: t.title, year: t.year});
           s.fixed.flatMap(f => f.items).filter(x => x.id === t.id).forEach(x => x.removed = false);
-          await save(s).catch(e => alert(e.message)); render();
+          await save(s).catch(async e => await uiAlert(e.message)); render();
         });
       }, 250); };
     };
@@ -542,12 +548,12 @@
       el.querySelector("#dlshared").onchange = async e => { await api("/offline/settings", {method: "PUT", body: {shared: e.target.checked}}); toast(e.target.checked ? "Downloads für alle Profile sichtbar" : "Jedes Profil sieht nur seine Downloads"); };
       el.querySelectorAll("[data-dlren]").forEach(b => b.onclick = async e => {
         e.preventDefault();  // der Knopf sitzt in der Klappzeile: nicht auf-/zuklappen
-        const v = prompt("Name für dieses Gerät (leer = automatischer Name):", b.dataset.cur);
+        const v = await uiPrompt("Name für dieses Gerät (leer = automatischer Name):", b.dataset.cur);
         if (v === null) return;
         try { await api(`/offline/admin/${encodeURIComponent(b.dataset.dlren)}/label`, {method: "PUT", body: {label: v}}); toast(v.trim() ? "Name gespeichert" : "Automatischer Name"); } catch (err) { toast(err.message); }
         render();
       });
-      el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async e => { e.preventDefault(); if (!confirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
+      el.querySelectorAll("[data-forget]").forEach(b => b.onclick = async e => { e.preventDefault(); if (!await uiConfirm("Gerät aus der Liste entfernen?")) return; await api("/offline/admin/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); render(); });
     };
     el.addEventListener("toggle", e => {
       const d = e.target; if (!d.matches || !d.matches("details.offgrp")) return;
@@ -568,16 +574,16 @@
       <div class="row" style="margin-top:1.2em;justify-content:flex-end">${u.avatar_url ? '<button class="danger" id="avrm">Bild entfernen</button>' : ""}<button id="avx">Schließen</button></div>`, "avmodal");
     const finish = () => { m.remove(); done(); };
     m.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => {
-      if (!confirm("Dieses Foto endgültig löschen?")) return;
-      try { await api(`${mine ? "/me/avatar" : `/home/managed/${u.id}/avatar`}/uploads/${b.dataset.delup}.jpg`, {method: "DELETE"}); b.parentElement.remove(); } catch (e) { alert(e.message); }
+      if (!await uiConfirm("Dieses Foto endgültig löschen?")) return;
+      try { await api(`${mine ? "/me/avatar" : `/home/managed/${u.id}/avatar`}/uploads/${b.dataset.delup}.jpg`, {method: "DELETE"}); b.parentElement.remove(); } catch (e) { await uiAlert(e.message); }
     });
     $("#avx", m).onclick = () => m.remove();
-    m.querySelectorAll("[data-preset]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(base + "/preset", {method: "POST", body: {preset: b.dataset.preset}}); finish(); } catch (e) { b.disabled = false; alert(e.message); } });
+    m.querySelectorAll("[data-preset]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(base + "/preset", {method: "POST", body: {preset: b.dataset.preset}}); finish(); } catch (e) { b.disabled = false; await uiAlert(e.message); } });
     $("#avok", m).onclick = async () => {
-      const f = $("#avf", m).files[0]; if (!f) return alert("Bitte ein Bild auswählen");
+      const f = $("#avf", m).files[0]; if (!f) return await uiAlert("Bitte ein Bild auswählen");
       const fd = new FormData(); fd.append("file", f);
       const r = await fetch("/api" + base, {method: "POST", body: fd});
-      if (!r.ok) return alert((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
+      if (!r.ok) return await uiAlert((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
       finish();
     };
     const rm = $("#avrm", m); if (rm) rm.onclick = async () => { await api(base, {method: "DELETE"}); finish(); };
@@ -605,7 +611,7 @@
     if (canOrder) {
       const saveOrder = async ids => {
         if (ids.join() === users.map(u => u.id).join()) return;
-        try { await api("/home/order", {method: "PUT", body: {ids}}); toast("Reihenfolge gespeichert"); } catch (e) { alert(e.message); }
+        try { await api("/home/order", {method: "PUT", body: {ids}}); toast("Reihenfolge gespeichert"); } catch (e) { await uiAlert(e.message); }
         SECTIONS.home(el);
       };
       const move = (id, d) => {
@@ -643,14 +649,14 @@
       const libRender = async () => {
         const groups = await api("/avatars/presets").catch(() => []), lib = (groups.find(g => g.group === "Von Laterna bereitgestellt") || {items: []}).items;
         $("#libgrid", el).innerHTML = lib.map(p => `<div class="avpick" style="position:relative"><img src="${esc(p.url)}" alt=""><button class="danger libdel" data-lib="${esc(p.id.split(":")[1])}" title="Entfernen">✕</button></div>`).join("") || `<span class="muted">Noch keine eigenen Bilder.</span>`;
-        el.querySelectorAll("[data-lib]").forEach(b => b.onclick = async () => { if (!confirm("Bild für alle entfernen? (Wer es schon als Profilbild hat, behält es.)")) return; await api(`/avatars/library/${b.dataset.lib}`, {method: "DELETE"}); libRender(); });
+        el.querySelectorAll("[data-lib]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Bild für alle entfernen? (Wer es schon als Profilbild hat, behält es.)")) return; await api(`/avatars/library/${b.dataset.lib}`, {method: "DELETE"}); libRender(); });
       };
       libRender();
       $("#libup", el).onchange = async e => {
         for (const f of e.target.files) {
           const fd = new FormData(); fd.append("file", f);
           const r = await fetch("/api/avatars/library", {method: "POST", body: fd});
-          if (!r.ok) alert(f.name + ": " + ((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen"));
+          if (!r.ok) await uiAlert(f.name + ": " + ((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen"));
         }
         e.target.value = ""; libRender(); toast("Bilder hinzugefügt");
       };
@@ -672,15 +678,15 @@
           const r = await api("/home/managed", {method: "POST", body: {name, pin: $("#mp", m).value, allowed_libraries: chosen.length === all.length ? null : chosen, ...ageValue(m)}});
           m.remove();
           avatarPicker({id: r.id, display_name: name, avatar_url: null}, false, () => { if (fromSwitch) location.href = "/switch"; else SECTIONS.home(el); });  // picture right away, like on the TV
-        } catch (e) { alert(e.message); }
+        } catch (e) { await uiAlert(e.message); }
       };
     };
     if (admin()) $("#guest", el).onclick = async () => { await api(`/home/guest?enable=${!guest}`, {method: "POST"}); SECTIONS.home(el); };
     if ($("#hhren", el)) $("#hhren", el).onclick = () => renameHousehold(mine.key, mine.name, () => SECTIONS.home(el));
-    el.querySelectorAll("[data-pin]").forEach(b => b.onclick = async () => { const p = prompt("Neue PIN (4 Ziffern, leer = entfernen):"); if (p === null) return;
-      try { await api(`/home/managed/${b.dataset.pin}`, {method: "PUT", body: {pin: p}}); SECTIONS.home(el); } catch (e) { alert(e.message); } });
+    el.querySelectorAll("[data-pin]").forEach(b => b.onclick = async () => { const p = await uiPrompt("Neue PIN (4 Ziffern, leer = entfernen):"); if (p === null) return;
+      try { await api(`/home/managed/${b.dataset.pin}`, {method: "PUT", body: {pin: p}}); SECTIONS.home(el); } catch (e) { await uiAlert(e.message); } });
     el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => profileDialog(users.find(u => u.id === +b.dataset.acc), libs, () => SECTIONS.home(el)));
-    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Profil entfernen?")) { await api(`/home/managed/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.home(el); } });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await uiConfirm("Profil entfernen?")) { await api(`/home/managed/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.home(el); } });
   };
 
   // Mediatheken and age rating of a profile, for whoever runs the household (admin or account owner)
@@ -695,7 +701,7 @@
     $("#aok", m).onclick = async () => {
       const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
       const body = {name: $("#pn", m).value, all_libraries: chosen.length === all.length, allowed_libraries: chosen, ...ageValue(m)};
-      try { await api(`/home/managed/${u.id}`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+      try { await api(`/home/managed/${u.id}`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { await uiAlert(e.message); }
     };
   }
 
@@ -717,7 +723,7 @@
     $("#uok", m).onclick = async () => {
       const chosen = boxes().filter(b => b.checked).map(b => +b.value);
       const body = {user_ids: chosen.length === boxes().length ? null : chosen};
-      try { await api(`/libraries/${libId}/users`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+      try { await api(`/libraries/${libId}/users`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { await uiAlert(e.message); }
     };
   }
 
@@ -738,7 +744,7 @@
     $("#aok", m).onclick = async () => {
       const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
       const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...(u.is_admin ? {} : ageValue(m)), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
-      try { await api(`/users/${userId}/access`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { alert(e.message); }
+      try { await api(`/users/${userId}/access`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { await uiAlert(e.message); }
     };
   }
 
@@ -753,10 +759,10 @@
         <div class="pbrow"><div class="pbname"><b>${esc(u.name)}</b><br><span class="hint">${u.is_managed ? "Profil" : "Konto"}</span><br><button class="pbset" data-setav="${u.id}" title="Profilbild auswählen oder hochladen">${u.current ? "Bild ändern" : "Bild geben"}</button></div>
           <div class="avcellw">${u.current ? `<img class="pbcur" src="${esc(u.current)}" alt="" title="Aktuelles Bild"><button class="danger libdel" data-delcur="${u.id}" title="Aktuelles Bild entfernen">✕</button>` : `<span class="muted">kein Bild</span>`}</div>
           <div class="avrow">${u.uploads.map(p => `<div class="avcellw"><img class="pbup" src="${esc(p.url)}" alt="" loading="lazy" title="${fmtBytes(p.size)}"><button class="danger libdel" data-delup="${u.id}/${esc(p.name)}" title="Foto löschen">✕</button></div>`).join("") || `<span class="muted">keine gespeicherten Fotos</span>`}</div></div>`).join("")}</div>`).join("")}`;
-    el.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => { if (!confirm("Foto endgültig löschen?")) return; const [uid, name] = b.dataset.delup.split("/"); await api(`/admin/avatars/${uid}/uploads/${name}`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+    el.querySelectorAll("[data-delup]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Foto endgültig löschen?")) return; const [uid, name] = b.dataset.delup.split("/"); await api(`/admin/avatars/${uid}/uploads/${name}`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
     el.querySelectorAll("[data-setav]").forEach(b => b.onclick = () => { const u = list.find(x => x.id === +b.dataset.setav);
       avatarPicker({id: u.id, display_name: u.name, avatar_url: u.current}, u.id === LATERNA.user.id, () => SECTIONS.profilbilder(el)); });
-    el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!confirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
+    el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
   };
 
   // tracks without a language tag whose language Laterna recognised itself (app/langdetect.py): candidates for a better release
@@ -783,20 +789,112 @@
   };
 
   // Bildschirmschoner (user wish 2026-11-21): lanterns after X minutes without input, on every device of the household
+  // Startbildschirm (user wish 2026-12-29): the intro when Laterna opens - which one, with or without sound, with a preview
+  SECTIONS.startbildschirm = async el => {
+    const st = await api("/startscreen");
+    const DESC = {lantern: "Die Laterne leuchtet auf, dazu der Laterna-Klang",
+      gnome: "Ein Heinzelmännchen leuchtet mit seiner Laterne den Bildschirm ab, klopft dreimal an und zeigt auf die Laterne, die dann aufleuchtet",
+      random: "Bei jedem Start einer der drei Startbildschirme, zufällig gewählt – die Vorschau zeigt bei jedem Abspielen einen anderen",
+      peek: "Ganz nah an der Scheibe: ein Heinzelmännchen schaut suchend aus der rechten, dann aus der linken Ecke, klopft dreimal an und zeigt auf die Mitte", off: "Laterna startet ohne Startbildschirm"};
+    el.innerHTML = `<p class="hint">Der Startbildschirm erscheint einmal, wenn Laterna geöffnet wird – auf allen Geräten von <b>${esc(st.household)}</b>: im Browser, in der Desktop- und Handy-App und auf den Fernsehern. Ein Klick oder eine Taste überspringt ihn.</p>
+      <div class="ssstyles">${Object.entries(st.styles).map(([k, l]) => `<label class="ssstyle ${k === st.style ? "on" : ""}"><input type="radio" name="spstyle" value="${k}" ${k === st.style ? "checked" : ""} ${st.can_edit ? "" : "disabled"}><b>${esc(l)}</b><span>${esc(DESC[k] || "")}</span></label>`).join("")}</div>
+      <label class="frow-check" style="margin:.2em 0 1em"><input type="checkbox" id="spsound" ${st.sound ? "checked" : ""} ${st.can_edit ? "" : "disabled"}> Mit Ton</label>
+      <div class="sspreviewwrap"><div class="sspreview sppreview"></div><p class="hint sspreviewnote">Vorschau – zum Abspielen anklicken</p></div>
+      ${st.can_edit ? "" : `<p class="hint">Das stellt der Admin deines Haushalts ein.</p>`}`;
+    let cfg = {style: st.style, sound: st.sound}, audio = null, timer = 0;
+    const box = $(".sppreview", el), tpl = document.getElementById("splashtpl");
+    const stop = () => { clearTimeout(timer); if (audio) { try { audio.pause(); } catch (e) {} audio = null; } box.innerHTML = ""; };
+    // the real start screen, scaled into the box: first still with a play button, a click plays it (with sound if set)
+    const draw = (play = false) => {
+      stop();
+      const w = window.innerWidth || 1280, h = window.innerHeight || 720;
+      box.style.position = "relative"; box.style.overflow = "hidden"; box.style.height = Math.round(box.clientWidth * h / w) + "px";
+      if (cfg.style === "off" || !tpl) { box.innerHTML = `<div class="spoff">Kein Startbildschirm – Laterna öffnet direkt.</div>`; return; }
+      const sp = tpl.content.firstElementChild.cloneNode(true);
+      sp.removeAttribute("id"); sp.classList.add("sppv");
+      const style = cfg.style === "random" ? ["lantern", "gnome", "peek"][Math.floor(Math.random() * 3)] : cfg.style;
+      const kind = {gnome: ["sp-gnome", "/static/intro-gnome.mp3", 10600], peek: ["sp-peek", "/static/intro-peek.mp3", 11000]}[style];
+      if (kind) sp.classList.add(kind[0]);
+      Object.assign(sp.style, {position: "absolute", left: "0", top: "0", width: w + "px", height: h + "px", transformOrigin: "0 0", transform: `scale(${box.clientWidth / w})`});
+      box.appendChild(sp);
+      if (!play) { box.insertAdjacentHTML("beforeend", '<button type="button" class="spplay" title="Abspielen">▶</button>'); return; }
+      const go = () => { sp.classList.add("run"); timer = setTimeout(() => { sp.classList.add("splash-out"); timer = setTimeout(() => draw(false), 700); }, kind ? kind[2] : 5000); };
+      if (!cfg.sound) { go(); return; }
+      audio = new Audio(kind ? kind[1] : "/static/intro.mp3"); audio.volume = 0.8;
+      audio.addEventListener("playing", go, {once: true});
+      audio.play().catch(go);
+    };
+    box.onclick = () => draw(true);
+    const save = async body => {
+      try { const r = await api("/startscreen", {method: "PUT", body}); cfg = {style: r.style, sound: r.sound}; toast(r.style === "off" ? "Startbildschirm aus" : `Startbildschirm: ${st.styles[r.style]}${r.sound ? ", mit Ton" : ", ohne Ton"}`); }
+      catch (e) { await uiAlert(e.message); }
+    };
+    el.querySelectorAll('input[name="spstyle"]').forEach(r => r.onchange = async () => {
+      el.querySelectorAll(".ssstyle").forEach(l => l.classList.toggle("on", l.contains(r)));
+      cfg.style = r.value; $("#spsound", el).disabled = !st.can_edit || r.value === "off"; draw(false); await save({style: r.value});
+    });
+    $("#spsound", el).disabled = !st.can_edit || cfg.style === "off";
+    $("#spsound", el).onchange = e => { cfg.sound = e.target.checked; save({sound: e.target.checked}); };
+    draw(false);
+    const watch = setInterval(() => { if (!el.isConnected) { clearInterval(watch); stop(); } }, 1000);
+  };
+
   SECTIONS.bildschirmschoner = async el => {
     const st = await api("/screensaver");
     const opts = [0, 5, 10, 15, 20, 30];  // user wish 2026-11-21: only these steps
     if (!opts.includes(st.minutes)) opts.push(st.minutes), opts.sort((a, b) => a - b);
-    el.innerHTML = `<p class="hint">Nach der eingestellten Zeit ohne Bedienung zeigt Laterna auf allen Geräten von <b>${esc(st.household)}</b> schwebende Laternen mit Uhrzeit – im Browser, in der Desktop- und Handy-App und auf den Fernsehern. Während einer Wiedergabe startet er nie. Eine Taste, ein Klick oder eine Berührung beendet ihn.</p>
+    const DESC = {lanterns: "Leuchtende Laternen steigen durch den Nachthimmel", stars: "Sternenhimmel über Bergen, ab und zu eine Sternschnuppe",
+      aurora: "Grün-violette Lichtschleier über dunklen Bergen", walk: "Heinzelmännchen spazieren mit Laternen durch den nächtlichen Mischwald", walkold: "Kleine Figuren mit Laternen vor einem Tannenwald",
+      day: "Sonnenauf- und -untergang zur echten Uhrzeit, nachts der Mond in seiner aktuellen Phase",
+      campfire: "Heinzelmännchen sitzen am Lagerfeuer im Wald, daneben stehen ihre Laternen",
+      fireplace: "Heinzelmännchen auf gemütlichen Sofas am Kamin, Laternen auf dem Kaminsims und der Fensterbank", posters: `Hintergründe deiner Filme und Serien mit Titel – bis FSK ${st.max_age}`,
+      random: "Bei jedem Start ein anderer"};
+    el.innerHTML = `<p class="hint">Nach der eingestellten Zeit ohne Bedienung zeigt Laterna auf allen Geräten von <b>${esc(st.household)}</b> einen Bildschirmschoner mit Uhrzeit – im Browser, in der Desktop- und Handy-App und auf den Fernsehern. Während einer Wiedergabe startet er nie. Eine Taste, ein Klick oder eine Berührung beendet ihn.</p>
       <div class="frow-inline" style="margin:1em 0"><label for="ssmin">Starten nach</label><select id="ssmin" ${st.can_edit ? "" : "disabled"}>${opts.map(m => `<option value="${m}" ${m === st.minutes ? "selected" : ""}>${m ? `${m} Minute${m === 1 ? "" : "n"}${m === st.default ? " (Standard)" : ""}` : "Aus"}</option>`).join("")}</select></div>
-      <div class="row"><button id="sstest">Jetzt ansehen</button></div>
+      <div class="ssstyles">${Object.entries(st.styles).map(([k, l]) => `<label class="ssstyle ${k === st.style ? "on" : ""}"><input type="radio" name="ssstyle" value="${k}" ${k === st.style ? "checked" : ""} ${st.can_edit ? "" : "disabled"}><b>${esc(l)}</b><span>${esc(DESC[k] || "")}</span></label>`).join("")}</div>
+      <div class="frow-inline ssfsk" ${st.style === "posters" ? "" : "hidden"}><label for="ssage">Bilder der Mediathek: Inhalte bis</label><select id="ssage" ${st.can_edit ? "" : "disabled"}>${st.ages.map(a => `<option value="${a}" ${a === st.max_age ? "selected" : ""}>FSK ${a}${a === 16 ? " (Standard)" : ""}</option>`).join("")}</select></div>
+      <div class="sspreviewwrap"><div class="sspreview"></div><p class="hint sspreviewnote"></p></div>
+      <div class="row"><button id="sstest">Im Vollbild ansehen</button><button id="ssnext" hidden>Anderen zeigen</button></div>
       ${st.can_edit ? "" : `<p class="hint">Das stellt der Admin deines Haushalts ein.</p>`}`;
+    let style = st.style, pv = null;
+    const art = cb => api("/screensaver/art?n=30").then(r => cb(r.items)).catch(() => cb([]));
+    const box = $(".sspreview", el);
+    const preview = () => {
+      if (pv) pv.stop();
+      if (!window.LaternaScreensaver || !el.isConnected) return;
+      pv = LaternaScreensaver.preview(box, style, art);
+      $(".sspreviewnote", el).textContent = style === "random" ? `Vorschau – zufällig gewählt: ${st.styles[pv.style]}` : "Vorschau";
+      $("#ssnext", el).hidden = style !== "random";
+    };
+    // the preview stops when the page changes (no hidden animation keeps running)
+    const watch = setInterval(() => { if (!el.isConnected) { clearInterval(watch); if (pv) pv.stop(); } }, 1000);
+    let rs = 0; window.addEventListener("resize", () => { clearTimeout(rs); rs = setTimeout(() => { if (el.isConnected) preview(); }, 300); });
+    preview();
     const sel = $("#ssmin", el);
     sel.onchange = async () => {
       try { const r = await api("/screensaver", {method: "PUT", body: {minutes: +sel.value}}); if (window.LaternaScreensaver) LaternaScreensaver.setMinutes(r.minutes); toast(r.minutes ? `Bildschirmschoner nach ${r.minutes} Min.` : "Bildschirmschoner aus"); }
-      catch (e) { alert(e.message); }
+      catch (e) { await uiAlert(e.message); }
     };
-    $("#sstest", el).onclick = () => window.LaternaScreensaver && LaternaScreensaver.show();
+    el.querySelectorAll('input[name="ssstyle"]').forEach(r => r.onchange = async () => {
+      style = r.value;
+      $(".ssfsk", el).hidden = style !== "posters";  // the age limit only matters for the pictures of the library
+      el.querySelectorAll(".ssstyle").forEach(l => l.classList.toggle("on", l.contains(r)));
+      preview();
+      try { await api("/screensaver", {method: "PUT", body: {style}}); if (window.LaternaScreensaver) LaternaScreensaver.setStyle(style); toast(`Bildschirmschoner: ${st.styles[style]}`); }
+      catch (e) { await uiAlert(e.message); }
+    });
+    $("#ssage", el).onchange = async e => {
+      try {
+        const r = await api("/screensaver", {method: "PUT", body: {max_age: +e.target.value}});
+        st.max_age = r.max_age;
+        const d = el.querySelector('input[value="posters"]')?.closest(".ssstyle")?.querySelector("span");
+        if (d) d.textContent = `Hintergründe deiner Filme und Serien mit Titel – bis FSK ${r.max_age}`;
+        toast(`Bilder der Mediathek bis FSK ${r.max_age}`);
+        if (["posters", "random"].includes(style)) preview();
+      } catch (err) { await uiAlert(err.message); }
+    };
+    $("#ssnext", el).onclick = preview;
+    $("#sstest", el).onclick = () => window.LaternaScreensaver && LaternaScreensaver.show(style);
   };
 
   // Zugriff & Altersfreigaben: the ONE place for "who sees which library" (user wish 2026-11-21: merged with the
@@ -832,7 +930,7 @@
       cur = cur.includes(lid) ? cur.filter(x => x !== lid) : [...cur, lid];
       const allowed = all.every(x => cur.includes(x)) ? null : all.filter(x => cur.includes(x));
       b.disabled = true;
-      try { await api(`/users/${u.id}/access`, {method: "PUT", body: {allowed_libraries: allowed}}); again(); } catch (e) { alert(e.message); b.disabled = false; }
+      try { await api(`/users/${u.id}/access`, {method: "PUT", body: {allowed_libraries: allowed}}); again(); } catch (e) { await uiAlert(e.message); b.disabled = false; }
     });
   };
 
@@ -914,7 +1012,7 @@
       const next = new Set(P.hidden_nav || []);
       el.querySelectorAll(".mlv").forEach(x => { if (x.checked) next.delete(x.dataset.k); else next.add(x.dataset.k); });
       P.hidden_nav = [...next];
-      try { await api("/me/prefs", {method: "PUT", body: {hidden_nav: P.hidden_nav}}); LATERNA.prefs.hidden_nav = P.hidden_nav; if (typeof loadNav === "function") loadNav(); toast("Gespeichert"); } catch (e) { alert(e.message); }
+      try { await api("/me/prefs", {method: "PUT", body: {hidden_nav: P.hidden_nav}}); LATERNA.prefs.hidden_nav = P.hidden_nav; if (typeof loadNav === "function") loadNav(); toast("Gespeichert"); } catch (e) { await uiAlert(e.message); }
     });
   };
 
@@ -958,7 +1056,7 @@
       {k: "direct_stream", type: "check", label: "Direct Stream", hint: "Erlaubt dem Server, kompatible Videospuren beim Konvertieren nur umzupacken statt neu zu kodieren."},
     ], LATERNA.prefs, savePrefs);
     el.insertAdjacentHTML("beforeend", `<hr><p><button class="danger" id="resetall">Auf Standards zurücksetzen</button></p><p class="hint">Alle Laterna-Web-Einstellungen und Anpassungen dieses Kontos auf den Ausgangszustand zurücksetzen.</p>`);
-    $("#resetall", el).onclick = async () => { if (!confirm("Alle Web-Einstellungen zurücksetzen?")) return; await api("/me/prefs/reset", {method: "POST", body: {scope: "all"}}); location.reload(); };
+    $("#resetall", el).onclick = async () => { if (!await uiConfirm("Alle Web-Einstellungen zurücksetzen?")) return; await api("/me/prefs/reset", {method: "POST", body: {scope: "all"}}); location.reload(); };
   };
   SECTIONS["web-wiedergabe"] = async el => {
     form(el, [
@@ -1212,7 +1310,7 @@
       if (b.dataset.unpick) { sel.clear(); sync(); return; }
       const list = [...sel].map(i => byId.get(i)).filter(Boolean); if (!list.length) return;
       const direct = list.filter(r => r.direct).length;
-      if (!confirm(`${list.length === 1 ? "Diese Kopie" : `Diese ${list.length} Kopien`} (${fmtBytes(list.reduce((a, r) => a + own(r), 0))}) vom Server löschen?${direct ? `\n\n${direct} davon ${direct === 1 ? "ist ein Eintrag" : "sind Einträge"} für die Originaldatei – dort wird nur der Eintrag entfernt, die Datei bleibt.` : ""}\n\nDownloads auf den Geräten bleiben.`)) return;
+      if (!await uiConfirm(`${list.length === 1 ? "Diese Kopie" : `Diese ${list.length} Kopien`} (${fmtBytes(list.reduce((a, r) => a + own(r), 0))}) vom Server löschen?${direct ? `\n\n${direct} davon ${direct === 1 ? "ist ein Eintrag" : "sind Einträge"} für die Originaldatei – dort wird nur der Eintrag entfernt, die Datei bleibt.` : ""}\n\nDownloads auf den Geräten bleiben.`)) return;
       b.disabled = true;
       let n = 0;
       for (const r of list) { try { await api(`/conversions/${r.id}`, {method: "DELETE"}); n++; sel.delete(r.id); } catch (err) { /* nächste */ } }
@@ -1241,13 +1339,13 @@
       }
       if (t.dataset.offmove) {
         const mv = (await api("/offline/move").catch(() => null)) || {};
-        if (!confirm(`${mv.elsewhere || "Alle"} Offline-Kopien (${fmtBytes(mv.elsewhere_size || 0)}) nach ${mv.target || "in den aktuellen Ordner"} verschieben?\n\nDas läuft im Hintergrund, eine Datei nach der anderen. Downloads auf den Handys laufen weiter.`)) return;
+        if (!await uiConfirm(`${mv.elsewhere || "Alle"} Offline-Kopien (${fmtBytes(mv.elsewhere_size || 0)}) nach ${mv.target || "in den aktuellen Ordner"} verschieben?\n\nDas läuft im Hintergrund, eine Datei nach der anderen. Downloads auf den Handys laufen weiter.`)) return;
         t.disabled = true;
         try { await api("/offline/move", {method: "POST"}); toast("Offline-Kopien werden verschoben"); } catch (err) { toast(err.message); }
         render(); return;
       }
       const ids = t.dataset.rmids.split(",").filter(Boolean);
-      if (!confirm(`${t.dataset.rmwhat}: ${ids.length === 1 ? "diese Kopie" : `alle ${ids.length} Kopien`} vom Server löschen? Downloads auf den Geräten bleiben.`)) return;
+      if (!await uiConfirm(`${t.dataset.rmwhat}: ${ids.length === 1 ? "diese Kopie" : `alle ${ids.length} Kopien`} vom Server löschen? Downloads auf den Geräten bleiben.`)) return;
       t.disabled = true;
       for (const id of ids) await api(`/conversions/${id}`, {method: "DELETE"}).catch(() => {});
       toast(ids.length === 1 ? "Kopie gelöscht" : `${ids.length} Kopien gelöscht`);
@@ -1285,7 +1383,7 @@
       shown = rows;
       [...sel].forEach(i => { if (!byId.has(i)) sel.delete(i); });  // inzwischen gelöscht
       sync();
-      el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!confirm(b.dataset.direct ? "Diesen Eintrag entfernen? Die Originaldatei in der Mediathek bleibt, Downloads auf den Geräten auch." : "Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
+      el.querySelectorAll("[data-rmopt]").forEach(b => b.onclick = async () => { if (!await uiConfirm(b.dataset.direct ? "Diesen Eintrag entfernen? Die Originaldatei in der Mediathek bleibt, Downloads auf den Geräten auch." : "Diese Kopie vom Server löschen? Downloads auf den Geräten bleiben.")) return; await api(`/conversions/${b.dataset.rmopt}`, {method: "DELETE"}); render(); });
     };
     await render();
     timers.push(setInterval(() => render().catch(() => {}), 15000));
@@ -1294,19 +1392,124 @@
   // Abspiel-Check: Dateien, die sich nicht abspielen lassen (ISO, kaputt, abgebrochen) – schnell aus den Scan-Daten,
   // gründlich im Hintergrund (Anfang und Ende jeder Datei anspielen)
   // Intro & Abspann: status of the detection (runs after every scan) and what was found per show
+  // ---- Wechselnde Bilder: every few days another poster/background per title (like the big streaming services)
+  SECTIONS.wechselbilder = async el => {
+    const KIND_TXT = {poster: "Poster", backdrop: "Hintergrund"};
+    const img = (p, kind) => p.startsWith("http") ? p : `https://image.tmdb.org/t/p/${kind === "poster" ? "w185" : "w300"}${p}`;
+    let d = await api("/artrotate"), v = d.values;
+    let kind = (v.art_rotate_kinds.split(",").filter(Boolean)[0]) || "poster", q = "", only = "", offset = 0, timer = 0;
+    const libsOn = () => v.art_rotate_libs.split(",").filter(Boolean);
+    el.innerHTML = `<p class="hint">Wie bei den großen Streaming-Diensten: Filme und Serien zeigen alle paar Tage ein anderes Poster bzw. einen anderen Hintergrund – auf der Startseite, in der Mediathek, auf der Seite des Titels und auf allen Geräten. Laterna wechselt unter den Bildern, die du je Titel unten anhakst; Titel ohne eigene Auswahl nehmen auf Wunsch die ersten Bilder von TMDB. Bilder, die du im Bilder-Dialog nur für jetzt gewählt hast, bleiben fest.</p>
+      <div class="settings wbset">
+        <label class="frow-check"><input type="checkbox" id="wb_on"> Wechselnde Bilder einschalten</label>
+        <div class="frow-inline"><label for="wb_days">Neues Bild alle</label><input id="wb_days" type="number" min="1" max="365" style="width:6em"> <span>Tage</span></div>
+        <div class="frow-inline"><label for="wb_count">Bilder je Titel (Anzahl)</label><input id="wb_count" type="number" min="2" max="20" style="width:6em"></div>
+        <div class="frow"><label>Was wechselt</label><div class="wbchips">${Object.entries(KIND_TXT).map(([k, l]) => `<label class="frow-check"><input type="checkbox" data-wbkind="${k}"> ${l}</label>`).join("")}</div></div>
+        <div class="frow"><label>Mediatheken</label><div class="wbchips">${d.libraries.map(l => `<label class="frow-check"><input type="checkbox" data-wblib="${l.id}"> ${esc(l.name)}</label>`).join("") || '<span class="muted">Keine Film- oder Serien-Mediathek.</span>'}</div>
+          <p class="hint">Nur die angehakten wechseln – und nur sie stehen unten in der Auswahl. Was du bei einer Mediathek angehakt hast, bleibt gespeichert, auch wenn du sie hier ab- und wieder anwählst.</p></div>
+        <label class="frow-check"><input type="checkbox" id="wb_auto"> Titel ohne eigene Auswahl: die ersten Bilder von TMDB verwenden</label>
+        <div class="row"><button class="primary" id="wb_save">Speichern</button><button id="wb_run">Jetzt wechseln</button><button id="wb_restore" title="Jeder Titel bekommt wieder sein Standardbild">Alle auf Standard zurück</button></div>
+        <p class="hint" id="wb_status"></p>
+      </div>
+      <h3 class="fhead">Bilder je Titel auswählen</h3>
+      <div class="row wbtools"><span class="arttabs" id="wb_kinds"></span><input id="wb_q" placeholder="Titel suchen …" style="flex:1 1 14em"><label class="frow-check"><input type="checkbox" id="wb_only"> nur mit Auswahl</label></div>
+      <div id="wb_list"></div>`;
+    const fill = () => {
+      $("#wb_on", el).checked = v.art_rotate; $("#wb_days", el).value = v.art_rotate_days; $("#wb_count", el).value = v.art_rotate_count; $("#wb_auto", el).checked = v.art_rotate_auto;
+      el.querySelectorAll("[data-wbkind]").forEach(c => c.checked = v.art_rotate_kinds.split(",").includes(c.dataset.wbkind));
+      el.querySelectorAll("[data-wblib]").forEach(c => c.checked = libsOn().includes(c.dataset.wblib));
+    };
+    const st = s => {
+      const box = $("#wb_status", el);
+      if (s.running) { box.innerHTML = `⏳ <b>${s.mode === "restore" ? "Stelle Standardbilder wieder her" : "Wechsle Bilder"}:</b> ${s.done} von ${s.total}${s.current ? ` · ${esc(s.current)}` : ""}`; clearTimeout(timer); timer = setTimeout(poll, 2000); return; }
+      box.innerHTML = (s.last ? `Zuletzt gewechselt: ${fmtDate(s.last)}` : "Noch nie gewechselt") + (s.next ? ` · nächster Wechsel: ${fmtDate(s.next)}` : "") + (s.finished_at ? ` · ${s.changed} Bild${s.changed === 1 ? "" : "er"} beim letzten Lauf` : "");
+    };
+    const poll = async () => { if (!el.isConnected) return; try { d = await api("/artrotate"); st(d.status); } catch (e) { /* next time */ } };
+    const collect = () => ({
+      art_rotate: $("#wb_on", el).checked, art_rotate_days: +$("#wb_days", el).value || 7, art_rotate_count: +$("#wb_count", el).value || 5, art_rotate_auto: $("#wb_auto", el).checked,
+      art_rotate_kinds: [...el.querySelectorAll("[data-wbkind]:checked")].map(c => c.dataset.wbkind).join(","),
+      art_rotate_libs: [...el.querySelectorAll("[data-wblib]:checked")].map(c => c.dataset.wblib).join(","),
+    });
+    const save = async () => {
+      const r = await api("/server/settings", {method: "POST", body: collect()});
+      Object.keys(v).forEach(k => { if (k in r.values) v[k] = r.values[k]; });
+      fill(); tabs(); offset = 0; list();
+    };
+    $("#wb_save", el).onclick = async () => { try { await save(); toast("Gespeichert"); poll(); } catch (e) { toast(e.message); } };
+    // libraries and kinds also filter the list below: take effect at once (saved too, so nothing is lost)
+    el.querySelectorAll("[data-wblib],[data-wbkind]").forEach(c => c.onchange = () => save().catch(e => toast(e.message)));
+    const run = async mode => {
+      if (mode === "restore" && !await uiConfirm("Alle Titel bekommen wieder ihr Standardbild. Die Auswahl je Titel bleibt gespeichert.")) return;
+      try { st(await api(`/artrotate/run?mode=${mode}`, {method: "POST"})); toast(mode === "restore" ? "Standardbilder werden wiederhergestellt" : "Bilder werden gewechselt"); }
+      catch (e) { toast(e.message); }
+    };
+    $("#wb_run", el).onclick = () => run("rotate");
+    $("#wb_restore", el).onclick = () => run("restore");
+    const tabs = () => {
+      const ks = v.art_rotate_kinds.split(",").filter(Boolean);
+      if (!ks.includes(kind)) kind = ks[0] || "poster";
+      $("#wb_kinds", el).innerHTML = ks.map(k => `<button type="button" data-k="${k}" class="${k === kind ? "on" : ""}">${KIND_TXT[k]}</button>`).join("");
+      $("#wb_kinds", el).querySelectorAll("button").forEach(b => b.onclick = () => { kind = b.dataset.k; tabs(); offset = 0; list(); });
+    };
+    let qTimer = 0;
+    $("#wb_q", el).oninput = e => { clearTimeout(qTimer); qTimer = setTimeout(() => { q = e.target.value; offset = 0; list(); }, 300); };
+    $("#wb_only", el).onchange = e => { only = e.target.checked ? "chosen" : ""; offset = 0; list(); };
+    const box = $("#wb_list", el);
+    const list = async () => {
+      if (!libsOn().length) { box.innerHTML = '<p class="muted">Oben mindestens eine Mediathek anhaken.</p>'; return; }
+      if (!v.art_rotate_kinds) { box.innerHTML = '<p class="muted">Oben Poster und/oder Hintergrund anhaken.</p>'; return; }
+      const r = await api(`/artrotate/titles?libs=${libsOn().join(",")}&kind=${kind}&q=${encodeURIComponent(q)}&only=${only}&offset=${offset}&limit=24`);
+      box.innerHTML = (r.titles.map(t => {
+        const pool = (t.pool[kind] || []);
+        return `<details class="wbtitle" data-id="${t.id}"><summary>${t.poster_url ? `<img src="${t.poster_url}" alt="">` : ""}<b>${esc(t.title)}</b>${t.year ? ` <span class="muted">(${t.year})</span>` : ""}
+          <span class="hint wbcount">${pool.length ? `${pool.length} von ${v.art_rotate_count} gewählt` : (v.art_rotate_auto ? "automatisch (TMDB)" : "keine Auswahl")}</span>${(t.manual || []).includes(kind) ? ' <span class="tag" title="Im Bilder-Dialog nur für jetzt gewählt – wechselt nicht">fest</span>' : ""}
+          <span class="wbpool">${pool.slice(0, 8).map(p => `<img src="${esc(img(p, kind))}" alt="" class="${kind}">`).join("")}</span></summary><div class="wbgrid">Lade Bilder …</div></details>`;
+      }).join("") || '<p class="muted">Keine Titel gefunden.</p>')
+        + (r.total > 24 ? `<div class="row wbpages"><button type="button" data-off="${offset - 24}" ${offset ? "" : "disabled"}>‹ Zurück</button><span class="hint">${offset + 1}–${Math.min(offset + 24, r.total)} von ${r.total}</span><button type="button" data-off="${offset + 24}" ${offset + 24 < r.total ? "" : "disabled"}>Weiter ›</button></div>` : "");
+      box.querySelectorAll("[data-off]").forEach(b => b.onclick = () => { offset = Math.max(0, +b.dataset.off); list(); box.scrollIntoView({block: "start"}); });
+      box.querySelectorAll("details.wbtitle").forEach(det => det.ontoggle = () => { if (det.open && !det.dataset.loaded) openTitle(det, r.titles.find(t => t.id === +det.dataset.id)); });
+    };
+    // the pictures of one title are only loaded when it is opened (many titles at once would be far too many pictures)
+    const openTitle = async (det, t) => {
+      det.dataset.loaded = "1";
+      const grid = $(".wbgrid", det);
+      let ch; try { ch = await api(`/items/${t.id}/artwork`); } catch (e) { grid.textContent = e.message; return; }
+      const all = ch[kind === "poster" ? "posters" : "backdrops"] || [];
+      let pool = [...(t.pool[kind] || [])];
+      const draw = () => {
+        grid.innerHTML = all.length ? `<p class="hint">Bis zu ${v.art_rotate_count} anhaken – Laterna wechselt unter ihnen. Wird sofort gespeichert.</p><div class="artgrid ${kind}">${all.map(x => `<label class="wbpick ${pool.includes(x.path) ? "on" : ""}"><input type="checkbox" value="${esc(x.path)}" ${pool.includes(x.path) ? "checked" : ""}><img src="${esc(x.thumb)}" alt="" loading="lazy">${x.src && x.src !== "TMDB" ? `<i class="wbsrc">${esc(x.src)}</i>` : ""}</label>`).join("")}</div>`
+          : '<p class="muted">Für diesen Titel gibt es keine Bilder zur Auswahl.</p>';
+        grid.querySelectorAll("input[type=checkbox]").forEach(c => c.onchange = async () => {
+          const next = c.checked ? [...pool, c.value] : pool.filter(p => p !== c.value);
+          if (next.length > v.art_rotate_count) { c.checked = false; toast(`Höchstens ${v.art_rotate_count} Bilder je Titel`); return; }
+          try { pool = (await api(`/items/${t.id}/artpool`, {method: "POST", body: {kind, paths: next}})).paths; t.pool[kind] = pool; }
+          catch (e) { c.checked = !c.checked; toast(e.message); return; }
+          c.closest(".wbpick").classList.toggle("on", c.checked);
+          $(".wbcount", det).textContent = pool.length ? `${pool.length} von ${v.art_rotate_count} gewählt` : (v.art_rotate_auto ? "automatisch (TMDB)" : "keine Auswahl");
+          $(".wbpool", det).innerHTML = pool.slice(0, 8).map(p => `<img src="${esc(img(p, kind))}" alt="" class="${kind}">`).join("");
+        });
+      };
+      draw();
+    };
+    fill(); tabs(); st(d.status); list();
+  };
+
   SECTIONS.introabspann = async el => {
     el.innerHTML = `<p class="hint">Laterna erkennt bei Serien Intro, Abspann und Rückblick („Bisher bei …“) selbst: Die Folgen einer Staffel haben dieselbe Musik am Anfang und am Ende, Laterna vergleicht sie. Daraus werden „Intro überspringen“, „Abspann überspringen“ und „Nächste Folge“ auf allen Geräten. Die Erkennung läuft nach jedem Scan für neue Folgen; einzelne Serien lassen sich auf ihrer Seite über „Intro/Abspann neu erkennen“ noch einmal prüfen.</p>
       <div id="sgbody"></div>`;
     const body = $("#sgbody", el);
     const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
-    const opened = {now: true, open: true, done: false};
-    let d = null, q = "", timer = 0;
+    const opened = {now: false, open: false, done: false};  // closed until the user opens one (kept while the page refreshes)
+    let d = null, q = "", timer = 0, showPct = 0;
     const table = (list, st, none = "Keine.") => list.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th><th></th></tr>
-        ${list.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ' <span class="ok">· läuft</span>' : ""}</td><td>${s.episodes}</td>
+        ${list.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ` <span class="ok">· läuft ${showPct} %</span>` : ""}</td><td>${s.episodes}</td>
           <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
           <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td><td><button class="sgre" data-id="${s.id}"${s.blocked ? ` disabled title="Die Freigabe „${esc(s.blocked)}“ ist nicht verbunden – zuerst beheben"` : st.running ? ' disabled title="Es läuft gerade eine Erkennung – danach wieder möglich"' : ' title="Alle Folgen dieser Serie noch einmal untersuchen (bisherige Ergebnisse werden ersetzt)"'}>Neu erkennen</button></td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
     const draw = () => {
       const st = d.state || {}, t = d.totals, done = t.episodes - t.open - (t.single || 0);
+      const inShow = st.steps ? Math.min(0.99, (st.step || 0) / st.steps) : 0;  // share of the current show already listened to
+      showPct = Math.round(inShow * 100);
+      const allPct = st.total ? Math.round((st.done + inShow) / st.total * 100) : 0;
       const hit = s => !q || s.title.toLowerCase().includes(q);
       const now = st.running ? d.shows.filter(s => s.title === st.show && hit(s)) : [];
       const open = d.shows.filter(s => s.open && hit(s) && !now.includes(s));
@@ -1314,7 +1517,7 @@
       const sec = (k, label, list, extra = "", none) => `<details class="sgsec" data-k="${k}"${opened[k] || (q && list.length) ? " open" : ""}><summary><b>${label}</b> <span class="hint">${list.length} Serie${list.length === 1 ? "" : "n"}</span>${extra}</summary>${table(list, st, none)}</details>`;
       const openAll = d.shows.filter(s => s.open), openBlocked = openAll.length && openAll.every(s => s.blocked);
       body.innerHTML = `${shareNote(d.shows.filter(s => s.blocked).map(s => s.blocked))}<div class="sgstat">${st.running
-        ? `<p><b>⏳ Erkennung läuft:</b> ${esc(st.show || "")} <span class="hint">· Serie ${Math.min(st.done + 1, st.total || 1)} von ${st.total || 1}</span></p><div class="hbt" style="max-width:420px"><i style="width:${st.total ? Math.round(st.done / st.total * 100) : 0}%"></i></div>`
+        ? `<p><b>⏳ Erkennung läuft:</b> ${esc(st.show || "")} <span class="hint">· ${showPct} % dieser Serie · Serie ${Math.min(st.done + 1, st.total || 1)} von ${st.total || 1}${st.total > 1 ? ` · gesamt ${allPct} %` : ""}</span></p><div class="hbt" style="max-width:420px"><i style="width:${allPct}%"></i></div>`
         : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun"${openBlocked ? ' disabled title="Die offenen Folgen liegen auf einer Freigabe, die nicht verbunden ist"' : ""}>Jetzt erkennen</button></p>`
         : t.episodes ? `<p class="ok">✓ Alle Folgen sind untersucht.</p>` : `<p class="muted">Noch keine Serien in den Mediatheken.</p>`}</div>
       ${t.episodes ? `<p><b>${done}</b> von ${t.episodes} Folgen untersucht (${pct(done, t.episodes)}) · Intro bei <b>${t.intro}</b> · Abspann bei <b>${t.credits}</b> · Rückblick bei <b>${t.recap}</b> <span class="hint">· ${t.shows} Serien</span></p>
@@ -1328,7 +1531,7 @@
       body.querySelectorAll("details.sgsec").forEach(x => x.ontoggle = () => { if (!q) opened[x.dataset.k] = x.open; });
       body.querySelectorAll(".sgre").forEach(x => x.onclick = async () => {
         x.disabled = true; x.textContent = "Startet …";
-        try { await api(`/items/${x.dataset.id}/segments/detect`, {method: "POST"}); } catch (e) { alert(e.message); }
+        try { await api(`/items/${x.dataset.id}/segments/detect`, {method: "POST"}); } catch (e) { await uiAlert(e.message); }
         clearTimeout(timer); timer = setTimeout(load, 1500);
       });
       const b = $("#sgrun", body);
@@ -1388,13 +1591,13 @@
       if (t.dataset.pcf) { filter = t.dataset.pcf; render(); return; }
       if (t.dataset.pcact) {
         const a = t.dataset.pcact;
-        if (a === "redownload" && !confirm(`${t.dataset.arr} löscht diese Datei und sucht sofort einen neuen Download.\n\nBis der Ersatz da ist, ist der Titel nicht abspielbar. Fortfahren?`)) return;
+        if (a === "redownload" && !await uiConfirm(`${t.dataset.arr} löscht diese Datei und sucht sofort einen neuen Download.\n\nBis der Ersatz da ist, ist der Titel nicht abspielbar. Fortfahren?`)) return;
         const label = t.textContent; t.disabled = true; if (a === "recheck") t.textContent = "Prüfe …";
         try { const r = await api(`/playcheck/${t.dataset.id}`, {method: "POST", body: {action: a}}); toast(r.message); }
         catch (err) { toast(err.message); t.disabled = false; t.textContent = label; return; }
         render(); return;
       }
-      if (t.dataset.pccopy) { try { await navigator.clipboard.writeText(t.dataset.pccopy); toast("Pfad kopiert"); } catch (err) { prompt("Pfad:", t.dataset.pccopy); } return; }
+      if (t.dataset.pccopy) { try { await navigator.clipboard.writeText(t.dataset.pccopy); toast("Pfad kopiert"); } catch (err) { await uiPrompt("Pfad:", t.dataset.pccopy); } return; }
       t.disabled = true;
       try {
         if (t.dataset.pcstop) { await api("/playcheck/deep", {method: "DELETE"}); toast("Prüfung wird angehalten"); }
@@ -1422,8 +1625,8 @@
       const ok = e.target.closest("[data-rqok]"), no = e.target.closest("[data-rqno]"), del = e.target.closest("[data-rqdel]");
       try {
         if (ok) { ok.disabled = true; toast((await api(`/requests/${ok.dataset.rqok}/approve`, {method: "POST", body: {}})).message); }
-        else if (no) { const note = prompt("Begründung (optional):", ""); if (note === null) return; await api(`/requests/${no.dataset.rqno}/decline`, {method: "POST", body: {note}}); toast("Abgelehnt"); }
-        else if (del) { if (!confirm("Anfrage entfernen?")) return; await api(`/requests/${del.dataset.rqdel}`, {method: "DELETE"}); }
+        else if (no) { const note = await uiPrompt("Begründung (optional):", ""); if (note === null) return; await api(`/requests/${no.dataset.rqno}/decline`, {method: "POST", body: {note}}); toast("Abgelehnt"); }
+        else if (del) { if (!await uiConfirm("Anfrage entfernen?")) return; await api(`/requests/${del.dataset.rqdel}`, {method: "DELETE"}); }
         else return;
       } catch (err) { toast(err.message); }
       SECTIONS.anfragen(el);
@@ -1502,14 +1705,16 @@
     seerr: "Suche & Anfragen: zeigt, was schon angefragt oder verfügbar ist, und schickt Anfragen an Seerr",
   };
   SECTIONS.agenten = async el => {
-    const st = await api("/settings");
+    const [st, al] = await Promise.all([api("/settings"), api("/admin/alerts").catch(() => ({services: []}))]);
+    const bad = Object.fromEntries((al.services || []).map(p => [p.key, p]));
+    const state = (key, fallback) => bad[key] ? `<span class="warn" title="${esc(bad[key].error)}">⚠ ${bad[key].auth ? "Schlüssel falsch" : "nicht erreichbar"}</span>` : fallback;
     const svcs = st.services || [], types = st.service_types || {};
     el.innerHTML = `<p>Metadaten-Agenten liefern Titel, Beschreibungen, Poster und Bewertungen. Welcher Agent für eine Mediathek gilt, stellst du in der Mediathek unter „Erweitert“ ein.</p>
       <div class="agentlist"><div class="agenthead">Metadaten-Provider</div>
-      <div class="agent"><b>The Movie Database (TMDB)</b><span class="muted">Filme, Serien, Besetzung, Trailer, Altersfreigaben</span>${st.tmdb_active ? "<span class='ok'>aktiv</span>" : "<span class='bad'>kein Key</span>"}</div>
+      <div class="agent"><b>The Movie Database (TMDB)</b><span class="muted">Filme, Serien, Besetzung, Trailer, Altersfreigaben</span>${st.tmdb_active ? state("tmdb", "<span class='ok'>aktiv</span>") : "<span class='bad'>kein Key</span>"}</div>
       <div class="agent"><b>Lokale Medien</b><span class="muted">NFO-Dateien, poster.jpg, fanart.jpg, IDs im Ordnernamen ({tmdb-…}, {tvdb-…}, {imdb-…})</span><span class="tag">Beitragender</span></div>
       <div class="agent"><b>Musik-Tags</b><span class="muted">Interpret, Album, Titel, Cover aus den Audiodateien</span><span class="tag">Bordagent</span></div>
-      ${svcs.map(s => `<div class="agent"><b>${esc(s.name)}</b><span class="muted">${esc(SERVICE_USE[s.type] || "")}</span><span class="ok">aktiv</span></div>`).join("")}
+      ${svcs.map(s => `<div class="agent"><b>${esc(s.name)}</b><span class="muted">${esc(SERVICE_USE[s.type] || "")}</span>${state("svc:" + s.id, '<span class="ok">aktiv</span>')}</div>`).join("")}
       <div class="agent"><b>Ordnerstruktur</b><span class="muted">Fotos und Andere Videos</span><span class="tag">Bordagent</span></div></div>
       <p class="hint">This product uses the TMDB API but is not endorsed or certified by TMDB. Daten und Bilder: <a href="https://www.themoviedb.org" target="_blank" rel="noopener">The Movie Database (TMDB)</a>.</p>`;
     form(el, [
@@ -1555,6 +1760,8 @@
   // ---- Dienste: beliebig viele, auch mehrere vom selben Typ (Teil von „Metadaten & Dienste“, auch im Einrichtungs-Assistenten)
   SECTIONS.dienste = async (el, st) => {
     st = st || await api("/settings");
+    let bad = {};
+    try { bad = Object.fromEntries(((await api("/admin/alerts")).services || []).map(p => [p.key, p])); } catch (e) { /* not admin or offline */ }
     const svcs = st.services || [], types = st.service_types || {};
     const box = document.createElement("div");
     box.innerHTML = `<h2 class="fhead" style="margin-top:1.6em">Dienste</h2>
@@ -1567,7 +1774,7 @@
     const list = $(".svclist", box), edit = $(".svcedit", box);
     const draw = () => {
       list.innerHTML = svcs.length ? `<table class="svctable" style="width:100%;border-collapse:collapse">${svcs.map(s => `<tr data-id="${esc(s.id)}" style="border-bottom:1px solid var(--line,#333)">
-          <td style="padding:.5em .4em"><b>${esc(s.name)}</b><br><span class="muted">${esc(s.label)}</span></td>
+          <td style="padding:.5em .4em"><b>${esc(s.name)}</b>${bad["svc:" + s.id] ? ` <span class="warn" title="${esc(bad["svc:" + s.id].error)}">⚠ ${bad["svc:" + s.id].auth ? "Schlüssel falsch" : "nicht erreichbar"}</span>` : ""}<br><span class="muted">${esc(s.label)}</span></td>
           <td style="padding:.5em .4em;word-break:break-all"><span class="muted">${esc(s.url)}</span></td>
           <td style="padding:.5em .4em;white-space:nowrap;text-align:right"><span class="svcicon" style="font-size:1.3em;margin-right:.5em;cursor:default"></span>
             <button type="button" class="svctest">Testen</button> <button type="button" class="svcedt">Bearbeiten</button> <button type="button" class="svcdel">Entfernen</button></td></tr>`).join("")}</table>`
@@ -1577,8 +1784,9 @@
         tr.querySelector(".svctest").onclick = () => runTest({id: s.id, type: s.type}, icon);
         tr.querySelector(".svcedt").onclick = () => editPopup(s);
         tr.querySelector(".svcdel").onclick = async () => {
-          if (!confirm(`${s.name} entfernen?`)) return;
+          if (!await uiConfirm(`${s.name} entfernen?`)) return;
           await api(`/services/${encodeURIComponent(s.id)}`, {method: "DELETE"});
+          alertsRecheck();
           svcs.splice(svcs.indexOf(s), 1); draw();
         };
       });
@@ -1599,10 +1807,10 @@
         <h3 class="fhead" style="margin-top:0">${isNew ? "Dienst hinzufügen" : "Dienst bearbeiten"}</h3>
         <div style="display:flex;flex-wrap:wrap;gap:.5em 1em;align-items:flex-end">
           <div class="frow" style="flex:0 1 10em;margin:0"><label for="sv_type">Typ</label><select id="sv_type">${Object.entries(types).map(([k, t]) => `<option value="${k}" ${k === s.type ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
-          <div class="frow" style="flex:1 1 10em;margin:0"><label for="sv_name">Name</label><input id="sv_name" value="${esc(s.name || "")}" placeholder="z. B. Sonarr Anime"></div>
-          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_url">Adresse</label><input id="sv_url" value="${esc(s.url || "")}" placeholder=""></div>
-          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_web">Adresse im Browser <span class="muted">(optional)</span></label><input id="sv_web" value="${esc(s.web_url || "")}" placeholder="nur wenn anders als die Adresse, z. B. https://sonarr.example.org"></div>
-          <div class="frow" style="flex:2 1 14em;margin:0"><label for="sv_key">API-Key</label><input id="sv_key" class="secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="${s.key_set ? "gespeichert – leer lassen = unverändert" : "aus dem Dienst: Settings › General › API Key"}"></div>
+          <div class="frow" style="flex:1 1 10em;margin:0"><label for="sv_name">Name</label><input id="sv_name" name="laterna-svc-name" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" value="${esc(s.name || "")}" placeholder="z. B. Sonarr Anime"></div>
+          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_url">Adresse</label><input id="sv_url" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" value="${esc(s.url || "")}" placeholder=""></div>
+          <div class="frow" style="flex:2 1 16em;margin:0"><label for="sv_web">Adresse im Browser <span class="muted">(optional)</span></label><input id="sv_web" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" value="${esc(s.web_url || "")}" placeholder="nur wenn anders als die Adresse, z. B. https://sonarr.example.org"></div>
+          <div class="frow" style="flex:2 1 14em;margin:0"><label for="sv_key">API-Key</label><input id="sv_key" name="laterna-svc-key" class="secret" autocomplete="new-password" data-lpignore="true" data-1p-ignore data-form-type="other" spellcheck="false" placeholder="${s.key_set ? "gespeichert – leer lassen = unverändert" : "aus dem Dienst: Settings › General › API Key"}"></div>
         </div>
         <p class="hint sv_use" style="margin:.5em 0"></p>
         <p style="display:flex;gap:.5em;align-items:center;margin:.4em 0 0"><button type="button" class="primary sv_save">Speichern</button><button type="button" class="sv_test">Verbindung testen</button><button type="button" class="sv_cancel">Abbrechen</button>
@@ -1617,6 +1825,7 @@
         const msg = $(".sv_msg", host);
         try {
           const saved = await api("/services", {method: "POST", body: body()});
+          alertsRecheck();
           const row = {...saved, key_set: true, label: (types[saved.type] || {}).label || saved.type};
           const i = svcs.findIndex(x => x.id === saved.id);
           if (i >= 0) svcs[i] = row; else svcs.push(row);
@@ -1883,9 +2092,9 @@
     const newFolder = async () => {
       const p = st.panes[st.active];
       if (!p.data) return;
-      const name = prompt(`Neuer Ordner in ${p.data.path}:`);
+      const name = await uiPrompt(`Neuer Ordner in ${p.data.path}:`);
       if (!name) return;
-      try { await api("/move/mkdir", {method: "POST", body: {path: p.data.path, name}}); open(st.active, p.data.path); } catch (e) { alert(e.message); }
+      try { await api("/move/mkdir", {method: "POST", body: {path: p.data.path, name}}); open(st.active, p.data.path); } catch (e) { await uiAlert(e.message); }
     };
 
     const foot = () => {
@@ -1980,7 +2189,7 @@
       const finish = v => { if (done) return; done = true; clearInterval(tick); clearTimeout(poll); clearTimeout(later); if (w) w.remove(); resolve(v); };
       const later = setTimeout(open, 350);  // a quick check (answers known from before) needs no window
       api("/move/check", {method: "POST", body: {paths, target, arr: st.arr, check_id: cid}, signal: ctl.signal})
-        .then(finish, e => { if (!done) { finish(null); if (e.name !== "AbortError") alert(e.message); } });
+        .then(finish, async e => { if (!done) { finish(null); if (e.name !== "AbortError") await uiAlert(e.message); } });
     });
 
     // ---- the result: a window of its own - what happens, what is skipped, and the button that starts it
@@ -2017,7 +2226,7 @@
             <div class="mvbar mvbusy"><i></i></div></div>`, "mvprogmodal");
           progM.onclick = null; escOnlyTop(progM);
           try { await api("/move/start", {method: "POST", body: {paths, target, arr: st.arr}}); progress(); }
-          catch (e) { progM.remove(); alert(e.message); st.check = null; foot(); }
+          catch (e) { progM.remove(); await uiAlert(e.message); st.check = null; foot(); }
         };
       }
     };
@@ -2073,8 +2282,8 @@
       if (id) { try { cur = ((await api("/services")).services || []).find(x => x.id === id) || null; } catch (e) { /* new entry then */ } }
       const label = TYPE_LABEL[type] || type;
       const port = TYPE_PORT[type] || 8989;
-      el.innerHTML = `<div class="mvsvc"><div class="frow"><label>Adresse von ${esc(label)}</label><input class="sv_url" value="${esc(url || (cur ? cur.url : ""))}" placeholder="z. B. http://192.168.1.10:${port}" spellcheck="false"></div>
-        <div class="frow"><label>API-Key</label><input class="sv_key secret" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="${cur && cur.key_set ? "gespeichert – leer lassen = unverändert" : `aus ${esc(label)}: Settings › General › API Key`}"></div>
+      el.innerHTML = `<div class="mvsvc"><div class="frow"><label>Adresse von ${esc(label)}</label><input class="sv_url" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" value="${esc(url || (cur ? cur.url : ""))}" placeholder="z. B. http://192.168.1.10:${port}" spellcheck="false"></div>
+        <div class="frow"><label>API-Key</label><input class="sv_key secret" name="laterna-svc-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore data-form-type="other" spellcheck="false" placeholder="${cur && cur.key_set ? "gespeichert – leer lassen = unverändert" : `aus ${esc(label)}: Settings › General › API Key`}"></div>
         <div class="row"><button class="primary sv_save">Speichern &amp; erneut prüfen</button><button class="sv_test">Verbindung testen</button><button class="sv_cancel">Abbrechen</button><span class="hint sv_msg"></span></div>
         <p class="hint">Wird unter Einstellungen › Metadaten &amp; Dienste › Dienste gespeichert und ist dort sichtbar.</p></div>`;
       const msg = $(".sv_msg", el);
@@ -2089,6 +2298,7 @@
       $(".sv_save", el).onclick = async () => {
         try { await api("/services", {method: "POST", body: data()}); }
         catch (e) { msg.className = "sv_msg bad"; msg.textContent = e.message; return; }
+        alertsRecheck();
         if (dlg) dlg.remove();
         recheck();
       };
@@ -2180,11 +2390,11 @@
         <label style="color:inherit"><input type="checkbox" id="ro" checked style="min-width:0;width:auto"> nur lesen</label></div><div class="row"><button class="primary" id="ok">Einbinden</button><button id="x">Abbrechen</button></div>`);
       $("#x", m).onclick = () => m.remove();
       $("#ok", m).onclick = async () => { try { const r = await api("/shares", {method: "POST", body: {name: $("#n", m).value, type: $("#t", m).value, host: $("#h", m).value, share: $("#s", m).value, username: $("#u", m).value || null, password: $("#p", m).value || null, read_only: $("#ro", m).checked}});
-        if (r.error) alert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error); m.remove(); SECTIONS.netzwerk(el); } catch (e) { alert(e.message); } };
+        if (r.error) await uiAlert("Gespeichert, aber Einbinden fehlgeschlagen:\n" + r.error); m.remove(); SECTIONS.netzwerk(el); } catch (e) { await uiAlert(e.message); } };
     };
-    el.querySelectorAll("[data-mount]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/shares/${b.dataset.mount}/mount`, {method: "POST"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); });
-    el.querySelectorAll("[data-unmount]").forEach(b => b.onclick = async () => { try { await api(`/shares/${b.dataset.unmount}/unmount`, {method: "POST"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); });
-    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Freigabe trennen und entfernen?")) { try { await api(`/shares/${b.dataset.del}`, {method: "DELETE"}); } catch (e) { alert(e.message); } SECTIONS.netzwerk(el); } });
+    el.querySelectorAll("[data-mount]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/shares/${b.dataset.mount}/mount`, {method: "POST"}); } catch (e) { await uiAlert(e.message); } SECTIONS.netzwerk(el); });
+    el.querySelectorAll("[data-unmount]").forEach(b => b.onclick = async () => { try { await api(`/shares/${b.dataset.unmount}/unmount`, {method: "POST"}); } catch (e) { await uiAlert(e.message); } SECTIONS.netzwerk(el); });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await uiConfirm("Freigabe trennen und entfernen?")) { try { await api(`/shares/${b.dataset.del}`, {method: "DELETE"}); } catch (e) { await uiAlert(e.message); } SECTIONS.netzwerk(el); } });
     el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => shareDialog(sh.shares.find(x => x.id === +b.dataset.edit), () => SECTIONS.netzwerk(el)));
     el.querySelectorAll("[data-assign]").forEach(b => b.onclick = () => assignDialog(b.dataset.assign, {onSaved: () => SECTIONS.netzwerk(el)}));
   };
@@ -2251,7 +2461,7 @@
         <li><b>Linux:</b> ausführbar machen (<code>chmod +x Laterna-*.AppImage</code>) und starten. Manche Distributionen brauchen <code>libfuse2</code>.</li></ul>
       <p>Beim ersten Start einmal die Adresse <code>${esc(base)}</code> eingeben.</p></div>
       <p class="hint">Version ${esc(d.version)} · Server wechseln: Menü <i>Laterna</i> › <i>Server wechseln</i> (Windows/Linux: Menü mit der Alt-Taste einblenden) oder Strg+Umschalt+S, am Mac im Menü <i>Server</i>.</p>`;
-    el.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, el).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { prompt("Befehl:", t); } });
+    el.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, el).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { await uiPrompt("Befehl:", t); } });
     el.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => { location.href = b.dataset.dl; });
   };
 
@@ -2378,11 +2588,11 @@
         <li><b>Installation abgelehnt (118):</b> Eine Version mit anderem Zertifikat ist schon installiert: am Fernseher unter Apps löschen. Oder der Fernseher ist zu alt für die App.</li>
         <li><b>Zertifikat erst später gültig:</b> Samsung stellt Zertifikate manchmal mit Startzeit in der Zukunft aus. Ein paar Minuten warten.</li>
         <li><b>Helfer startet nicht:</b> Unter Windows im Startmenü „PowerShell“ öffnen und den Befehl dort einfügen. Alternativ unten „Ohne Helfer“ verwenden.</li></ul></details>`;
-    const ta = $("#tvauto", el); if (ta) ta.onchange = async () => { try { await api("/tizen/settings", {method: "POST", body: {auto_update: ta.checked}}); toast(ta.checked ? "Automatische Updates an" : "Automatische Updates aus"); } catch (e) { alert(e.message); } };
+    const ta = $("#tvauto", el); if (ta) ta.onchange = async () => { try { await api("/tizen/settings", {method: "POST", body: {auto_update: ta.checked}}); toast(ta.checked ? "Automatische Updates an" : "Automatische Updates aus"); } catch (e) { await uiAlert(e.message); } };
     el.querySelectorAll("[data-label]").forEach(b => b.onclick = async () => {
-      const v = prompt("Name für diesen Fernseher (z. B. Wohnzimmer, Kinderzimmer Anna). Leer = Modellname.", b.dataset.cur);
+      const v = await uiPrompt("Name für diesen Fernseher (z. B. Wohnzimmer, Kinderzimmer Anna). Leer = Modellname.", b.dataset.cur);
       if (v === null) return;
-      try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.label)}`, {method: "PATCH", body: {label: v}}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); }
+      try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.label)}`, {method: "PATCH", body: {label: v}}); SECTIONS.samsungtv(el); } catch (e) { await uiAlert(e.message); }
     });
     const showHelper = async () => {
       const box = $("#tvremotebox", el); if (!box) return;
@@ -2391,7 +2601,7 @@
         <div class="copyrow"><code id="rcwin">${esc(R.windows)}</code><button data-copy="rcwin">Kopieren</button></div>
         <p><b>macOS / Linux:</b> Terminal öffnen, einfügen und Enter:</p><div class="copyrow"><code id="rcunix">${esc(R.unix)}</code><button data-copy="rcunix">Kopieren</button></div>
         <p class="hint">Der Befehl gilt eine Stunde. Diese Seite aktualisiert sich, sobald der Fernseher eingerichtet ist.</p></div>`;
-      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, box).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { prompt("Befehl:", t); } });
+      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const t = $("#" + b.dataset.copy, box).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { await uiPrompt("Befehl:", t); } });
       const sig = JSON.stringify(st.tvs.map(t => [t.duid, (t.apps || {}).laterna]));
       timers.push(setInterval(async () => { try { const n = await api("/tizen/status"); if (JSON.stringify(n.tvs.map(t => [t.duid, (t.apps || {}).laterna])) !== sig) { toast("Fernseher aktualisiert"); SECTIONS.samsungtv(el); } } catch {} }, 5000));
     };
@@ -2399,8 +2609,8 @@
     el.querySelectorAll("[data-helper]").forEach(b => b.onclick = () => { const h = $("#tvhelper", el); if (h) { h.scrollIntoView({behavior: "smooth", block: "start"}); showHelper(); } });
     const bindTable = () => {
       el.querySelectorAll("[data-inst]").forEach(b => b.onclick = () => install(b.dataset.inst, b.dataset.app));
-      el.querySelectorAll("[data-uninst]").forEach(b => b.onclick = async () => { if (!confirm(`${st.apps[b.dataset.app].name} vom Fernseher entfernen?`)) return; try { await api("/tizen/uninstall", {method: "POST", body: {ip: b.dataset.uninst, app: b.dataset.app}}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); } });
-      el.querySelectorAll("[data-rmtv]").forEach(b => b.onclick = async () => { if (!confirm("Fernseher aus Laterna entfernen? (Die App auf dem Fernseher bleibt.)")) return; try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.rmtv)}`, {method: "DELETE"}); SECTIONS.samsungtv(el); } catch (e) { alert(e.message); } });
+      el.querySelectorAll("[data-uninst]").forEach(b => b.onclick = async () => { if (!await uiConfirm(`${st.apps[b.dataset.app].name} vom Fernseher entfernen?`)) return; try { await api("/tizen/uninstall", {method: "POST", body: {ip: b.dataset.uninst, app: b.dataset.app}}); SECTIONS.samsungtv(el); } catch (e) { await uiAlert(e.message); } });
+      el.querySelectorAll("[data-rmtv]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Fernseher aus Laterna entfernen? (Die App auf dem Fernseher bleibt.)")) return; try { await api(`/tizen/tvs/${encodeURIComponent(b.dataset.rmtv)}`, {method: "DELETE"}); SECTIONS.samsungtv(el); } catch (e) { await uiAlert(e.message); } });
     };
     bindTable();
     const addTv = async ip => { const box = $("#tvfound", el); box.innerHTML = `<p class="hint">Verbinde mit ${esc(ip)}…</p>`;
@@ -2429,8 +2639,8 @@
           <li><a href="${esc(L.login_url)}" target="_blank" style="color:var(--accent)">Samsung-Anmeldung öffnen</a> und anmelden. Am Ende meldet der Browser einen Verbindungsfehler zu localhost:4794, das ist richtig.</li>
           <li>In der Netzwerkliste den Eintrag <b>callback</b> anklicken, unter <b>Payload</b> bzw. „Anfrage“ die Ansicht „Quelle“ wählen und den Text (beginnt mit <code>state=</code>) kopieren.</li>
           <li>Hier einfügen: <textarea id="tvpayload" rows="3" style="width:100%"></textarea><button id="tvmanual">Übernehmen</button></li></ol></details></div>`;
-      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText($("#" + b.dataset.copy, box).textContent); toast("Kopiert"); } catch { prompt("Befehl:", $("#" + b.dataset.copy, box).textContent); } });
-      $("#tvmanual", box).onclick = async () => { try { await api("/tizen/login/manual", {method: "POST", body: {ticket: L.ticket, payload: $("#tvpayload", box).value}}); } catch (e) { alert(e.message); } };
+      box.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText($("#" + b.dataset.copy, box).textContent); toast("Kopiert"); } catch { await uiPrompt("Befehl:", $("#" + b.dataset.copy, box).textContent); } });
+      $("#tvmanual", box).onclick = async () => { try { await api("/tizen/login/manual", {method: "POST", body: {ticket: L.ticket, payload: $("#tvpayload", box).value}}); } catch (e) { await uiAlert(e.message); } };
       const poll = setInterval(async () => {
         try {
           const s = await api(`/tizen/login/${L.ticket}`);
@@ -2478,7 +2688,7 @@
         const r = await api("/system/detect-hardware", {method: "POST"});
         await SECTIONS.transcoder(el);
         toast(r.selected === "software" ? "Erkennung abgeschlossen: kein nutzbarer Grafikchip, Laterna transcodiert auf der CPU" : `Erkennung abgeschlossen: ${r.selected}`);
-      } catch (err) { b.disabled = false; b.textContent = "Hardware neu erkennen"; alert(err.message); }
+      } catch (err) { b.disabled = false; b.textContent = "Hardware neu erkennen"; await uiAlert(err.message); }
     };
   };
 
@@ -2506,10 +2716,50 @@
       {k: "maint_auto_optimize", type: "check", label: "Automatisch optimieren", hint: "Wie bei den großen Streaming-Diensten: Dateien, die ein Gerät nicht direkt abspielen kann, bekommen nachts eine optimierte Version (TV 1080p). Pro Mediathek abschaltbar (Mediathek › Erweitert)."},
       {k: "maint_refresh_meta", type: "check", label: "Erneuere Metadaten der Mediatheken regelmäßig", hint: "Titel ohne TMDB-Treffer alle drei Tage erneut suchen."},
       {k: "optimize_dir", label: "Ordner für optimierte Versionen", browse: true, browseTitle: "Ordner für optimierte Versionen wählen", hint: "Pfad im Container. Standard ist der Konfigurationsordner auf der Systemplatte; besser eine Freigabe auf der NAS – über „Durchsuchen…“ auswählen oder im Netzwerk neu einbinden."},
-      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", browse: true, browseTitle: "Ordner für Offline-Kopien wählen", check: "/offline/check-dir", slowSave: "der neue Ordner für Offline-Kopien wird geprüft, auf einer NAS dauert das einige Sekunden.", ph: "leer = wie die optimierten Versionen", hint: "Über „Durchsuchen…“ einen Ordner auf dem Server oder auf einer NAS auswählen – eine NAS lässt sich dort auch neu einbinden (wie beim Anlegen einer Mediathek). Leer = gleicher Ordner wie die optimierten Versionen. Nicht innerhalb eines Mediathek-Ordners. Vorhandene Offline-Kopien lassen sich danach unter Offline &amp; Downloads in den neuen Ordner verschieben."},
+      {k: "offline_dir", label: "Ordner für Offline-Kopien (Handy/Tablet)", browse: true, browseTitle: "Ordner für Offline-Kopien wählen", check: "/offline/check-dir", slowSave: "der neue Ordner für Offline-Kopien wird geprüft, auf einer NAS dauert das einige Sekunden.", ph: "leer = wie die optimierten Versionen", hint: "Über „Durchsuchen…“ einen Ordner auf dem Server oder auf einer NAS auswählen – eine NAS lässt sich dort auch neu einbinden (wie beim Anlegen einer Mediathek). Leer = gleicher Ordner wie die optimierten Versionen. Nicht innerhalb eines Mediathek-Ordners. Nach einer Änderung bietet Laterna an, die vorhandenen Dateien in den neuen Ordner zu verschieben."},
       {k: "optimize_min_free_gb", type: "number", label: "Mindestens freier Speicher (GB)", hint: "Konvertierungen pausieren, sobald auf dem Ziel-Laufwerk weniger frei ist – auch laufende werden abgebrochen."},
       {k: "offline_min_free_gb", type: "number", label: "Mindestens freier Speicher für Offline-Kopien (GB)", hint: "Nur mit eigenem Ordner für Offline-Kopien. 0 = gleicher Wert wie oben. Ist dieser Ordner voll, warten nur die Offline-Kopien, die übrigen Optimierungen laufen weiter (und umgekehrt)."},
-    ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, v => saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end}));
+    ], {...s.values, maint_start: String(s.values.maint_start), maint_end: String(s.values.maint_end)}, async v => {
+      const r = await saveServer({...v, maint_start: +v.maint_start, maint_end: +v.maint_end});
+      const dirsChanged = ["optimize_dir", "offline_dir"].some(k => k in v && (v[k] || "") !== (s.values[k] || ""));
+      ["optimize_dir", "offline_dir"].forEach(k => { if (k in v) s.values[k] = v[k]; });
+      if (dirsChanged) setTimeout(() => fileMove(true), 300);  // the old files: take them along?
+      return r;
+    });
+    // files made before a folder change stay in the old folder: offer to move them (copy, then delete the old file)
+    const mvBox = document.createElement("div");
+    mvBox.className = "filemove";
+    const mvAfter = el.querySelector("#f_offline_dir")?.closest(".frow");  // right below the two folders
+    if (mvAfter) mvAfter.after(mvBox); else el.appendChild(mvBox);
+    const GROUP_TXT = {optimized: ["optimierte Version", "optimierte Versionen"], offline: ["Offline-Kopie", "Offline-Kopien"]};
+    let mvTimer = 0;
+    const fileMove = async ask => {
+      clearTimeout(mvTimer);
+      let st; try { st = await api("/files/move"); } catch (e) { return; }
+      if (!mvBox.isConnected) return;
+      const groups = Object.keys(GROUP_TXT).filter(g => st[g] && st[g].elsewhere);
+      if (st.running) {
+        mvBox.innerHTML = `<p class="hint">⏳ <b>Verschiebe in den neuen Ordner:</b> ${st.done} von ${st.total}${st.current ? ` · ${esc(st.current)}` : ""}${st.failed ? ` · <span class="bad">${st.failed} fehlgeschlagen</span>` : ""}</p>`;
+        mvTimer = setTimeout(() => fileMove(false), 2000);
+        return;
+      }
+      mvBox.innerHTML = (st.error && st.finished_at ? `<p class="hint bad">${esc(st.error)}</p>` : "") + groups.map(g => {
+        const n = st[g].elsewhere, t = GROUP_TXT[g];
+        return `<p class="hint sharenote">${n} ${n === 1 ? t[0] + " liegt" : t[1] + " liegen"} noch im alten Ordner (${fmtBytes(st[g].elsewhere_size)}). <button type="button" data-mvgroup="${g}">In <code>${esc(st[g].target)}</code> verschieben</button></p>`;
+      }).join("");
+      mvBox.querySelectorAll("[data-mvgroup]").forEach(b => b.onclick = () => startMove(b.dataset.mvgroup, st));
+      if (ask && groups.length) {
+        const all = groups.map(g => `${st[g].elsewhere} ${st[g].elsewhere === 1 ? GROUP_TXT[g][0] : GROUP_TXT[g][1]}`).join(" und ");
+        const size = groups.reduce((n, g) => n + (st[g].elsewhere_size || 0), 0);
+        if (await uiConfirm(`Im alten Ordner liegen noch ${all} (${fmtBytes(size)}).\n\nJetzt in den neuen Ordner verschieben? Laterna kopiert sie im Hintergrund, eine Datei nach der anderen, und löscht jede erst danach am alten Ort. Abspielen und Downloads laufen weiter.\n\n„Abbrechen“ = später – der Knopf dafür bleibt hier stehen.`)) startMove(groups.length > 1 ? "" : groups[0], st);
+      }
+    };
+    const startMove = async (group, st) => {
+      try { await api("/files/move", {method: "POST", body: {group}}); toast("Dateien werden in den neuen Ordner verschoben"); }
+      catch (e) { toast(e.message); }
+      fileMove(false);
+    };
+    fileMove(false);
     el.insertAdjacentHTML("beforeend", `<hr><h3 class="fhead">Letzte Ausführung</h3><table>${Object.entries(m.tasks).map(([k, l]) => `<tr><td>${esc(l)}</td><td>${m.last[k] ? fmtDate(m.last[k]) : "<span class='muted'>noch nie</span>"}</td></tr>`).join("")}</table>
       <p><button id="runnow" ${m.running ? "disabled" : ""}>${m.running ? "Wartung läuft…" : "Wartung jetzt ausführen"}</button></p>
       <p class="hint">Sicherungen (was, wohin, wie oft, mit Passwort) stellst du unter <a href="#sicherung" style="color:var(--accent)">System › Sicherung</a> ein.</p>`);
@@ -2704,7 +2954,7 @@
     el.addEventListener("click", async e => {
       const r = e.target.closest("[data-bkrestore]"), x = e.target.closest("[data-bkdel]");
       if (r) { await loadRestore(); LaternaRestore.fromTarget(r.dataset.bkrestore); }
-      if (x) { if (!confirm(`${x.dataset.bkdel} im Ziel löschen?`)) return; try { await api("/backup/file/" + encodeURIComponent(x.dataset.bkdel), {method: "DELETE"}); list(); } catch (err) { toast(err.message); } }
+      if (x) { if (!await uiConfirm(`${x.dataset.bkdel} im Ziel löschen?`)) return; try { await api("/backup/file/" + encodeURIComponent(x.dataset.bkdel), {method: "DELETE"}); list(); } catch (err) { toast(err.message); } }
     });
     status(); list();
   };
@@ -2731,7 +2981,7 @@
       {k: "mail_hostname", label: "HELO-Hostname (Direktversand)", advanced: true}, {k: "dkim_selector", label: "DKIM-Selector (Direktversand)", advanced: true},
     ], {...st, mail_mode: st.mail_mode || "smtp", smtp_security: st.smtp_security || "starttls"}, saveSettings);
     el.insertAdjacentHTML("beforeend", `<hr><div class="row"><input id="tm" placeholder="Testmail an…" style="min-width:240px"><button id="tsend">Testmail senden</button><button id="mcheck">Direktversand prüfen</button></div><div id="mres"></div>`);
-    $("#tsend", el).onclick = async () => { try { const r = await api("/settings/test-mail", {method: "POST", body: {to: $("#tm", el).value}}); toast("Gesendet über " + r.via); } catch (e) { alert(e.message); } };
+    $("#tsend", el).onclick = async () => { try { const r = await api("/settings/test-mail", {method: "POST", body: {to: $("#tm", el).value}}); toast("Gesendet über " + r.via); } catch (e) { await uiAlert(e.message); } };
     $("#mcheck", el).onclick = async () => { const r = await api("/settings/mail-check"); $("#mres", el).innerHTML = `<p class="${r.problems.length ? "bad" : "ok"}">${r.problems.length ? r.problems.map(esc).join("<br>") : "Keine Probleme gefunden."}</p>`; };
   };
 
@@ -2755,7 +3005,7 @@
         <td class="hint">${esc(w.last_status || "–")}</td><td><button data-test="${w.id}">Test</button> <button class="danger" data-del="${w.id}">✕</button></td></tr>`).join("") || "<tr><td colspan='4' class='hint'>Noch keine Webhooks.</td></tr>"}</table>
       <h3 class="fhead">Webhook hinzufügen</h3><input id="wurl" placeholder="https://…" style="width:100%"><div class="evchecks">${Object.entries(d.events).filter(([k]) => k !== "test").map(([k, l]) => `<label><input type="checkbox" value="${k}"> ${esc(l)}</label>`).join("")}</div>
       <p class="hint">Ohne Auswahl werden alle Ereignisse gesendet.</p><p><button class="primary" id="wadd">Hinzufügen</button></p>`;
-    $("#wadd", el).onclick = async () => { try { await api("/webhooks", {method: "POST", body: {url: $("#wurl", el).value, events: [...el.querySelectorAll(".evchecks input:checked")].map(c => c.value)}}); SECTIONS.webhooks(el); } catch (e) { alert(e.message); } };
+    $("#wadd", el).onclick = async () => { try { await api("/webhooks", {method: "POST", body: {url: $("#wurl", el).value, events: [...el.querySelectorAll(".evchecks input:checked")].map(c => c.value)}}); SECTIONS.webhooks(el); } catch (e) { await uiAlert(e.message); } };
     el.querySelectorAll("[data-test]").forEach(b => b.onclick = async () => { const r = await api(`/webhooks/${b.dataset.test}/test`, {method: "POST"}); toast("Antwort: " + (r.status || "?")); SECTIONS.webhooks(el); });
     el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api(`/webhooks/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.webhooks(el); });
   };
@@ -2780,14 +3030,14 @@
         const ids = libs.map(l => l.id), i = ids.indexOf(id), j = i + d;
         if (i < 0 || j < 0 || j >= ids.length) return;
         [ids[i], ids[j]] = [ids[j], ids[i]];
-        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); render(); } catch (e) { alert(e.message); }
+        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); render(); } catch (e) { await uiAlert(e.message); }
       };
       // drag & drop (mouse): the line follows the pointer, the new order is saved on drop
       const list = $(".liblist", el); let dragged = null;
       const saveDom = async () => {
         const ids = [...list.querySelectorAll(".libline")].map(x => +x.dataset.lib);
         if (ids.join() === libs.map(l => l.id).join()) return;
-        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); toast("Reihenfolge gespeichert"); } catch (e) { alert(e.message); }
+        try { await api("/libraries/order", {method: "PUT", body: {ids}}); if (typeof loadNav === "function") loadNav(); toast("Reihenfolge gespeichert"); } catch (e) { await uiAlert(e.message); }
         render();
       };
       list.querySelectorAll(".libline").forEach(line => {
@@ -2811,7 +3061,7 @@
       el.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, 1));
       el.querySelectorAll("[data-scan]").forEach(b => b.onclick = async () => { await api(`/libraries/${b.dataset.scan}/scan`, {method: "POST"}); setTimeout(render, 500); });
       el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => libraryDialog(libs.find(l => l.id === +b.dataset.edit), {onSaved: render}));
-      el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Mediathek und alle Einträge löschen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
+      el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await uiConfirm("Mediathek und alle Einträge löschen? Die Dateien bleiben erhalten.")) { await api(`/libraries/${b.dataset.del}`, {method: "DELETE"}); render(); } });
     };
     await render();
     timers.push(setInterval(async () => { try { const s = await api("/scan/status"); if (s.running || el.querySelector(".spin")) render(); } catch {} }, 4000));
@@ -3026,59 +3276,59 @@
       await saveServer({blocked_names: blocked.join(", ")});
       renderBlocked();
       const aff = changed ? await api("/users/affected-names") : [];
-      if (aff.length) alert(`Gespeichert.\n\nBetroffene vorhandene Namen: ${aff.map(a => a.name).join(", ")}\nSie müssen beim nächsten Öffnen von Laterna einen neuen Namen wählen, vorher geht es für sie nicht weiter.`);
+      if (aff.length) await uiAlert(`Gespeichert.\n\nBetroffene vorhandene Namen: ${aff.map(a => a.name).join(", ")}\nSie müssen beim nächsten Öffnen von Laterna einen neuen Namen wählen, vorher geht es für sie nicht weiter.`);
       else toast("Namensfilter gespeichert");
     };
     const renderBlocked = () => {
       $("#bnlist", el).innerHTML = blocked.map((b, i) => `<span class="sgch">${esc(b)} <button class="xchip" data-bn="${i}" title="Entfernen">✕</button></span>`).join("") || `<span class="muted">Noch keine eigenen Begriffe.</span>`;
-      el.querySelectorAll("[data-bn]").forEach(x => x.onclick = async () => { blocked.splice(+x.dataset.bn, 1); try { await saveBlocked(false); } catch (e) { alert(e.message); } });
+      el.querySelectorAll("[data-bn]").forEach(x => x.onclick = async () => { blocked.splice(+x.dataset.bn, 1); try { await saveBlocked(false); } catch (e) { await uiAlert(e.message); } });
     };
     renderBlocked();
     const addBlocked = async () => {
       const v = $("#bnames", el).value.trim(); if (!v) return;
       if (!blocked.some(b => b.toLowerCase() === v.toLowerCase())) blocked.push(v);
       $("#bnames", el).value = "";
-      try { await saveBlocked(true); } catch (e) { alert(e.message); }
+      try { await saveBlocked(true); } catch (e) { await uiAlert(e.message); }
     };
     $("#bnsave", el).onclick = addBlocked;
     $("#bnames", el).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } };
     el.querySelectorAll("[data-setav]").forEach(b => b.onclick = () => { const u = byId[+b.dataset.setav];
       avatarPicker({id: u.id, display_name: u.display_name, avatar_url: u.avatar_url}, u.id === LATERNA.user.id, () => SECTIONS.benutzer(el)); });
     el.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
-      const cur = $(`[data-name="${b.dataset.rename}"]`, el).textContent, name = prompt("Neuer Name:", cur);
+      const cur = $(`[data-name="${b.dataset.rename}"]`, el).textContent, name = await uiPrompt("Neuer Name:", cur);
       if (name === null || name.trim() === cur) return;
-      try { await api(`/users/${b.dataset.rename}`, {method: "PUT", body: {username: name}}); SECTIONS.benutzer(el); } catch (e) { alert(e.message); }
+      try { await api(`/users/${b.dataset.rename}`, {method: "PUT", body: {username: name}}); SECTIONS.benutzer(el); } catch (e) { await uiAlert(e.message); }
     });
     $("#adduser", el).onclick = async () => {
       try { const r = await api("/users", {method: "POST", body: {username: $("#nu", el).value, email: $("#nm", el).value || null, password: $("#np", el).value || null, is_admin: $("#na", el).checked, send_mail: $("#ns", el).checked}});
-        alert(r.mailed ? "Benutzer angelegt, Zugangsdaten wurden per Mail gesendet." : `Benutzer angelegt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`); SECTIONS.benutzer(el); }
-      catch (e) { alert(e.message); }
+        await uiAlert(r.mailed ? "Benutzer angelegt, Zugangsdaten wurden per Mail gesendet." : `Benutzer angelegt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`); SECTIONS.benutzer(el); }
+      catch (e) { await uiAlert(e.message); }
     };
-    el.querySelectorAll("[data-mail]").forEach(i => i.onchange = async () => { try { await api(`/users/${i.dataset.mail}`, {method: "PUT", body: {email: i.value}}); i.style.borderColor = "#5ec269"; } catch (e) { alert(e.message); } });
-    el.querySelectorAll("[data-admin]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.admin}`, {method: "PUT", body: {is_admin: c.checked}}); } catch (e) { alert(e.message); c.checked = !c.checked; } });
+    el.querySelectorAll("[data-mail]").forEach(i => i.onchange = async () => { try { await api(`/users/${i.dataset.mail}`, {method: "PUT", body: {email: i.value}}); i.style.borderColor = "#5ec269"; } catch (e) { await uiAlert(e.message); } });
+    el.querySelectorAll("[data-admin]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.admin}`, {method: "PUT", body: {is_admin: c.checked}}); } catch (e) { await uiAlert(e.message); c.checked = !c.checked; } });
     el.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accessDialog(+b.dataset.acc, () => SECTIONS.benutzer(el)));
     el.querySelectorAll("[data-owner]").forEach(c => c.onchange = async () => {
       const u = byId[+c.dataset.owner], n = u.display_name;
-      if (!confirm(c.checked ? `${n} zusätzlich zum Hauptadmin machen? ${n} wird Admin von Laterna Home und bekommt volle Rechte am Server.` : `${n} die Rolle Hauptadmin entziehen? ${n} bleibt Admin.`)) { c.checked = !c.checked; return; }
-      try { await api(c.checked ? "/owner" : `/owner/${u.id}`, c.checked ? {method: "POST", body: {user_id: u.id}} : {method: "DELETE"}); toast(c.checked ? "Hauptadmin erteilt" : "Rolle Hauptadmin entzogen"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); c.checked = !c.checked; }
+      if (!await uiConfirm(c.checked ? `${n} zusätzlich zum Hauptadmin machen? ${n} wird Admin von Laterna Home und bekommt volle Rechte am Server.` : `${n} die Rolle Hauptadmin entziehen? ${n} bleibt Admin.`)) { c.checked = !c.checked; return; }
+      try { await api(c.checked ? "/owner" : `/owner/${u.id}`, c.checked ? {method: "POST", body: {user_id: u.id}} : {method: "DELETE"}); toast(c.checked ? "Hauptadmin erteilt" : "Rolle Hauptadmin entzogen"); SECTIONS.benutzer(el); } catch (e) { await uiAlert(e.message); c.checked = !c.checked; }
     });
-    el.querySelectorAll("[data-hhadm]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.hhadm}/hh-admin`, {method: "PUT", body: {on: c.checked}}); toast(c.checked ? "Haushalts-Admin ernannt" : "Haushalts-Admin entzogen"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); c.checked = !c.checked; } });
-    el.querySelectorAll("[data-invite]").forEach(b => b.onclick = async () => { if (!confirm("Neues Passwort erzeugen und per Mail schicken?")) return; try { await api(`/users/${b.dataset.invite}/invite`, {method: "POST"}); toast("Mail gesendet"); } catch (e) { alert(e.message); } });
+    el.querySelectorAll("[data-hhadm]").forEach(c => c.onchange = async () => { try { await api(`/users/${c.dataset.hhadm}/hh-admin`, {method: "PUT", body: {on: c.checked}}); toast(c.checked ? "Haushalts-Admin ernannt" : "Haushalts-Admin entzogen"); SECTIONS.benutzer(el); } catch (e) { await uiAlert(e.message); c.checked = !c.checked; } });
+    el.querySelectorAll("[data-invite]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Neues Passwort erzeugen und per Mail schicken?")) return; try { await api(`/users/${b.dataset.invite}/invite`, {method: "POST"}); toast("Mail gesendet"); } catch (e) { await uiAlert(e.message); } });
     el.querySelectorAll("[data-apppw]").forEach(b => b.onclick = async () => {
-      const pw = prompt(`Seerr-Passwort für „${b.dataset.pname}“ (Anmeldung bei Seerr unter „Mit Jellyfin anmelden“ mit Benutzername „${b.dataset.pname}“).\nLeer = Passwort entfernen:`);
+      const pw = await uiPrompt(`Seerr-Passwort für „${b.dataset.pname}“ (Anmeldung bei Seerr unter „Mit Jellyfin anmelden“ mit Benutzername „${b.dataset.pname}“).\nLeer = Passwort entfernen:`);
       if (pw === null) return;
-      try { await api(`/users/${b.dataset.apppw}/app-password`, {method: "POST", body: {password: pw}}); toast(pw ? "Seerr-Passwort gespeichert" : "Seerr-Passwort entfernt"); SECTIONS.benutzer(el); } catch (e) { alert(e.message); }
+      try { await api(`/users/${b.dataset.apppw}/app-password`, {method: "POST", body: {password: pw}}); toast(pw ? "Seerr-Passwort gespeichert" : "Seerr-Passwort entfernt"); SECTIONS.benutzer(el); } catch (e) { await uiAlert(e.message); }
     });
-    el.querySelectorAll("[data-pw]").forEach(b => b.onclick = async () => { const pw = prompt("Neues Passwort (muss beim nächsten Login geändert werden):"); if (pw) { try { await api(`/users/${b.dataset.pw}/password`, {method: "POST", body: {password: pw}}); toast("Gespeichert"); } catch (e) { alert(e.message); } } });
-    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (confirm("Benutzer löschen?")) { await api(`/users/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.benutzer(el); } });
+    el.querySelectorAll("[data-pw]").forEach(b => b.onclick = async () => { const pw = await uiPrompt("Neues Passwort (muss beim nächsten Login geändert werden):"); if (pw) { try { await api(`/users/${b.dataset.pw}/password`, {method: "POST", body: {password: pw}}); toast("Gespeichert"); } catch (e) { await uiAlert(e.message); } } });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await uiConfirm("Benutzer löschen?")) { await api(`/users/${b.dataset.del}`, {method: "DELETE"}); SECTIONS.benutzer(el); } });
     el.querySelectorAll("[data-hhrename]").forEach(b => b.onclick = () => renameHousehold(b.dataset.hhrename, $(`[data-hhname="${b.dataset.hhrename}"]`, el).textContent, () => SECTIONS.benutzer(el)));
     el.querySelectorAll("[data-move]").forEach(b => b.onclick = () => moveDialog(byId[+b.dataset.move], hhs, byId, st.mail_configured, () => SECTIONS.benutzer(el)));
   };
 
   async function renameHousehold(key, cur, done) {
-    const name = prompt("Name des Haushalts (leer = Standardname):", cur);
+    const name = await uiPrompt("Name des Haushalts (leer = Standardname):", cur);
     if (name === null || name.trim() === cur) return;
-    try { await api(`/households/${key}`, {method: "PUT", body: {name}}); toast("Haushalt umbenannt"); done(); } catch (e) { alert(e.message); }
+    try { await api(`/households/${key}`, {method: "PUT", body: {name}}); toast("Haushalt umbenannt"); done(); } catch (e) { await uiAlert(e.message); }
   }
 
   // "⇄ Haushalt": another household or a new own one (then the user needs an e-mail and signs in by themselves)
@@ -3105,7 +3355,7 @@
       const target = $("#mvt", m).value, body = {target};
       if (target === "new") {
         body.email = $("#mvmail", m).value.trim(); body.name = $("#mvname", m).value.trim();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return alert("Bitte eine gültige E-Mail-Adresse eingeben – sie ist für einen eigenen Haushalt nötig.");
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return await uiAlert("Bitte eine gültige E-Mail-Adresse eingeben – sie ist für einen eigenen Haushalt nötig.");
         if ($("#mvlogin", m)) body.login = $("#mvlogin", m).value.trim();
         body.send_mail = !!($("#mvsend", m) && $("#mvsend", m).checked);
       }
@@ -3113,10 +3363,10 @@
       try {
         const r = await api(`/users/${u.id}/household`, {method: "POST", body});
         m.remove();
-        if (r.password) alert(`${u.display_name} hat jetzt einen eigenen Haushalt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nAnmeldename: ${r.login}\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`);
+        if (r.password) await uiAlert(`${u.display_name} hat jetzt einen eigenen Haushalt.${r.error ? "\nMail fehlgeschlagen: " + r.error : ""}\n\nAnmeldename: ${r.login}\nPasswort: ${r.password}\n(nur einmal sichtbar, muss beim ersten Login geändert werden)`);
         else toast(r.mailed ? "Verschoben – Zugangsdaten wurden per Mail gesendet" : "Verschoben");
         done();
-      } catch (e) { $("#mvok", m).disabled = false; alert(e.message); }
+      } catch (e) { $("#mvok", m).disabled = false; await uiAlert(e.message); }
     };
   }
 
@@ -3128,7 +3378,7 @@
       + `<div class="tsrow"><span><a href="/api/troubleshoot/logs.txt"><button>Protokolle herunterladen</button></a> <a href="/api/troubleshoot/database.db"><button>Datenbank herunterladen</button></a></span>
         <p class="hint">Protokolle und Datenbank helfen bei der Fehlersuche. <span class="bad">Die Datenbank enthält Passwörter für Freigaben und Mail, also vertraulich behandeln.</span></p></div>
         <p class="hint">Weitere Hilfe: <a href="/api/docs" target="_blank" style="color:var(--accent)">API-Dokumentation</a> · <a href="#konsole" style="color:var(--accent)">Konsole</a></p>`;
-    el.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => { b.disabled = true; try { toast((await api(`/troubleshoot/${b.dataset.act}`, {method: "POST"})).message); } catch (e) { alert(e.message); } b.disabled = false; });
+    el.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => { b.disabled = true; try { toast((await api(`/troubleshoot/${b.dataset.act}`, {method: "POST"})).message); } catch (e) { await uiAlert(e.message); } b.disabled = false; });
   };
 
   SECTIONS.konsole = async el => {

@@ -526,7 +526,11 @@ def store_image(item_id: int, kind: str, data: bytes) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
     # has_<kind> doubles as image version: a new value changes the image URL, so browsers drop their cached copy
-    db.ex(f"UPDATE items SET has_{kind} = ? WHERE id = ?", (max(2, int(time.time()) % 1_000_000_000), item_id))
+    v = max(2, int(time.time()) % 1_000_000_000)
+    old = (db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,)) or {}).get("v") or 0
+    if v <= old < v + 1000:  # a second picture within the same second: still a new version
+        v = old + 1
+    db.ex(f"UPDATE items SET has_{kind} = ? WHERE id = ?", (v, item_id))
 
 
 def delete_images(item_id: int) -> None:
@@ -544,8 +548,11 @@ def _get(client: httpx.Client, path: str, lang: str | None = None, **params) -> 
         if r.status_code == 200:
             return r.json()
         log.warning("TMDB %s -> %s", path, r.status_code)
+        if r.status_code != 404:  # wrong key, rate limit, TMDB down: no answer is not "not found"
+            _local.tmdb_failed = "auth" if r.status_code in (401, 403) else "down"
     except httpx.HTTPError as e:
         log.warning("TMDB Fehler: %s", e)
+        _local.tmdb_failed = "down"
     return None
 
 
@@ -608,7 +615,16 @@ def _norm(t: str) -> list[str]:
     return [ABBREV.get(w, w) for w in words if w not in ("the", "a", "an", "der", "die", "das")]
 
 
+AUTHOR_RE = re.compile(r"^[A-Z][\w.-]+(?: [A-Z][\w.-]+){0,2}['’]s\s+(.+)$")
+
+
 def _similarity(query: str, cand: str) -> float:
+    """1 = same name. A folder with the author in front ("<Author>'s It") also fits the bare title TMDB uses."""
+    m = AUTHOR_RE.match((query or "").strip())
+    return max(_similarity1(query, cand), 0.95 * _similarity1(m.group(1), cand) if m else 0.0)
+
+
+def _similarity1(query: str, cand: str) -> float:
     from difflib import SequenceMatcher
     q, c = _norm(query), _norm(cand)
     if not q or not c:
@@ -765,10 +781,12 @@ def _search(client: httpx.Client, kind: str, title: str, year: int | None, item:
     results: dict[int, dict] = {}
     for q in queries:
         for extra in ({yk: year} if year else {}, {}):
+            if getattr(_local, "tmdb_failed", None) == "auth":  # key refused: the other spellings would be refused too
+                return None
             res = _get(client, path, query=q, **extra)
             for r in (res or {}).get("results", []):
                 results.setdefault(r["id"], r)
-    if not tmdb_language().lower().startswith("en"):
+    if not tmdb_language().lower().startswith("en") and getattr(_local, "tmdb_failed", None) != "auth":
         # folders mostly carry the English title ("Once Upon a Time. Space", "Pippi Longstocking"), TMDB answers in
         # German ("Es war einmal… der Weltraum") and the original - compare with the English title as well, always:
         # a wrong German near-match ("Once Upon a Time in Space") must not hide the right one
@@ -863,6 +881,7 @@ def _fetch_whisparr(item: dict, w: dict) -> bool:
 
 def fetch_movie(client: httpx.Client, item: dict) -> bool:
     from . import arr  # noqa: PLC0415
+    _local.tmdb_failed = None  # set by _get when TMDB gives no answer (not "not found")
     w = None if item.get("tmdb_manual") else arr.whisparr_movie(item)
     if w:
         return _fetch_whisparr(item, w)
@@ -889,6 +908,7 @@ def fetch_movie(client: httpx.Client, item: dict) -> bool:
 
 
 def fetch_show(client: httpx.Client, show: dict) -> bool:
+    _local.tmdb_failed = None  # set by _get when TMDB gives no answer (not "not found")
     append = "external_ids,content_ratings,aggregate_credits,videos"
     d = _hint_details(client, show, "tv", append)
     if d is None:
@@ -1549,7 +1569,17 @@ def artwork_choices(item_id: int) -> dict:
         raise ValueError("Bilder lassen sich nur bei Filmen, Serien und Staffeln wählen")
     ep = _images_endpoint(item)
     out = {"posters": [], "backdrops": [], "tmdb": bool(ep and api_key())}
+    # Radarr/Sonarr (if set up under Dienste): their pictures as choices too - mostly the ones of TheTVDB/fanart.tv,
+    # the only ones there are for titles TMDB does not know
+    for kind, url, src in _arr_choices(item):
+        out["posters" if kind == "poster" else "backdrops"].append({"path": url, "thumb": url, "lang": None, "src": src})
+    out["arr"] = bool(out["posters"] or out["backdrops"])
+    out["manual"] = manual_art(item_id)  # "Auf Standard zurücksetzen" only for these
+    out["defaults"] = art_defaults(item_id)  # pictures the admin made the standard (marked in the dialog)
+    from . import arr  # noqa: PLC0415
+    out["arr_error"] = arr.problem("radarr" if item["type"] == "movie" else "sonarr")
     if not out["tmdb"]:
+        _seerr_choices(item, out)
         return out
     lang = (tmdb_language() or "de").split("-")[0]
     with _client() as client:
@@ -1558,25 +1588,241 @@ def artwork_choices(item_id: int) -> dict:
     for key, kind in (("posters", "poster"), ("backdrops", "backdrop")):
         imgs = sorted(d.get(key) or [], key=lambda x: (order.get(x.get("iso_639_1"), 3), -(x.get("vote_average") or 0)))
         small = ART_SIZES[kind][0]
-        out[key] = [{"path": x["file_path"], "thumb": f"{IMG}/{small}{x['file_path']}", "lang": x.get("iso_639_1"),
-                     "w": x.get("width"), "h": x.get("height")} for x in imgs[:60] if x.get("file_path")]
+        out[key] += [{"path": x["file_path"], "thumb": f"{IMG}/{small}{x['file_path']}", "lang": x.get("iso_639_1"),
+                      "w": x.get("width"), "h": x.get("height"), "src": "TMDB"} for x in imgs[:60] if x.get("file_path")]
+    if not d:  # TMDB did not answer (key wrong or expired): Seerr asks TMDB with its own access
+        _seerr_choices(item, out)
     return out
 
 
-def set_artwork(item_id: int, kind: str, path: str) -> dict:
-    """Use the chosen TMDB picture as poster/background. It stays until "Metadaten neu laden" (the scanner only fetches
-    pictures that are missing)."""
-    if kind not in ART_SIZES or not TMDB_IMG_PATH.match(path or ""):
+def tmdb_art_paths(item: dict, kind: str, n: int) -> list[str]:
+    """The first n TMDB pictures of a title in the dialog's order (own language, without text, English)."""
+    ep = _images_endpoint(item) if api_key() else None
+    if not ep:
+        return []
+    lang = (tmdb_language() or "de").split("-")[0]
+    with _client() as client:
+        d = _get(client, ep, include_image_language=f"{lang},en,null") or {}
+    order = {lang: 0, None: 1, "en": 2}
+    imgs = sorted(d.get(kind + "s") or [], key=lambda x: (order.get(x.get("iso_639_1"), 3), -(x.get("vote_average") or 0)))
+    return [x["file_path"] for x in imgs if x.get("file_path")][:n]
+
+
+def _seerr_choices(item: dict, out: dict) -> None:
+    """Pictures of the best Seerr search hits for the title (Seerr has its own TMDB access - the way to TMDB's
+    pictures when Laterna's key is missing or the title is not matched). The paths are TMDB picture paths."""
+    from . import discover  # noqa: PLC0415
+    target = db.q1("SELECT * FROM items WHERE id = ?", (item["parent_id"],)) if item["type"] == "season" else item
+    if not target or not discover._seerr():
+        return
+    want = "movie" if target["type"] == "movie" else "tv"
+    try:
+        hits = [r for r in (discover._seerr_search(target["title"]) or []) if r.get("mediaType") == want]
+    except Exception as e:  # noqa: BLE001
+        log.info("Seerr-Suche für Bilder fehlgeschlagen: %s", e)
+        return
+    if target.get("year"):  # same year first
+        hits.sort(key=lambda r: (r.get("firstAirDate") or r.get("releaseDate") or "")[:4] != str(target["year"]))
+    seen = {x["path"] for x in out["posters"] + out["backdrops"]}
+    for r in hits[:4]:
+        year = (r.get("firstAirDate") or r.get("releaseDate") or "")[:4]
+        label = f"Seerr: {r.get('name') or r.get('title') or ''}{f' ({year})' if year else ''}"
+        for key, kind, field in (("posters", "poster", "posterPath"), ("backdrops", "backdrop", "backdropPath")):
+            p = r.get(field)
+            if p and TMDB_IMG_PATH.match(p) and p not in seen:
+                seen.add(p)
+                out[key].append({"path": p, "thumb": f"{IMG}/{ART_SIZES[kind][0]}{p}", "lang": None, "src": label})
+    out["seerr"] = bool(hits)
+
+
+def _arr_choices(item: dict) -> list[tuple[str, str, str]]:
+    """(kind, url, source) of the pictures Radarr/Sonarr have for a movie, show or season."""
+    from . import arr  # noqa: PLC0415
+    target = item
+    if item["type"] == "season":
+        target = db.q1("SELECT * FROM items WHERE id = ?", (item["parent_id"],)) or {}
+    try:
+        art = arr.artwork(target) if target else {}
+    except Exception as e:  # noqa: BLE001 - Radarr/Sonarr down: just no extra choices
+        log.warning("Bilder aus Radarr/Sonarr nicht abrufbar: %s", e)
+        return []
+    src = "Radarr" if target.get("type") == "movie" else "Sonarr"
+    out = []
+    if item["type"] == "season":
+        u = (art.get("seasons") or {}).get(item.get("season_number"))
+        if u:
+            out.append(("poster", u, src))
+        for kind in ("poster", "backdrop"):  # the show's pictures fit a season too
+            if art.get(kind):
+                out.append((kind, art[kind], src + " (Serie)"))
+        return out
+    return [(kind, art[kind], src) for kind in ("poster", "backdrop") if art.get(kind)]
+
+
+def manual_art(item_id: int) -> list[str]:
+    """Which pictures (poster/backdrop) the admin uploaded or picked himself without making them the standard -
+    only those can be reset."""
+    _, ex = _extra_of(item_id)
+    return [k for k in ex.get("art_manual") or [] if k in ART_SIZES]
+
+
+def _set_extra(item_id: int, key: str, value) -> None:
+    row, ex = _extra_of(item_id)
+    if not row:
+        return
+    if value:
+        ex[key] = value
+    else:
+        ex.pop(key, None)
+    db.ex("UPDATE items SET extra = ? WHERE id = ?", (json.dumps(ex) if ex else None, item_id))
+
+
+def mark_manual_art(item_id: int, kind: str, on: bool = True) -> None:
+    _, ex = _extra_of(item_id)
+    _set_extra(item_id, "art_manual", [k for k in ex.get("art_manual") or [] if k != kind] + ([kind] if on else []))
+
+
+# A picture the admin made the standard (instead of TMDB's first one): "Auf Standard zurücksetzen" and "Metadaten neu
+# laden" come back to it. A TMDB path, a Radarr/Sonarr address, or "upload" (own file, kept in DEFAULT_ART_DIR because
+# "Metadaten neu laden" empties the title's picture folder).
+def _default_art_dir() -> Path:
+    return config.METADATA_DIR / "art-defaults"
+
+
+def _default_upload(item_id: int, kind: str) -> Path:
+    return _default_art_dir() / f"{item_id}-{kind}"
+
+
+def art_defaults(item_id: int) -> dict:
+    _, ex = _extra_of(item_id)
+    return {k: v for k, v in (ex.get("art_default") or {}).items() if k in ART_SIZES and v}
+
+
+def _set_art_default(item_id: int, kind: str, value: str | None) -> None:
+    d = art_defaults(item_id)
+    if value:
+        d[kind] = value
+    else:
+        d.pop(kind, None)
+    if value != "upload":
+        _default_upload(item_id, kind).unlink(missing_ok=True)
+    _set_extra(item_id, "art_default", d)
+
+
+def _changed(item_id: int, kind: str, before) -> bool:
+    return db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"] != before
+
+
+def _apply_art(item_id: int, kind: str, path: str) -> bool:
+    """Load a TMDB path or a full address (Radarr/Sonarr) as the title's picture. True when it was stored."""
+    before = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
+    if path == "upload":
+        f = _default_upload(item_id, kind)
+        if f.exists():
+            store_image(item_id, kind, f.read_bytes())
+    elif path.startswith("http"):
+        _download_url(None, item_id, kind, path)
+    else:
+        with _client() as client:
+            _download(client, item_id, kind, path, ART_SIZES[kind][1])
+    return _changed(item_id, kind, before)
+
+
+def apply_defaults(item_id: int) -> None:
+    """After "Metadaten neu laden": the pictures the admin made the standard come back."""
+    for kind, path in art_defaults(item_id).items():
+        try:
+            _apply_art(item_id, kind, path)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Standardbild nicht wiederhergestellt: %s", e)
+
+
+def reset_artwork(item_id: int, kind: str) -> dict:
+    """Own or chosen poster/background removed: back to the standard one - the one the admin made the standard, else
+    a picture file in the folder, else TMDB, else Radarr/Sonarr (else nothing: seasons then show a frame grab)."""
+    if kind not in ART_SIZES:
         raise ValueError("Ungültige Auswahl")
-    item = db.q1("SELECT id, type FROM items WHERE id = ?", (item_id,))
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
     if not item or item["type"] not in ("movie", "show", "season"):
         raise ValueError("Bilder lassen sich nur bei Filmen, Serien und Staffeln wählen")
+    # the own picture stays until the standard one is there (no poster-less moment, nothing lost if nothing is found)
+    mark_manual_art(item_id, kind, False)
+    _set_extra(item_id, "art_rot", {k: v for k, v in (_extra_of(item_id)[1].get("art_rot") or {}).items() if k != kind})
     before = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
-    with _client() as client:
-        _download(client, item_id, kind, path, ART_SIZES[kind][1])
-    after = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
-    if after == before:
-        raise ValueError("Bild konnte nicht von TMDB geladen werden")
+    own = art_defaults(item_id).get(kind)
+    if own:
+        try:
+            if _apply_art(item_id, kind, own):
+                return {"ok": True, "source": "Standard"}
+        except Exception as e:  # noqa: BLE001
+            log.warning("Eigenes Standardbild nicht geladen: %s", e)
+    from . import scanner  # noqa: PLC0415
+    side = {}
+    try:
+        if item["type"] == "movie" and item.get("path"):
+            p = Path(item["path"])
+            side = scanner._local_sidecars(p.parent, p.stem)
+        elif item["type"] == "show" and item.get("folder"):
+            side = scanner._local_sidecars(Path(item["folder"]))
+    except OSError:
+        side = {}
+    if kind in side:
+        store_image(item_id, kind, side[kind].read_bytes())
+        return {"ok": True, "source": "Ordner"}
+    ep = _images_endpoint(item) if api_key() else None
+    if ep:  # only TMDB's standard picture of this title - not a refresh of the whole show with every episode
+        try:
+            with _client() as client:
+                d = _get(client, ep[:-len("/images")], lang=_library_language(item["library_id"])) or {}
+                _download(client, item_id, kind, d.get("poster_path" if kind == "poster" else "backdrop_path"), ART_SIZES[kind][1])
+        except Exception as e:  # noqa: BLE001
+            log.warning("Standardbild von TMDB nicht geladen: %s", e)
+    if _changed(item_id, kind, before):
+        return {"ok": True, "source": "TMDB"}
+    # Radarr/Sonarr only fill in missing pictures: so now the own one goes
+    image_path(item_id, kind).unlink(missing_ok=True)
+    db.ex(f"UPDATE items SET has_{kind} = 0 WHERE id = ?", (item_id,))
+    show = db.q1("SELECT * FROM items WHERE id = ?", (item["parent_id"] if item["type"] == "season" else item_id,))
+    if show:
+        arr_artwork(show["id"])
+    got = db.q1(f"SELECT has_{kind} v FROM items WHERE id = ?", (item_id,))["v"]
+    return {"ok": True, "source": "automatisch" if got else None}
+
+
+def _check_art(item_id: int, kind: str, path: str) -> dict:
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("movie", "show", "season"):
+        raise ValueError("Bilder lassen sich nur bei Filmen, Serien und Staffeln wählen")
+    arr_url = (path or "").startswith("http") and kind in ART_SIZES
+    if arr_url and not any(k == kind and u == path for k, u, _ in _arr_choices(item)):
+        raise ValueError("Ungültige Auswahl")  # only addresses Radarr/Sonarr offered, never any URL from outside
+    if kind not in ART_SIZES or not (arr_url or TMDB_IMG_PATH.match(path or "")):
+        raise ValueError("Ungültige Auswahl")
+    return item
+
+
+def set_artwork(item_id: int, kind: str, path: str, as_default: bool = False) -> dict:
+    """Use the chosen picture as poster/background. as_default: it becomes the standard (no "zurücksetzen", comes
+    back after "Metadaten neu laden"); otherwise it is an own choice that can be reset to the standard."""
+    _check_art(item_id, kind, path)
+    if not _apply_art(item_id, kind, path):
+        raise ValueError("Bild konnte nicht geladen werden")
+    if as_default:
+        _set_art_default(item_id, kind, path)
+    mark_manual_art(item_id, kind, not as_default)
+    return {"ok": True}
+
+
+def upload_artwork(item_id: int, kind: str, data: bytes, as_default: bool = False) -> dict:
+    """Own picture file. as_default: it becomes the standard (a copy is kept for "Metadaten neu laden")."""
+    if kind not in ART_SIZES:
+        raise ValueError("Ungültige Auswahl")
+    store_image(item_id, kind, data)
+    if as_default:
+        _default_art_dir().mkdir(parents=True, exist_ok=True)
+        _default_upload(item_id, kind).write_bytes(data)
+        _set_art_default(item_id, kind, "upload")
+    mark_manual_art(item_id, kind, not as_default)
     return {"ok": True}
 
 
@@ -1636,6 +1882,8 @@ def refresh_item(item_id: int, force: bool = False) -> bool:
     if force:
         db.ex("UPDATE items SET metadata_fetched = 0, tmdb_id = NULL, tmdb_manual = 0, has_poster = 0, has_backdrop = 0 WHERE id = ?", (item_id,))
         delete_images(item_id)
+        mark_manual_art(item_id, "poster", False)
+        mark_manual_art(item_id, "backdrop", False)
         if item["type"] == "show":
             _reset_children_artwork(item_id)
         item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
@@ -1643,7 +1891,10 @@ def refresh_item(item_id: int, force: bool = False) -> bool:
         return False
     _local.lang = _library_language(item["library_id"])
     try:
-        return _refresh_item(item)
+        ok = _refresh_item(item)
+        if force:
+            apply_defaults(item_id)
+        return ok
     finally:
         _local.lang = None
 
@@ -1723,13 +1974,45 @@ def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None
                 ok = fetch_movie(client, item) if item["type"] == "movie" else fetch_show(client, item)
                 arr_artwork(item["id"])
                 done += int(ok)
-                if not ok:
-                    db.ex("UPDATE items SET metadata_fetched = 1 WHERE id = ?", (item["id"],))  # avoid retry loop
+                if not ok and not getattr(_local, "tmdb_failed", None):
+                    db.ex("UPDATE items SET metadata_fetched = 1 WHERE id = ?", (item["id"],))  # really not found: avoid retry loop
             except Exception:  # noqa: BLE001
                 log.exception("Metadaten für %s fehlgeschlagen", item["title"])
+            if getattr(_local, "tmdb_failed", None) == "auth":  # every further title would fail the same way; they stay open for later
+                log.warning("TMDB lehnt den API-Schlüssel ab – %d Titel bleiben offen und werden später geholt", len(rows) - n)
+                break
     if progress:
         progress(len(rows), len(rows))
     return done
+
+
+_retry_lock = threading.Lock()
+
+
+def retry_unmatched() -> int:
+    """Titles without a TMDB match get another try - after a new key or when TMDB works again (a scan while the key was
+    wrong or TMDB was down left them unmatched)."""
+    if not api_key() or not _retry_lock.acquire(blocking=False):
+        return 0
+    try:
+        from . import scanner  # noqa: PLC0415
+        done = 0
+        for lib in db.q("SELECT * FROM libraries WHERE type IN ('movie','tv')"):
+            if scanner.library_options(lib)["agent"] != "tmdb":
+                continue
+            db.ex("UPDATE items SET metadata_fetched = 0 WHERE library_id = ? AND tmdb_id IS NULL AND missing = 0 AND type IN ('movie','show')", (lib["id"],))
+            done += refresh_library(lib["id"])
+        if done:
+            log.info("Nachträglich bei TMDB gefunden: %d Titel", done)
+            from . import events  # noqa: PLC0415
+            events.record("server", f"Metadaten nachgeholt: {done} Titel jetzt TMDB zugeordnet")
+        return done
+    finally:
+        _retry_lock.release()
+
+
+def retry_unmatched_async() -> None:
+    threading.Thread(target=retry_unmatched, daemon=True, name="laterna-tmdb-retry").start()
 
 
 def search_candidates(item_id: int, query: str | None = None) -> list[dict]:

@@ -194,3 +194,20 @@ def test_retry_puts_only_failed_copies_back_into_the_queue(dirs):
     assert optimize.retry([ok, bad, 999999]) == 1
     assert dict(db.q1("SELECT status, error, progress FROM optimized WHERE id = ?", (bad,))) == {"status": "queued", "error": None, "progress": 0}
     assert db.q1("SELECT status FROM optimized WHERE id = ?", (ok,))["status"] == "done"  # a finished copy is not made again
+
+
+def test_moving_optimized_versions_after_the_folder_changed(dirs, tmp_path):
+    opt, off = dirs
+    t, pt = _copy(9051, "tv", opt)
+    o, po = _copy(9052, "offline720", opt)  # no own offline folder: goes along with the optimised versions
+    neu = tmp_path / "neu"
+    serverconf.set_values({"optimize_dir": str(neu)})
+    st = optimize.move_status()
+    assert st["optimized"]["elsewhere"] == 1 and st["offline"]["elsewhere"] == 1 and st["optimized"]["target"] == str(neu)
+    optimize.move_start("optimized")
+    _wait_move()
+    assert (neu / pt.name).exists() and not pt.exists() and po.exists()  # only the optimised versions
+    assert db.q1("SELECT path FROM optimized WHERE id = ?", (t,))["path"] == str(neu / pt.name)
+    optimize.move_start()  # both: the rest (the offline copy) follows
+    _wait_move()
+    assert (neu / po.name).exists() and optimize.move_status()["offline"]["elsewhere"] == 0

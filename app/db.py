@@ -315,7 +315,8 @@ MIGRATIONS = {  # table -> {column: definition}; added when missing (older datab
                   "direct": "INTEGER NOT NULL DEFAULT 0"},  # Offline: das Original passt schon, path zeigt auf die Originaldatei (nie löschen/verschieben)
     "offline_devices": {"session_id": "TEXT",  # Anmeldung, mit der die App zuletzt gemeldet hat (Name aus „Alle Geräte“)
                         "label": "TEXT"},      # eigener Name unter „Downloads auf Geräten“
-    "households": {"screensaver": "INTEGER"},  # minutes until the screensaver, NULL = default (5), 0 = off
+    "households": {"screensaver": "INTEGER", "screensaver_style": "TEXT", "splash_style": "TEXT", "splash_sound": "INTEGER",
+                   "screensaver_max_age": "INTEGER"},  # "Bilder der Mediathek": up to this age rating (NULL = 16)  # minutes until the screensaver, NULL = default (5), 0 = off
     "items": {"content_rating": "TEXT", "extra": "TEXT", "age_rating": "INTEGER", "folder": "TEXT", "audio_langs": "TEXT", "tmdb_manual": "INTEGER NOT NULL DEFAULT 0"},
 }
 

@@ -970,8 +970,16 @@ def api_share_progress(share_id: int, user: dict = Depends(auth.admin_user)):
 
 @router.get("/admin/alerts")
 def api_admin_alerts(user: dict = Depends(auth.admin_user)):
-    """Problems the admin should see on every page (network shares that are not connected)."""
-    return {"shares": shares.problems()}
+    """Problems the admin should see on every page: network shares that are not connected, outside services
+    (TMDB, Sonarr, Radarr, ...) with a wrong key or not answering."""
+    from .. import health
+    return {"shares": shares.problems(), "services": health.problems(), "pending": not health.checked.is_set()}
+
+
+@router.post("/admin/alerts/recheck")
+def api_admin_alerts_recheck(user: dict = Depends(auth.admin_user)):
+    from .. import health
+    return {"shares": shares.problems(), "services": health.check_all()}
 
 
 @router.post("/shares/{share_id}/mount")
@@ -1851,12 +1859,82 @@ def api_artwork_choices(item_id: int, user: dict = Depends(auth.admin_user)):
 class ArtworkBody(BaseModel):
     kind: str
     path: str
+    default: bool = False  # make it the standard instead of an own choice that can be reset
 
 
 @router.post("/items/{item_id}/artwork")
 def api_set_artwork(item_id: int, body: ArtworkBody, user: dict = Depends(auth.admin_user)):
     try:
-        return metadata.set_artwork(item_id, body.kind, body.path)
+        return metadata.set_artwork(item_id, body.kind, body.path, as_default=body.default)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ArtPoolBody(BaseModel):
+    kind: str
+    paths: list[str] = []
+
+
+@router.post("/items/{item_id}/artpool")
+def api_set_artpool(item_id: int, body: ArtPoolBody, user: dict = Depends(auth.admin_user)):
+    """Wechselnde Bilder: the pictures ticked for this title (saved at once - nothing is lost when the view changes)."""
+    from .. import artrotate
+    try:
+        return {"paths": artrotate.set_pool(item_id, body.kind, body.paths)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/artrotate")
+def api_artrotate(user: dict = Depends(auth.admin_user)):
+    from .. import artrotate
+    libs = db.q("SELECT id, name, type FROM libraries WHERE type IN ('movie','tv') ORDER BY name")
+    return {"status": artrotate.status(), "libraries": libs,
+            "values": {k: serverconf.get(k) for k in serverconf.DEFAULTS if k.startswith("art_rotate")}}
+
+
+@router.get("/artrotate/titles")
+def api_artrotate_titles(libs: str = "", q: str = "", only: str = "", offset: int = 0, limit: int = 24,
+                         user: dict = Depends(auth.admin_user)):
+    """Titles of the shown libraries for picking their pictures; only=chosen: just those with a selection."""
+    from .. import artrotate
+    ids = [int(x) for x in libs.split(",") if x.strip().isdigit()]
+    if not ids:
+        return {"titles": [], "total": 0}
+    where = f"library_id IN ({','.join('?' * len(ids))}) AND type IN ('movie','show') AND missing = 0"
+    args: list = list(ids)
+    if q.strip():
+        where += " AND title LIKE ?"
+        args.append(f"%{q.strip()}%")
+    if only == "chosen":
+        where += " AND extra LIKE '%art_pool%'"
+    total = db.q1(f"SELECT COUNT(*) n FROM items WHERE {where}", tuple(args))["n"]
+    rows = db.q(f"SELECT id, title, year, type, library_id, has_poster, has_backdrop FROM items WHERE {where} ORDER BY sort_title LIMIT ? OFFSET ?",
+                (*args, max(1, min(100, limit)), max(0, offset)))
+    out = []
+    for r in rows:
+        out.append({**r, "pool": artrotate.pools(r["id"]), "manual": metadata.manual_art(r["id"]),
+                    "poster_url": f"/api/items/{r['id']}/image/poster?v={r['has_poster']}" if r["has_poster"] else None})
+    return {"titles": out, "total": total}
+
+
+@router.post("/artrotate/run")
+def api_artrotate_run(mode: str = "rotate", user: dict = Depends(auth.admin_user)):
+    """Change the pictures now (rotate) or bring every title's standard picture back (restore)."""
+    from .. import artrotate
+    if mode not in ("rotate", "restore"):
+        raise HTTPException(400, "Unbekannte Aktion")
+    try:
+        return artrotate.start(mode)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/items/{item_id}/artwork")
+def api_reset_artwork(item_id: int, kind: str, user: dict = Depends(auth.admin_user)):
+    """Own/chosen poster or background removed, the automatic one again (folder, TMDB, Radarr/Sonarr)."""
+    try:
+        return metadata.reset_artwork(item_id, kind)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -3590,6 +3668,10 @@ def api_set_settings(body: SettingsBody, user: dict = Depends(auth.admin_user)):
             completeness.invalidate()
         if k.startswith(("sonarr_", "radarr_")):
             arr.invalidate()
+    if body.tmdb_api_key:
+        from .. import health
+        health.recheck_soon()  # a notice about the old key goes away at once
+        metadata.retry_unmatched_async()  # titles that stayed unmatched with the old key
     return {"ok": True}
 
 
@@ -3621,6 +3703,7 @@ class ServiceBody(BaseModel):
     name: str | None = None
     url: str | None = None
     api_key: str | None = None  # empty = keep the saved one
+    web_url: str | None = None  # None = keep the saved one, "" = none
 
 
 @router.get("/services")
@@ -3631,15 +3714,21 @@ def api_services(user: dict = Depends(auth.admin_user)):
 @router.post("/services")
 def api_service_save(body: ServiceBody, user: dict = Depends(auth.admin_user)):
     try:
-        return services.upsert(body.model_dump())
+        out = services.upsert(body.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
+    from .. import health
+    arr.invalidate()
+    health.recheck_soon()  # new key: the notice goes away (or comes) right away
+    return out
 
 
 @router.delete("/services/{sid}")
 def api_service_delete(sid: str, user: dict = Depends(auth.admin_user)):
     if not services.delete(sid):
         raise HTTPException(404, "Dienst nicht gefunden")
+    from .. import health
+    health.recheck_soon()
     return {"ok": True}
 
 

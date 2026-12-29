@@ -59,3 +59,25 @@ def test_einzelne_folge_zaehlt_nicht_als_offen():
     sh, eps = _show([1, 2])
     row = next(r for r in segments.overview()["shows"] if r["id"] == sh)
     assert row["episodes"] == 3 and row["single"] == 1 and row["open"] == 2
+
+
+def test_unterbrochene_erkennung_wird_fortgesetzt(monkeypatch):
+    import json
+    sh1, _ = _show([2])
+    sh2, _ = _show([2])
+    db.set_setting(segments.RESUME_KEY, json.dumps({"ids": [sh1, sh2], "force": True}))  # left by a restart
+    started = []
+    monkeypatch.setattr(segments, "detect_async", lambda **k: started.append(k) or True)
+    segments.resume()
+    assert started == [{"show_ids": [sh1, sh2], "force": True}]
+    db.set_setting(segments.RESUME_KEY, "kaputt")
+    segments.resume()  # unreadable: forgotten, nothing started
+    assert len(started) == 1 and not db.get_setting(segments.RESUME_KEY)
+
+
+def test_fertige_erkennung_hinterlaesst_nichts(monkeypatch):
+    sh, _ = _show([2])
+    monkeypatch.setattr(segments, "fingerprint", lambda *a, **k: [])
+    monkeypatch.setattr(segments.threading, "Thread", lambda target, **k: type("T", (), {"start": lambda self: target()})())
+    segments.detect_async(show_id=sh, force=True)
+    assert not db.get_setting(segments.RESUME_KEY)

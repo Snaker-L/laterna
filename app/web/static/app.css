@@ -1369,5 +1369,365 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .sgsearch{width:min(420px,100%);margin:.6em 0 .4em}
 .sgsec{margin:.9em 0}.sgsec>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:.5em;padding:.75em 1em;border-radius:8px;background:#ffffff0d;border-left:4px solid var(--accent,#8b7cf6);font-size:1.15rem}.sgsec>summary::-webkit-details-marker{display:none}.sgsec>summary::before{content:'▸';color:var(--accent,#8b7cf6);transition:transform .15s;display:inline-block}.sgsec[open]>summary::before{transform:rotate(90deg)}.sgsec>summary:hover{background:#ffffff17}.sgsec>summary .hint{font-size:.9rem}.sgsec[data-k=now]>summary{border-left-color:#5ec269}.sgsec[data-k=now]>summary::before{color:#5ec269}.sgsec[data-k=open]>summary{border-left-color:#f2b134}.sgsec[data-k=open]>summary::before{color:#f2b134}.sgsec>.tblwrap,.sgsec>p{margin:.5em 0 0 .3em}
 .sginfo{margin:.4em 0 .8em}.sginfo>summary{cursor:pointer;color:var(--accent,#8b7cf6)}.sginfo p{max-width:900px;line-height:1.6}.sgre{font-size:.8rem;padding:.25em .7em;white-space:nowrap}
-#shalertbar{position:fixed;left:0;right:0;bottom:0;z-index:900;background:#f2b134;color:#1d1d1d;padding:.55em 1.2em;box-shadow:0 -2px 12px #0006}#shalertbar .shaline{display:flex;align-items:center;gap:.6em;flex-wrap:wrap}#shalertbar .shaline+.shaline{margin-top:.35em}#shalertbar button{margin-left:auto;background:#1d1d1d;color:#f2b134;border:0;padding:.35em .9em;border-radius:6px;cursor:pointer}body.hasshalert{padding-bottom:3.2em}.shalert .box{max-width:640px}.shalert .shalerr{word-break:break-word}
+#shalertbar{position:fixed;left:0;right:0;bottom:0;z-index:900;background:#f2b134;color:#1d1d1d;padding:.55em 1.2em;box-shadow:0 -2px 12px #0006}#shalertbar .shaline{display:flex;align-items:center;gap:.6em;flex-wrap:wrap}#shalertbar .shaline+.shaline{margin-top:.35em}#shalertbar button{margin-left:auto;background:#1d1d1d;color:#f2b134;border:0;padding:.35em .9em;border-radius:6px;cursor:pointer}body.hasshalert{padding-bottom:var(--shabar,3em)}body.hasshalert .sidebar{height:calc(100vh - var(--shabar,3em))}body.hasshalert .setnav{max-height:calc(100vh - 90px - var(--shabar,3em))}#shalertbar{max-height:40vh;overflow:auto;font-size:.92rem}#shalertbar .shaline{min-height:2em}#shalertbar .shanames{opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0}#shalertbar .shahead button{background:transparent;color:#1d1d1d;border:1px solid #1d1d1d55}.shalert .box{max-width:640px}.shalert .shalerr{word-break:break-word}
 .sharenote{display:flex;align-items:center;gap:.7em;flex-wrap:wrap;background:#f2b1341f;border:1px solid #f2b13466;border-left:4px solid #f2b134;color:inherit;padding:.6em 1em;border-radius:8px;margin:.6em 0;width:100%;box-sizing:border-box}.sharenote button{margin-left:auto;background:#f2b134;color:#1d1d1d;border:0;padding:.35em .9em;border-radius:6px;cursor:pointer}
+.sbadge.sbwarn{background:#f2b134;color:#1d1d1d}.shafix{margin:.4em 0 .8em}.shafix label{margin-top:.5em}
+.wbchips{display:flex;flex-wrap:wrap;gap:.3em 1.2em}.wbtools{align-items:center;gap:.6em;flex-wrap:wrap;margin-bottom:.6em}
+.wbtitle{border-bottom:1px solid var(--line,#333);padding:.3em 0}.wbtitle summary{display:flex;align-items:center;gap:.6em;cursor:pointer;flex-wrap:wrap}
+.wbtitle summary>img{width:2.2em;height:3.3em;object-fit:cover;border-radius:3px}.wbpool{display:flex;gap:.25em;margin-left:auto}
+.wbpool img{height:2.6em;border-radius:3px}.wbpool img.backdrop{height:2em}.wbgrid{padding:.6em 0 .8em}
+.wbpick{position:relative;display:block;cursor:pointer;border:2px solid transparent;border-radius:6px;overflow:hidden}
+.wbpick.on{border-color:var(--accent)}.wbpick input{position:absolute;top:.4em;left:.4em;width:1.2em;height:1.2em;z-index:1}
+.wbpick img{width:100%;display:block}.wbpages{justify-content:center;align-items:center;gap:1em;margin-top:.8em}
+.wbsrc{position:absolute;left:.3em;bottom:.3em;font-style:normal;font-size:.7rem;background:#000b;color:#fff;padding:.1em .4em;border-radius:4px}
+.adaskm .box{max-width:40em}.adask{display:flex;gap:1.2em;align-items:flex-start}
+.adask img{width:9em;border-radius:8px;box-shadow:0 4px 18px #0008;flex:none}.adask img.backdrop{width:16em}
+.adopts{display:flex;flex-direction:column;gap:.7em;flex:1}
+.adbtn{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:.25em;padding:.8em 1em;border-radius:10px;white-space:normal}
+.adbtn span{font-size:.85em;opacity:.8;font-weight:normal;line-height:1.35}
+@media (max-width:560px){.adask{flex-direction:column;align-items:center}}
+.modal.picker-modal.uidlgm{z-index:10050}.uidlgm .box{max-width:32em;width:calc(100% - 2em)}.uidlg .uihead{font-size:1.1em;font-weight:600;margin:0 0 .5em;white-space:pre-line;line-height:1.4}
+.uidlg .uitext{white-space:pre-line;opacity:.85;margin:0 0 .6em;line-height:1.45}.uidlg .uiinput{width:100%;margin:.4em 0 .2em;box-sizing:border-box}
+.uidlg .uibtns{justify-content:flex-end;gap:.6em;margin-top:1em}.uidlg button.danger{background:#c0392b;border-color:#c0392b;color:#fff}
+
+/* screensaver motifs (2026-12-29) and the scaled preview of the settings page */
+.lscreen.lspreview { position: absolute; display: block; opacity: 1; z-index: auto; cursor: default; left: 0; top: 0; right: auto; bottom: auto;
+  -webkit-transform-origin: 0 0; transform-origin: 0 0; pointer-events: none; }
+.lsstar.lsbig { width: 3px; height: 3px; box-shadow: 0 0 6px rgba(255,255,255,.8); }
+.ls-stars { background: #03040c; background: -webkit-linear-gradient(top, #02030a 0%, #0a1030 60%, #1a1745 100%); background: linear-gradient(180deg, #02030a 0%, #0a1030 60%, #1a1745 100%); }
+.lsmilky { position: absolute; left: -10%; top: 5%; width: 120%; height: 45%; opacity: .35; -webkit-transform: rotate(-12deg); transform: rotate(-12deg);
+  background: -webkit-radial-gradient(50% 50%, ellipse, rgba(180,170,255,.35) 0%, rgba(120,110,220,.12) 40%, rgba(0,0,0,0) 70%);
+  background: radial-gradient(ellipse at 50% 50%, rgba(180,170,255,.35) 0%, rgba(120,110,220,.12) 40%, rgba(0,0,0,0) 70%); }
+.lsshoot { position: absolute; width: 18vmin; height: 2px; opacity: 0; border-radius: 2px;
+  background: -webkit-linear-gradient(left, #fff, rgba(255,255,255,0)); background: linear-gradient(90deg, #fff, rgba(255,255,255,0));
+  -webkit-animation-name: lsshoot; animation-name: lsshoot; -webkit-animation-timing-function: ease-out; animation-timing-function: ease-out;
+  -webkit-animation-iteration-count: infinite; animation-iteration-count: infinite; }
+@-webkit-keyframes lsshoot { 0% { opacity: 0; -webkit-transform: translate(0,0) rotate(-27deg); } 2% { opacity: 1; } 9% { opacity: 0; -webkit-transform: translate(-38vmin,19vmin) rotate(-27deg); } 100% { opacity: 0; -webkit-transform: translate(-38vmin,19vmin) rotate(-27deg); } }
+@keyframes lsshoot { 0% { opacity: 0; transform: translate(0,0) rotate(-27deg); } 2% { opacity: 1; } 9% { opacity: 0; transform: translate(-38vmin,19vmin) rotate(-27deg); } 100% { opacity: 0; transform: translate(-38vmin,19vmin) rotate(-27deg); } }
+.lsmount { position: absolute; left: 0; bottom: 0; width: 100%; height: 26%; }
+.ls-aurora { background: #020611; background: -webkit-linear-gradient(top, #01030a 0%, #041226 55%, #0a2030 100%); background: linear-gradient(180deg, #01030a 0%, #041226 55%, #0a2030 100%); }
+.lsaur { position: absolute; left: -25%; width: 150%; height: 55%; top: 4%; border-radius: 50%;
+  -webkit-animation-name: lsaur; animation-name: lsaur; -webkit-animation-timing-function: ease-in-out; animation-timing-function: ease-in-out;
+  -webkit-animation-iteration-count: infinite; animation-iteration-count: infinite; -webkit-animation-direction: alternate; animation-direction: alternate; }
+.lsaur.a1 { background: -webkit-radial-gradient(50% 60%, ellipse, rgba(70,255,170,.45) 0%, rgba(70,255,170,.14) 32%, rgba(70,255,170,0) 62%); background: radial-gradient(ellipse at 50% 60%, rgba(70,255,170,.45) 0%, rgba(70,255,170,.14) 32%, rgba(70,255,170,0) 62%); }
+.lsaur.a2 { top: 12%; background: -webkit-radial-gradient(40% 55%, ellipse, rgba(40,210,200,.35) 0%, rgba(40,210,200,.1) 35%, rgba(40,210,200,0) 60%); background: radial-gradient(ellipse at 40% 55%, rgba(40,210,200,.35) 0%, rgba(40,210,200,.1) 35%, rgba(40,210,200,0) 60%); }
+.lsaur.a3 { top: -4%; background: -webkit-radial-gradient(62% 60%, ellipse, rgba(150,90,255,.35) 0%, rgba(150,90,255,.1) 35%, rgba(150,90,255,0) 62%); background: radial-gradient(ellipse at 62% 60%, rgba(150,90,255,.35) 0%, rgba(150,90,255,.1) 35%, rgba(150,90,255,0) 62%); }
+.lsaur.a4 { top: 20%; height: 40%; background: -webkit-radial-gradient(30% 50%, ellipse, rgba(255,90,180,.22) 0%, rgba(255,90,180,.06) 35%, rgba(255,90,180,0) 60%); background: radial-gradient(ellipse at 30% 50%, rgba(255,90,180,.22) 0%, rgba(255,90,180,.06) 35%, rgba(255,90,180,0) 60%); }
+@-webkit-keyframes lsaur { 0% { -webkit-transform: translateX(-9%) scaleY(.75) skewX(-14deg); opacity: .55; } 50% { opacity: 1; } 100% { -webkit-transform: translateX(9%) scaleY(1.2) skewX(14deg); opacity: .7; } }
+@keyframes lsaur { 0% { transform: translateX(-9%) scaleY(.75) skewX(-14deg); opacity: .55; } 50% { opacity: 1; } 100% { transform: translateX(9%) scaleY(1.2) skewX(14deg); opacity: .7; } }
+.ls-posters { background: #000; }
+.lspic { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-size: cover; background-position: center; opacity: 0;
+  -webkit-transition: opacity 2s; transition: opacity 2s; }
+.lspic.on { opacity: 1; -webkit-animation: lskb 14s linear forwards; animation: lskb 14s linear forwards; }
+.lspic.out { opacity: 0; }
+@-webkit-keyframes lskb { 0% { -webkit-transform: scale(1); } 100% { -webkit-transform: scale(1.08); } }
+@keyframes lskb { 0% { transform: scale(1); } 100% { transform: scale(1.08); } }
+.lsshade { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: -webkit-linear-gradient(top, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0) 60%, rgba(0,0,0,.75) 100%);
+  background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0) 60%, rgba(0,0,0,.75) 100%); }
+.lscap { position: absolute; left: 5vmin; bottom: 6vmin; right: 30%; color: #fff; text-shadow: 0 2px 16px rgba(0,0,0,.7); }
+.lscap b { display: block; font-size: 5vmin; font-weight: 600; line-height: 1.15; }
+.lscap span { display: block; margin-top: .8vmin; font-size: 2.6vmin; color: #ddd; }
+.ls-posters .lsclock { left: auto; right: 5vmin; top: 5vmin; text-align: right; }
+.ls-posters .lsclock b { font-size: 9vmin; }
+.ssstyles{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.6em;margin:.4em 0 1em}
+.ssstyle{display:flex;flex-direction:column;gap:.2em;padding:.7em .9em;border:1px solid var(--line,#333);border-radius:10px;cursor:pointer;position:relative}
+.ssstyle input{position:absolute;opacity:0;pointer-events:none}.ssstyle.on{border-color:var(--accent);background:rgba(108,92,231,.12)}
+.ssstyle span{font-size:.85em;opacity:.75}.sspreviewwrap{max-width:720px;margin-bottom:.8em}
+.sspreview{width:100%;border-radius:12px;background:#000;box-shadow:0 6px 24px #0008}.sspreviewnote{margin:.4em 0 0}
+.sppreview{cursor:pointer}.splash.sppv{z-index:auto;pointer-events:none}
+.spplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:3.2em;height:3.2em;border-radius:50%;font-size:1.6em;background:rgba(108,92,231,.85);color:#fff;border:0;cursor:pointer;box-shadow:0 4px 20px #0009}
+.spoff{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#aaa;font-size:1.05em;padding:1em;text-align:center}
+.settings .ssstyles label.ssstyle,.ssstyles label.ssstyle{display:flex;flex-direction:column;gap:0;margin:0;color:inherit;font-size:1rem}
+.ssstyle b{display:block}.ssstyle span{display:block;margin-top:.45em;line-height:1.4}
+.ssstyles{grid-template-columns:repeat(auto-fill,minmax(19em,1fr))}.ssfsk{margin:.2em 0 1em}
+
+/* lantern walk */
+.ls-walk { background: #03050d; background: -webkit-linear-gradient(top, #02030a 0%, #08102a 55%, #141a3a 100%); background: linear-gradient(180deg, #02030a 0%, #08102a 55%, #141a3a 100%); }
+.lwmoon { position: absolute; left: 14%; top: 8%; width: 9vmin; height: 9vmin; border-radius: 50%; background: #f4f1e6;
+  box-shadow: 0 0 4vmin rgba(244,241,230,.55), 0 0 14vmin rgba(160,170,255,.25); }
+.lwforest { position: absolute; left: 0; bottom: 0; width: 100%; height: 72%; }
+.lwfront { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; }
+.lswalk { position: absolute; left: 0; -webkit-animation-timing-function: linear; animation-timing-function: linear;
+  -webkit-animation-iteration-count: infinite; animation-iteration-count: infinite; will-change: transform; }
+.lswalk.lwr { -webkit-animation-name: lswr; animation-name: lswr; }
+.lswalk.lwl { -webkit-animation-name: lswl; animation-name: lswl; }
+.lswalk.lwl .lwbob svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+@-webkit-keyframes lswr { 0% { -webkit-transform: translateX(-12vw); } 100% { -webkit-transform: translateX(108vw); } }
+@keyframes lswr { 0% { transform: translateX(-12vw); } 100% { transform: translateX(108vw); } }
+@-webkit-keyframes lswl { 0% { -webkit-transform: translateX(108vw); } 100% { -webkit-transform: translateX(-12vw); } }
+@keyframes lswl { 0% { transform: translateX(108vw); } 100% { transform: translateX(-12vw); } }
+.lwbob { width: 100%; height: 100%; -webkit-animation: lwbob .9s ease-in-out infinite alternate; animation: lwbob .9s ease-in-out infinite alternate; }
+@-webkit-keyframes lwbob { 0% { -webkit-transform: translateY(0); } 100% { -webkit-transform: translateY(-3%); } }
+@keyframes lwbob { 0% { transform: translateY(0); } 100% { transform: translateY(-3%); } }
+.lwleg { -webkit-transform-origin: 30px 62px; transform-origin: 30px 62px; -webkit-animation: lwstep .9s ease-in-out infinite alternate; animation: lwstep .9s ease-in-out infinite alternate; }
+.lwleg.lwb { -webkit-animation-direction: alternate-reverse; animation-direction: alternate-reverse; }
+@-webkit-keyframes lwstep { 0% { -webkit-transform: rotate(-12deg); } 100% { -webkit-transform: rotate(12deg); } }
+@keyframes lwstep { 0% { transform: rotate(-12deg); } 100% { transform: rotate(12deg); } }
+.lwhalo { -webkit-animation: lsflick 2.6s ease-in-out infinite alternate; animation: lsflick 2.6s ease-in-out infinite alternate; }
+.ssfsk[hidden]{display:none!important}
+
+/* the first lantern walk, and the moon in its current phase (drawn as SVG inside .lwmoon) */
+.ls-walkold { background: #03050d; background: -webkit-linear-gradient(top, #02030a 0%, #08102a 55%, #141a3a 100%); background: linear-gradient(180deg, #02030a 0%, #08102a 55%, #141a3a 100%); }
+.lvforest { position: absolute; left: 0; bottom: 0; width: 100%; height: 42%; }
+.lvfront { position: absolute; left: 0; bottom: 0; width: 100%; height: 60%; pointer-events: none; }
+.lvleg { -webkit-transform-origin: 17px 34px; transform-origin: 17px 34px; -webkit-animation: lvstep .9s ease-in-out infinite alternate; animation: lvstep .9s ease-in-out infinite alternate; }
+.lvleg.lwb { -webkit-animation-direction: alternate-reverse; animation-direction: alternate-reverse; }
+@-webkit-keyframes lvstep { 0% { -webkit-transform: rotate(-16deg); } 100% { -webkit-transform: rotate(16deg); } }
+@keyframes lvstep { 0% { transform: rotate(-16deg); } 100% { transform: rotate(16deg); } }
+.lwmoon { background: none !important; }
+.lwmoon svg { display: block; }
+
+/* day and night: sky colours, sun and moon are set by the script from the real time */
+.ls-day { background: #02030a; }
+.ldsky, .ldstars { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.ldsun { position: absolute; width: 11vmin; height: 11vmin; margin: -5.5vmin 0 0 -5.5vmin; border-radius: 50%; background: #fff6c8;
+  box-shadow: 0 0 6vmin 2vmin rgba(255,240,170,.75), 0 0 24vmin 8vmin rgba(255,220,140,.35); }
+.ldsun.low { background: #ffb05a; box-shadow: 0 0 6vmin 2vmin rgba(255,150,70,.8), 0 0 26vmin 10vmin rgba(255,110,60,.4); }
+.ls-day .lwmoon { margin: -4.5vmin 0 0 -4.5vmin; }
+.ldcloud { position: absolute; left: 0; height: 6vmin; border-radius: 6vmin; background: #fff; opacity: .8;
+  box-shadow: 4vmin -2.5vmin 0 1vmin #fff, 9vmin -1vmin 0 .4vmin #fff; -webkit-animation: ldcloud linear infinite; animation: ldcloud linear infinite; }
+@-webkit-keyframes ldcloud { 0% { -webkit-transform: translateX(-40vw); } 100% { -webkit-transform: translateX(110vw); } }
+@keyframes ldcloud { 0% { transform: translateX(-40vw); } 100% { transform: translateX(110vw); } }
+.ldland { position: absolute; left: 0; bottom: 0; width: 100%; height: 44%; }
+.ls-day.ldbright .lsclock { text-shadow: 0 2px 12px rgba(0,0,0,.45); }
+.ls-day.ldbright .lsclock span { color: #fff; }
+/* campfire and fireplace */
+.ls-campfire { background: #02030a; background: -webkit-linear-gradient(top, #02030a 0%, #08102a 60%, #141a3a 100%); background: linear-gradient(180deg, #02030a 0%, #08102a 60%, #141a3a 100%); }
+.ls-fireplace { background: #2e1c14; }
+.ls-fireplace .lsclock span { color: #f1dcc4; }
+.lcscene { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.lfl { -webkit-transform-origin: 0px 0px; transform-origin: 0px 0px; -webkit-animation: lflick .9s ease-in-out infinite; animation: lflick .9s ease-in-out infinite; }
+.lf2 { -webkit-animation-duration: .7s; animation-duration: .7s; -webkit-animation-delay: -.3s; animation-delay: -.3s; }
+.lf3 { -webkit-animation-duration: .55s; animation-duration: .55s; -webkit-animation-delay: -.1s; animation-delay: -.1s; }
+@-webkit-keyframes lflick { 0%, 100% { -webkit-transform: scale(1, 1) skewX(0); } 25% { -webkit-transform: scale(1.05, .9) skewX(3deg); } 50% { -webkit-transform: scale(.95, 1.08) skewX(-3deg); } 75% { -webkit-transform: scale(1.03, .95) skewX(2deg); } }
+@keyframes lflick { 0%, 100% { transform: scale(1, 1) skewX(0); } 25% { transform: scale(1.05, .9) skewX(3deg); } 50% { transform: scale(.95, 1.08) skewX(-3deg); } 75% { transform: scale(1.03, .95) skewX(2deg); } }
+.lspark { -webkit-animation: lspark 3s ease-out infinite; animation: lspark 3s ease-out infinite; }
+@-webkit-keyframes lspark { 0% { -webkit-transform: translate(0, 0); opacity: 1; } 100% { -webkit-transform: translate(14px, -190px); opacity: 0; } }
+@keyframes lspark { 0% { transform: translate(0, 0); opacity: 1; } 100% { transform: translate(14px, -190px); opacity: 0; } }
+.lcflick, .lcpool { -webkit-animation: lcflick 1.7s ease-in-out infinite alternate; animation: lcflick 1.7s ease-in-out infinite alternate; }
+@-webkit-keyframes lcflick { 0% { opacity: .03; } 50% { opacity: .09; } 100% { opacity: .05; } }
+@keyframes lcflick { 0% { opacity: .03; } 50% { opacity: .09; } 100% { opacity: .05; } }
+.lcpool { -webkit-animation-name: lcpool; animation-name: lcpool; }
+@-webkit-keyframes lcpool { 0% { opacity: .8; } 50% { opacity: 1; } 100% { opacity: .85; } }
+@keyframes lcpool { 0% { opacity: .8; } 50% { opacity: 1; } 100% { opacity: .85; } }
+.lcandle { -webkit-transform-origin: 20px 31px; transform-origin: 20px 31px; -webkit-animation: lflick .8s ease-in-out infinite; animation: lflick .8s ease-in-out infinite; }
+.lgbreath { -webkit-animation: lgbreath 4s ease-in-out infinite alternate; animation: lgbreath 4s ease-in-out infinite alternate; }
+@-webkit-keyframes lgbreath { 0% { -webkit-transform: translate(-30px, -86px); } 100% { -webkit-transform: translate(-30px, -87.2px); } }
+@keyframes lgbreath { 0% { transform: translate(-30px, -86px); } 100% { transform: translate(-30px, -87.2px); } }
+.lsnow { -webkit-animation: lsnow 8s linear infinite; animation: lsnow 8s linear infinite; }
+@-webkit-keyframes lsnow { 0% { -webkit-transform: translate(0, 0); } 100% { -webkit-transform: translate(-20px, 340px); } }
+@keyframes lsnow { 0% { transform: translate(0, 0); } 100% { transform: translate(-20px, 340px); } }
+
+/* walkers stand on the ground: a warm pool of lantern light at their feet, only a slight bob */
+.lwpool { position: absolute; left: -10%; right: -30%; bottom: -4%; height: 12%; border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255,190,110,.32) 0%, rgba(255,170,80,.12) 45%, rgba(255,170,80,0) 72%); }
+.lswalk.lwl .lwpool { left: -30%; right: -10%; }
+@-webkit-keyframes lwbob { 0% { -webkit-transform: translateY(0); } 100% { -webkit-transform: translateY(-1.2%); } }
+@keyframes lwbob { 0% { transform: translateY(0); } 100% { transform: translateY(-1.2%); } }
+
+/* start screen „Heinzelmännchen klopft an“: he walks in with his lantern and lights up the screen (0–3 s), turns,
+   comes close and knocks three times on the glass (3–4.5 s), points to the middle: the lantern of the logo appears
+   and lights up at 5.6 s as in the normal start screen (sound: intro-gnome.mp3, the same times) */
+.spg { display: none; position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.sp-gnome .spg { display: block !important; }
+.spg-beam { position: absolute; left: -32vmin; top: -32vmin; width: 64vmin; height: 64vmin; border-radius: 50%; opacity: .9;
+  background: radial-gradient(circle, rgba(255,214,150,.26) 0%, rgba(255,190,110,.1) 40%, rgba(255,190,110,0) 70%);
+  -webkit-animation: spgBeam 3s linear forwards, spgBeamC .7s 4.6s ease-in-out forwards, spgOff .6s 6s ease-in forwards;
+  animation: spgBeam 3s linear forwards, spgBeamC .7s 4.6s ease-in-out forwards, spgOff .6s 6s ease-in forwards; }
+@keyframes spgBeam { 0% { transform: translate(-75vw, 12vh); } 25% { transform: translate(-42vw, -26vh); } 45% { transform: translate(-12vw, 16vh); }
+  65% { transform: translate(24vw, -22vh); } 85% { transform: translate(8vw, 12vh); } 100% { transform: translate(-30vw, 2vh); } }
+@-webkit-keyframes spgBeam { 0% { -webkit-transform: translate(-75vw, 12vh); } 25% { -webkit-transform: translate(-42vw, -26vh); } 45% { -webkit-transform: translate(-12vw, 16vh); }
+  65% { -webkit-transform: translate(24vw, -22vh); } 85% { -webkit-transform: translate(8vw, 12vh); } 100% { -webkit-transform: translate(-30vw, 2vh); } }
+@keyframes spgBeamC { 0% { transform: translate(-30vw, 2vh); } 100% { transform: translate(0, -7vh); } }
+@-webkit-keyframes spgBeamC { 0% { -webkit-transform: translate(-30vw, 2vh); } 100% { -webkit-transform: translate(0, -7vh); } }
+@keyframes spgOff { to { opacity: 0; } }
+@-webkit-keyframes spgOff { to { opacity: 0; } }
+@keyframes spgOn { to { opacity: 1; } }
+@-webkit-keyframes spgOn { to { opacity: 1; } }
+.spg-walk, .spg-front { position: absolute; left: -640px; top: -250px; width: 260px; height: 338px; }
+.spg-walk { -webkit-animation: spgIn 3s linear forwards, spgOff .05s 3s forwards; animation: spgIn 3s linear forwards, spgOff .05s 3s forwards; }
+@keyframes spgIn { 0% { transform: translateX(-42vw); } 100% { transform: translateX(0); } }
+@-webkit-keyframes spgIn { 0% { -webkit-transform: translateX(-42vw); } 100% { -webkit-transform: translateX(0); } }
+.spg-bob { width: 100%; height: 100%; -webkit-animation: spgBob .45s ease-in-out 6 alternate; animation: spgBob .45s ease-in-out 6 alternate; }
+@keyframes spgBob { to { transform: translateY(-1.5%); } }
+@-webkit-keyframes spgBob { to { -webkit-transform: translateY(-1.5%); } }
+.spg-leg { -webkit-transform-origin: 30px 62px; transform-origin: 30px 62px; -webkit-animation: spgStep .45s ease-in-out 6 alternate; animation: spgStep .45s ease-in-out 6 alternate; }
+.spg-lb { -webkit-animation-direction: alternate-reverse; animation-direction: alternate-reverse; }
+@keyframes spgStep { 0% { transform: rotate(-14deg); } 100% { transform: rotate(14deg); } }
+@-webkit-keyframes spgStep { 0% { -webkit-transform: rotate(-14deg); } 100% { -webkit-transform: rotate(14deg); } }
+.spg-front { opacity: 0; -webkit-transform-origin: 50% 100%; transform-origin: 50% 100%;
+  -webkit-animation: spgOn .05s 3s forwards, spgNear 1.6s 3.05s ease-in-out forwards; animation: spgOn .05s 3s forwards, spgNear 1.6s 3.05s ease-in-out forwards; }
+@keyframes spgNear { 0% { transform: scale(1); } 22%, 80% { transform: scale(1.4); } 100% { transform: scale(1); } }
+@-webkit-keyframes spgNear { 0% { -webkit-transform: scale(1); } 22%, 80% { -webkit-transform: scale(1.4); } 100% { -webkit-transform: scale(1); } }
+.spg-arm-rest { -webkit-animation: spgOff .01s 3.4s forwards; animation: spgOff .01s 3.4s forwards; }
+.spg-arm-knock { opacity: 0; -webkit-animation: spgOn .01s 3.4s forwards, spgOff .01s 4.5s forwards; animation: spgOn .01s 3.4s forwards, spgOff .01s 4.5s forwards; }
+.spg-arm-point { opacity: 0; -webkit-animation: spgOn .01s 4.5s forwards; animation: spgOn .01s 4.5s forwards; }
+.spg-fist { -webkit-transform-origin: 80px 64px; transform-origin: 80px 64px; -webkit-animation: spgKnock .27s 3.5s 3 ease-in-out; animation: spgKnock .27s 3.5s 3 ease-in-out; }
+@keyframes spgKnock { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.35); } }
+@-webkit-keyframes spgKnock { 0%, 100% { -webkit-transform: scale(1); } 50% { -webkit-transform: scale(1.35); } }
+.spg-ring { position: absolute; left: 80%; top: 49%; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%;
+  border: 3px solid rgba(255,236,190,.8); opacity: 0; -webkit-animation: spgRing .27s 3.635s 3 ease-out; animation: spgRing .27s 3.635s 3 ease-out; }
+@keyframes spgRing { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(3.2); opacity: 0; } }
+@-webkit-keyframes spgRing { 0% { -webkit-transform: scale(.4); opacity: 1; } 100% { -webkit-transform: scale(3.2); opacity: 0; } }
+/* the logo: appears while he points (4.8 s), lights up at 5.6 s - the normal start screen, 5.6 s later */
+.sp-gnome .sp-body { -webkit-animation: spFade .6s 4.8s ease-out forwards; animation: spFade .6s 4.8s ease-out forwards; }
+.sp-gnome .splash-glow { -webkit-animation-delay: 6.1s; animation-delay: 6.1s; }
+.sp-gnome .sp-dark { -webkit-animation-delay: 6.1s; animation-delay: 6.1s; }
+.sp-gnome .sp-flame { -webkit-animation-delay: 6.1s, 6.9s; animation-delay: 6.1s, 6.9s; }
+.sp-gnome .sp-rays line { -webkit-animation-delay: 6.35s; animation-delay: 6.35s; }
+.sp-gnome .sp-rays line:nth-child(2), .sp-gnome .sp-rays line:nth-child(5) { -webkit-animation-delay: 6.4s; animation-delay: 6.4s; }
+.sp-gnome .sp-rays line:nth-child(3), .sp-gnome .sp-rays line:nth-child(6) { -webkit-animation-delay: 6.45s; animation-delay: 6.45s; }
+.sp-gnome .splash-title { -webkit-animation-delay: 6.65s; animation-delay: 6.65s; }
+.sp-gnome .splash-sub { -webkit-animation-delay: 7.1s; animation-delay: 7.1s; }
+@media (max-width: 1100px) { .spg-walk, .spg-front { left: -450px; top: -180px; width: 190px; height: 247px; } }
+@media (max-width: 760px) { .spg-walk, .spg-front { left: -215px; top: -92px; width: 106px; height: 138px; } }
+
+.wh.wsub{font-size:1.2rem;margin-top:1.6em;padding-top:.8em;border-top:1px solid #ffffff1a}
+
+/* start screen „Heinzelmännchen schaut herein“: close to the glass only head and lantern hand show. Bottom right he peeks
+   in and searches (0–2.6 s), gone; bottom left again (2.6–4.2 s), knocks three times (4.2–5 s), points to the middle:
+   the logo appears and lights up at 6 s (sound: intro-peek.mp3, the same times) */
+.spp { display: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; }
+.sp-peek .spp { display: block !important; }
+.spp-r, .spp-l { position: absolute; bottom: 4vmin; width: 56vmin; height: 56vmin; }
+.spp-r { right: 0; -webkit-transform-origin: 100% 100%; transform-origin: 100% 100%; -webkit-transform: translateX(135%); transform: translateX(135%);
+  -webkit-animation: sppR 2.6s ease-in-out forwards; animation: sppR 2.6s ease-in-out forwards; }
+@keyframes sppR { 0% { transform: translateX(135%) rotate(0); } 20% { transform: translateX(40%) rotate(-12deg); } 45% { transform: translateX(40%) rotate(-5deg); }
+  70% { transform: translateX(36%) rotate(-14deg); } 86% { transform: translateX(40%) rotate(-9deg); } 100% { transform: translateX(135%) rotate(-9deg); } }
+@-webkit-keyframes sppR { 0% { -webkit-transform: translateX(135%) rotate(0); } 20% { -webkit-transform: translateX(40%) rotate(-12deg); } 45% { -webkit-transform: translateX(40%) rotate(-5deg); }
+  70% { -webkit-transform: translateX(36%) rotate(-14deg); } 86% { -webkit-transform: translateX(40%) rotate(-9deg); } 100% { -webkit-transform: translateX(135%) rotate(-9deg); } }
+.spp-l { left: 0; -webkit-transform-origin: 0 100%; transform-origin: 0 100%; -webkit-transform: translateX(-135%); transform: translateX(-135%);
+  -webkit-animation: sppL 1.6s 2.6s ease-in-out forwards; animation: sppL 1.6s 2.6s ease-in-out forwards; }
+@keyframes sppL { 0% { transform: translateX(-135%) rotate(0); } 32% { transform: translateX(-40%) rotate(12deg); } 65% { transform: translateX(-40%) rotate(5deg); } 100% { transform: translateX(-30%) rotate(3deg); } }
+@-webkit-keyframes sppL { 0% { -webkit-transform: translateX(-135%) rotate(0); } 32% { -webkit-transform: translateX(-40%) rotate(12deg); } 65% { -webkit-transform: translateX(-40%) rotate(5deg); } 100% { -webkit-transform: translateX(-30%) rotate(3deg); } }
+.spp-flip { width: 100%; height: 100%; -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+/* searching: the eyes look around, the brows go up, the lantern swings */
+.spp-r .spp-eyes { -webkit-animation: sppLook 2.6s ease-in-out forwards; animation: sppLook 2.6s ease-in-out forwards; }
+.spp-l .spp-eyes { -webkit-animation: sppLook2 1.6s 2.6s ease-in-out forwards, sppLookC .3s 5s ease-out forwards; animation: sppLook2 1.6s 2.6s ease-in-out forwards, sppLookC .3s 5s ease-out forwards; }
+@keyframes sppLook { 0%, 20% { transform: translate(0, 0); } 35% { transform: translate(-5px, 1px); } 55% { transform: translate(-4px, -4px); } 75% { transform: translate(3px, -2px); } 100% { transform: translate(-5px, 0); } }
+@-webkit-keyframes sppLook { 0%, 20% { -webkit-transform: translate(0, 0); } 35% { -webkit-transform: translate(-5px, 1px); } 55% { -webkit-transform: translate(-4px, -4px); } 75% { -webkit-transform: translate(3px, -2px); } 100% { -webkit-transform: translate(-5px, 0); } }
+@keyframes sppLook2 { 0%, 30% { transform: translate(0, 0); } 55% { transform: translate(-5px, -3px); } 80% { transform: translate(2px, 1px); } 100% { transform: translate(0, 0); } }
+@-webkit-keyframes sppLook2 { 0%, 30% { -webkit-transform: translate(0, 0); } 55% { -webkit-transform: translate(-5px, -3px); } 80% { -webkit-transform: translate(2px, 1px); } 100% { -webkit-transform: translate(0, 0); } }
+@keyframes sppLookC { to { transform: translate(-5px, -3px); } }
+@-webkit-keyframes sppLookC { to { -webkit-transform: translate(-5px, -3px); } }
+.spp-brows { -webkit-animation: sppBrow .65s ease-in-out 4 alternate; animation: sppBrow .65s ease-in-out 4 alternate; }
+.spp-l .spp-brows { -webkit-animation-delay: 2.6s; animation-delay: 2.6s; -webkit-animation-iteration-count: 2; animation-iteration-count: 2; }
+@keyframes sppBrow { to { transform: translateY(-4px); } }
+@-webkit-keyframes sppBrow { to { -webkit-transform: translateY(-4px); } }
+.spp-lamp { -webkit-transform-origin: 44px 182px; transform-origin: 44px 182px; -webkit-animation: sppSwing 1.3s ease-in-out 2 alternate; animation: sppSwing 1.3s ease-in-out 2 alternate; }
+.spp-l .spp-lamp { -webkit-animation-delay: 2.6s; animation-delay: 2.6s; -webkit-animation-duration: .8s; animation-duration: .8s; }
+@keyframes sppSwing { 0% { transform: rotate(6deg); } 100% { transform: rotate(-8deg); } }
+@-webkit-keyframes sppSwing { 0% { -webkit-transform: rotate(6deg); } 100% { -webkit-transform: rotate(-8deg); } }
+/* knocking and pointing: only in the left corner */
+.spp-fist, .spp-point { opacity: 0; }
+.spp-l .spp-fist { -webkit-animation: spgOn .01s 4.1s forwards, spgOff .01s 5s forwards; animation: spgOn .01s 4.1s forwards, spgOff .01s 5s forwards; }
+.spp-l .spp-point { -webkit-animation: spgOn .01s 5s forwards; animation: spgOn .01s 5s forwards; }
+.spp-knock { -webkit-transform-origin: 42px 82px; transform-origin: 42px 82px; -webkit-animation: spgKnock .27s 4.2s 3 ease-in-out; animation: spgKnock .27s 4.2s 3 ease-in-out; }
+.spp-ring { opacity: 0; -webkit-transform-origin: 42px 82px; transform-origin: 42px 82px; -webkit-animation: spgRing .27s 4.335s 3 ease-out; animation: spgRing .27s 4.335s 3 ease-out; }
+/* the logo: appears while he points (5.2 s), lights up at 6 s */
+.sp-peek .sp-body { -webkit-animation: spFade .6s 5.2s ease-out forwards; animation: spFade .6s 5.2s ease-out forwards; }
+.sp-peek .splash-glow { -webkit-animation-delay: 6.5s; animation-delay: 6.5s; }
+.sp-peek .sp-dark { -webkit-animation-delay: 6.5s; animation-delay: 6.5s; }
+.sp-peek .sp-flame { -webkit-animation-delay: 6.5s, 7.3s; animation-delay: 6.5s, 7.3s; }
+.sp-peek .sp-rays line { -webkit-animation-delay: 6.75s; animation-delay: 6.75s; }
+.sp-peek .sp-rays line:nth-child(2), .sp-peek .sp-rays line:nth-child(5) { -webkit-animation-delay: 6.8s; animation-delay: 6.8s; }
+.sp-peek .sp-rays line:nth-child(3), .sp-peek .sp-rays line:nth-child(6) { -webkit-animation-delay: 6.85s; animation-delay: 6.85s; }
+.sp-peek .splash-title { -webkit-animation-delay: 7.05s; animation-delay: 7.05s; }
+.sp-peek .splash-sub { -webkit-animation-delay: 7.5s; animation-delay: 7.5s; }
+
+/* more life by the fire: drinking, reading, roasting marshmallows, getting up (all slow loops, each gnome in his own time) */
+.lgdrink, .lgsip { -webkit-transform-origin: 36px 47px; transform-origin: 36px 47px; -webkit-animation: lgdrink 10s ease-in-out infinite; animation: lgdrink 10s ease-in-out infinite; }
+@keyframes lgdrink { 0%, 55%, 88%, 100% { transform: none; } 62%, 80% { transform: translate(-9px, 1px) rotate(-50deg); } }
+@-webkit-keyframes lgdrink { 0%, 55%, 88%, 100% { -webkit-transform: none; } 62%, 80% { -webkit-transform: translate(-9px, 1px) rotate(-50deg); } }
+.lgsip { -webkit-animation: lgsip 30s ease-in-out infinite; animation: lgsip 30s ease-in-out infinite; }
+@keyframes lgsip { 0%, 64%, 72%, 80%, 88%, 100% { transform: none; } 66%, 70%, 82%, 86% { transform: translate(-9px, 1px) rotate(-50deg); } }
+@-webkit-keyframes lgsip { 0%, 64%, 72%, 80%, 88%, 100% { -webkit-transform: none; } 66%, 70%, 82%, 86% { -webkit-transform: translate(-9px, 1px) rotate(-50deg); } }
+.lgpage { -webkit-transform-origin: 49.5px 42px; transform-origin: 49.5px 42px; -webkit-animation: lgpage 7s ease-in-out infinite; animation: lgpage 7s ease-in-out infinite; }
+@keyframes lgpage { 0%, 80% { transform: scaleX(1); } 90%, 100% { transform: scaleX(-1); } }
+@-webkit-keyframes lgpage { 0%, 80% { -webkit-transform: scaleX(1); } 90%, 100% { -webkit-transform: scaleX(-1); } }
+.lgstick { -webkit-animation: lgstick 14s ease-in-out infinite; animation: lgstick 14s ease-in-out infinite; }
+@keyframes lgstick { 0%, 45%, 64%, 100% { transform: translate(0, 0); } 52%, 58% { transform: translate(-108px, -12px); } }
+@-webkit-keyframes lgstick { 0%, 45%, 64%, 100% { -webkit-transform: translate(0, 0); } 52%, 58% { -webkit-transform: translate(-108px, -12px); } }
+.lgmallow { -webkit-animation: lgmallow 14s linear infinite; animation: lgmallow 14s linear infinite; }
+@keyframes lgmallow { 0% { fill: #fbf6ec; opacity: 1; } 45% { fill: #d79a4e; opacity: 1; } 54% { fill: #b9722f; opacity: 1; } 56%, 63% { opacity: 0; } 64%, 100% { fill: #fbf6ec; opacity: 1; } }
+@-webkit-keyframes lgmallow { 0% { fill: #fbf6ec; opacity: 1; } 45% { fill: #d79a4e; opacity: 1; } 54% { fill: #b9722f; opacity: 1; } 56%, 63% { opacity: 0; } 64%, 100% { fill: #fbf6ec; opacity: 1; } }
+.lgsitc { -webkit-animation: lgsitc 18s linear infinite; animation: lgsitc 18s linear infinite; }
+@keyframes lgsitc { 0%, 54%, 86%, 100% { opacity: 1; } 56%, 84% { opacity: 0; } }
+@-webkit-keyframes lgsitc { 0%, 54%, 86%, 100% { opacity: 1; } 56%, 84% { opacity: 0; } }
+.lgstandc { opacity: 0; -webkit-animation: lgstandc 18s linear infinite; animation: lgstandc 18s linear infinite; }
+@keyframes lgstandc { 0%, 54%, 86%, 100% { opacity: 0; } 56%, 84% { opacity: 1; } }
+@-webkit-keyframes lgstandc { 0%, 54%, 86%, 100% { opacity: 0; } 56%, 84% { opacity: 1; } }
+.lgstretch { -webkit-transform-origin: 30px 48px; transform-origin: 30px 48px; -webkit-animation: lgstretch 1.6s ease-in-out infinite alternate; animation: lgstretch 1.6s ease-in-out infinite alternate; }
+@keyframes lgstretch { 0% { transform: rotate(-5deg); } 100% { transform: rotate(5deg); } }
+@-webkit-keyframes lgstretch { 0% { -webkit-transform: rotate(-5deg); } 100% { -webkit-transform: rotate(5deg); } }
+/* the fireplace: sitting without a drink, gets up, walks to the side table, back with a mug, sits and drinks (30 s) */
+.lfsit1 { -webkit-animation: lfsit1 30s linear infinite; animation: lfsit1 30s linear infinite; }
+@keyframes lfsit1 { 0%, 19%, 98%, 100% { opacity: 1; } 20%, 96% { opacity: 0; } }
+@-webkit-keyframes lfsit1 { 0%, 19%, 98%, 100% { opacity: 1; } 20%, 96% { opacity: 0; } }
+.lfsit2 { opacity: 0; -webkit-animation: lfsit2 30s linear infinite; animation: lfsit2 30s linear infinite; }
+@keyframes lfsit2 { 0%, 57%, 98%, 100% { opacity: 0; } 58%, 96% { opacity: 1; } }
+@-webkit-keyframes lfsit2 { 0%, 57%, 98%, 100% { opacity: 0; } 58%, 96% { opacity: 1; } }
+.lfgo { opacity: 0; -webkit-animation: lfgo 30s linear infinite; animation: lfgo 30s linear infinite; }
+@keyframes lfgo { 0%, 19% { opacity: 0; transform: translateX(0); } 20% { opacity: 1; transform: translateX(0); } 32% { transform: translateX(-120px); } 44% { opacity: 1; transform: translateX(-120px); } 45%, 100% { opacity: 0; transform: translateX(-120px); } }
+@-webkit-keyframes lfgo { 0%, 19% { opacity: 0; -webkit-transform: translateX(0); } 20% { opacity: 1; -webkit-transform: translateX(0); } 32% { -webkit-transform: translateX(-120px); } 44% { opacity: 1; -webkit-transform: translateX(-120px); } 45%, 100% { opacity: 0; -webkit-transform: translateX(-120px); } }
+.lfback { opacity: 0; -webkit-animation: lfback 30s linear infinite; animation: lfback 30s linear infinite; }
+@keyframes lfback { 0%, 44% { opacity: 0; transform: translateX(-120px); } 45% { opacity: 1; transform: translateX(-120px); } 56% { opacity: 1; transform: translateX(0); } 57%, 100% { opacity: 0; transform: translateX(0); } }
+@-webkit-keyframes lfback { 0%, 44% { opacity: 0; -webkit-transform: translateX(-120px); } 45% { opacity: 1; -webkit-transform: translateX(-120px); } 56% { opacity: 1; -webkit-transform: translateX(0); } 57%, 100% { opacity: 0; -webkit-transform: translateX(0); } }
+
+/* the marshmallow: roasting, then the arm bends and the stick turns - the marshmallow at his mouth, eaten, a new one */
+.lgroast { -webkit-transform-origin: 36px 47px; transform-origin: 36px 47px; -webkit-animation: lgroast 14s ease-in-out infinite; animation: lgroast 14s ease-in-out infinite; }
+@keyframes lgroast { 0%, 45%, 66%, 100% { transform: none; } 54%, 60% { transform: rotate(-75deg); } }
+@-webkit-keyframes lgroast { 0%, 45%, 66%, 100% { -webkit-transform: none; } 54%, 60% { -webkit-transform: rotate(-75deg); } }
+.lgroasts { -webkit-transform-origin: 56px 58px; transform-origin: 56px 58px; -webkit-animation: lgroasts 14s ease-in-out infinite; animation: lgroasts 14s ease-in-out infinite; }
+@keyframes lgroasts { 0%, 45%, 66%, 100% { transform: none; } 54%, 60% { transform: rotate(-159deg); } }
+@-webkit-keyframes lgroasts { 0%, 45%, 66%, 100% { -webkit-transform: none; } 54%, 60% { -webkit-transform: rotate(-159deg); } }
+@keyframes lgmallow { 0% { fill: #fbf6ec; opacity: 1; } 45% { fill: #d79a4e; opacity: 1; } 56% { fill: #b9722f; opacity: 1; } 58%, 64% { opacity: 0; } 65%, 100% { fill: #fbf6ec; opacity: 1; } }
+@-webkit-keyframes lgmallow { 0% { fill: #fbf6ec; opacity: 1; } 45% { fill: #d79a4e; opacity: 1; } 56% { fill: #b9722f; opacity: 1; } 58%, 64% { opacity: 0; } 65%, 100% { fill: #fbf6ec; opacity: 1; } }
+.lgpage { -webkit-transform-origin: 49px 51px; transform-origin: 49px 51px; }
+@keyframes lgpage { 0%, 80% { transform: rotate(0); } 90%, 100% { transform: rotate(56deg); } }
+@-webkit-keyframes lgpage { 0%, 80% { -webkit-transform: rotate(0); } 90%, 100% { -webkit-transform: rotate(56deg); } }
+/* out of the tent to the fire and back (40 s) */
+.lgtsit { opacity: 0; -webkit-animation: lgtsit 40s linear infinite; animation: lgtsit 40s linear infinite; }
+@keyframes lgtsit { 0%, 12% { opacity: 0; } 12.5%, 80% { opacity: 1; } 80.5%, 100% { opacity: 0; } }
+@-webkit-keyframes lgtsit { 0%, 12% { opacity: 0; } 12.5%, 80% { opacity: 1; } 80.5%, 100% { opacity: 0; } }
+.lgtout { opacity: 0; -webkit-animation: lgtout 40s linear infinite; animation: lgtout 40s linear infinite; }
+@keyframes lgtout { 0% { opacity: 0; transform: translate(235px, -40px) scale(.85); } 2% { opacity: 1; transform: translate(235px, -40px) scale(.85); }
+  12% { opacity: 1; transform: translate(0, 0) scale(1); } 12.5%, 100% { opacity: 0; transform: translate(0, 0) scale(1); } }
+@-webkit-keyframes lgtout { 0% { opacity: 0; -webkit-transform: translate(235px, -40px) scale(.85); } 2% { opacity: 1; -webkit-transform: translate(235px, -40px) scale(.85); }
+  12% { opacity: 1; -webkit-transform: translate(0, 0) scale(1); } 12.5%, 100% { opacity: 0; -webkit-transform: translate(0, 0) scale(1); } }
+.lgtback { opacity: 0; -webkit-animation: lgtback 40s linear infinite; animation: lgtback 40s linear infinite; }
+@keyframes lgtback { 0%, 80% { opacity: 0; transform: translate(0, 0) scale(1); } 80.5% { opacity: 1; transform: translate(0, 0) scale(1); }
+  92% { opacity: 1; transform: translate(235px, -40px) scale(.85); } 94%, 100% { opacity: 0; transform: translate(235px, -40px) scale(.85); } }
+@-webkit-keyframes lgtback { 0%, 80% { opacity: 0; -webkit-transform: translate(0, 0) scale(1); } 80.5% { opacity: 1; -webkit-transform: translate(0, 0) scale(1); }
+  92% { opacity: 1; -webkit-transform: translate(235px, -40px) scale(.85); } 94%, 100% { opacity: 0; -webkit-transform: translate(235px, -40px) scale(.85); } }
+
+/* reading: the book tilts a little now and then, a page flicks over at the top */
+.lgread { -webkit-transform-origin: 50px 51px; transform-origin: 50px 51px; -webkit-animation: lgread 9s ease-in-out infinite; animation: lgread 9s ease-in-out infinite; }
+@keyframes lgread { 0%, 40%, 100% { transform: rotate(0); } 55%, 85% { transform: rotate(-6deg); } }
+@-webkit-keyframes lgread { 0%, 40%, 100% { -webkit-transform: rotate(0); } 55%, 85% { -webkit-transform: rotate(-6deg); } }
+.lgpage { -webkit-transform-origin: 44.6px 37.6px; transform-origin: 44.6px 37.6px; }
+@keyframes lgpage { 0%, 80%, 100% { transform: rotate(0); opacity: 0; } 84% { opacity: 1; transform: rotate(-60deg); } 92% { opacity: 1; transform: rotate(-150deg); } 95% { opacity: 0; transform: rotate(-170deg); } }
+@-webkit-keyframes lgpage { 0%, 80%, 100% { -webkit-transform: rotate(0); opacity: 0; } 84% { opacity: 1; -webkit-transform: rotate(-60deg); } 92% { opacity: 1; -webkit-transform: rotate(-150deg); } 95% { opacity: 0; -webkit-transform: rotate(-170deg); } }
+
+/* arms with elbows (2026-12-29): roasting = upper arm a little forward, the forearm bends up, the stick turns to the mouth */
+.lgroast { -webkit-transform-origin: 36px 47px; transform-origin: 36px 47px; -webkit-animation: lgroast 14s ease-in-out infinite; animation: lgroast 14s ease-in-out infinite; }
+@keyframes lgroast { 0%, 45%, 66%, 100% { transform: none; } 54%, 60% { transform: rotate(-10deg); } }
+@-webkit-keyframes lgroast { 0%, 45%, 66%, 100% { -webkit-transform: none; } 54%, 60% { -webkit-transform: rotate(-10deg); } }
+.lgfore { -webkit-transform-origin: 42px 57px; transform-origin: 42px 57px; -webkit-animation: lgfore 14s ease-in-out infinite; animation: lgfore 14s ease-in-out infinite; }
+@keyframes lgfore { 0%, 45%, 66%, 100% { transform: none; } 54%, 60% { transform: rotate(-42.2deg); } }
+@-webkit-keyframes lgfore { 0%, 45%, 66%, 100% { -webkit-transform: none; } 54%, 60% { -webkit-transform: rotate(-42.2deg); } }
+.lgroasts { -webkit-transform-origin: 54.5px 57px; transform-origin: 54.5px 57px; -webkit-animation: lgroasts 14s ease-in-out infinite; animation: lgroasts 14s ease-in-out infinite; }
+@keyframes lgroasts { 0%, 45%, 66%, 100% { transform: none; } 54%, 60% { transform: rotate(-131.9deg); } }
+@-webkit-keyframes lgroasts { 0%, 45%, 66%, 100% { -webkit-transform: none; } 54%, 60% { -webkit-transform: rotate(-131.9deg); } }
+/* the lantern carried on its bail swings with the steps */
+.lwswing { -webkit-animation: lwswing .9s ease-in-out infinite alternate; animation: lwswing .9s ease-in-out infinite alternate; }
+@keyframes lwswing { 0% { transform: rotate(-5deg); } 100% { transform: rotate(5deg); } }
+@-webkit-keyframes lwswing { 0% { -webkit-transform: rotate(-5deg); } 100% { -webkit-transform: rotate(5deg); } }
+.lwpool { background: radial-gradient(ellipse at center, rgba(150,160,255,.28), rgba(110,92,231,0) 70%) !important; }
+
+/* the splash walker's lantern swings on its bail */
+.spg-swing { -webkit-transform-origin: 50.4px 56px; transform-origin: 50.4px 56px; -webkit-animation: lwswing .45s ease-in-out infinite alternate; animation: lwswing .45s ease-in-out infinite alternate; }
+
+/* a walker going left is drawn mirrored: the lantern is turned back so that the logo shows the right way round */
+.lswalk.lwl .lwlogo { -webkit-transform: translate(64px, 0) scaleX(-1); transform: translate(64px, 0) scaleX(-1); }

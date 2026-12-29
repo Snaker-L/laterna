@@ -211,14 +211,16 @@ def cleanup_offline() -> int:
     return n
 
 
-# ---------------------------------------------------------------- moving existing offline copies
-# After the offline folder was changed, the copies made before stay where they are (their path is stored per copy).
-# The admin can move them into the current folder: one file after the other, copied under a .part name, renamed,
-# then the stored path is switched and only after that the old file goes. A device downloading the old file at that
-# moment keeps reading it (an open file survives its deletion), the next download already gets the new one.
+# ---------------------------------------------------------------- moving existing files after a folder change
+# After the folder for optimised versions or offline copies was changed, the files made before stay where they are
+# (their path is stored per file). The admin can move them into the current folder: one file after the other, copied
+# under a .part name, renamed, then the stored path is switched and only after that the old file goes. A device
+# reading the old file at that moment keeps reading it (an open file survives its deletion), the next request
+# already gets the new one.
 
-_move = {"running": False, "total": 0, "done": 0, "failed": 0, "bytes": 0, "current": "", "error": "", "finished_at": 0}
+_move = {"running": False, "total": 0, "done": 0, "failed": 0, "bytes": 0, "current": "", "error": "", "finished_at": 0, "group": ""}
 _move_lock = threading.Lock()
+GROUPS = ("offline", "optimized")
 
 
 def _in_dir(path: str, d: Path) -> bool:
@@ -228,40 +230,72 @@ def _in_dir(path: str, d: Path) -> bool:
         return False
 
 
-def offline_elsewhere() -> list[dict]:
-    """Finished offline copies that are not in the folder new offline copies go to (and whose file is there)."""
-    target = out_dir(OFFLINE_PROFILES[0])
+def files_elsewhere(group: str | None = None) -> list[dict]:
+    """Finished files (offline copies, optimised versions or both) that are not in the folder new ones of their kind
+    go to (and whose file is there). Each row carries its target folder."""
+    ph = ",".join("?" * len(OFFLINE_PROFILES))
+    cond = {"offline": f" AND o.profile IN ({ph})", "optimized": f" AND o.profile NOT IN ({ph})"}.get(group or "", "")
     rows = db.q(f"""SELECT o.id, o.item_id, o.profile, o.path, o.size, i.title FROM optimized o JOIN items i ON i.id = o.item_id
-                    WHERE o.status = 'done' AND o.direct = 0 AND o.profile IN ({','.join('?' * len(OFFLINE_PROFILES))})""", OFFLINE_PROFILES)
-    return [r for r in rows if r["path"] and not _in_dir(r["path"], target) and os.path.exists(r["path"])]
+                    WHERE o.status = 'done' AND o.direct = 0{cond}""", OFFLINE_PROFILES if cond else ())
+    out = []
+    for r in rows:
+        target = out_dir(r["profile"])
+        if r["path"] and not _in_dir(r["path"], target) and os.path.exists(r["path"]):
+            out.append({**r, "target": target})
+    return out
+
+
+def offline_elsewhere() -> list[dict]:
+    return files_elsewhere("offline")
+
+
+def move_status() -> dict:
+    """Per group: how many files lie outside the current folder, how big, where they would go - and the running move."""
+    out = {**_move}
+    for g in GROUPS:
+        rest = files_elsewhere(g)
+        out[g] = {"elsewhere": len(rest), "elsewhere_size": sum(r["size"] or 0 for r in rest),
+                  "target": str(out_dir(OFFLINE_PROFILES[0] if g == "offline" else None))}
+    return out
 
 
 def move_offline_status() -> dict:
-    rest = offline_elsewhere()
-    return {**_move, "elsewhere": len(rest), "elsewhere_size": sum(r["size"] or 0 for r in rest), "target": str(out_dir(OFFLINE_PROFILES[0]))}
+    """The offline view's shape (elsewhere/elsewhere_size/target at the top)."""
+    st = move_status()
+    return {**{k: v for k, v in st.items() if k not in GROUPS}, **st["offline"]}
+
+
+def move_start(group: str | None = None) -> dict:
+    """Start moving (runs in a thread); group None = both. Raises ValueError (German) when it cannot start."""
+    what = {"offline": "Offline-Kopien", "optimized": "optimierten Versionen"}.get(group or "", "Dateien")
+    with _move_lock:
+        if _move["running"]:
+            raise ValueError("Es werden bereits Dateien verschoben – bitte warten, bis das fertig ist")
+        rows = files_elsewhere(group)
+        if not rows:
+            raise ValueError(f"Alle {what} liegen schon im aktuellen Ordner")
+        need: dict[str, float] = {}
+        for r in rows:
+            t = r["target"]
+            try:
+                t.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                raise ValueError(f"Ordner nicht anlegbar: {t} ({e.strerror or e})")
+            # files on the same drive only get renamed and need no room; for the others the brake must still hold afterwards
+            if not _same_drive(r["path"], t):
+                need[str(t)] = need.get(str(t), 0) + (r["size"] or 0) / 2 ** 30
+        for t, gb in need.items():
+            prof = OFFLINE_PROFILES[0] if any(r["profile"] in OFFLINE_PROFILES and str(r["target"]) == t for r in rows) else None
+            free, keep = free_gb(Path(t)), min_free_gb(prof)
+            if free - gb < keep:
+                raise ValueError(f"Zu wenig Platz in {t}: {gb:.1f} GB nötig, {free:.1f} GB frei, Mindestwert {keep:g} GB muss frei bleiben")
+        _move.update(running=True, total=len(rows), done=0, failed=0, bytes=0, current="", error="", finished_at=0, group=group or "")
+    threading.Thread(target=_move_all, args=(rows, what), daemon=True, name="laterna-files-move").start()
+    return move_status()
 
 
 def move_offline_start() -> dict:
-    """Start moving (runs in a thread). Raises ValueError (German) when it cannot start."""
-    with _move_lock:
-        if _move["running"]:
-            raise ValueError("Die Offline-Kopien werden bereits verschoben")
-        rows = offline_elsewhere()
-        if not rows:
-            raise ValueError("Alle Offline-Kopien liegen schon im aktuellen Ordner")
-        target = out_dir(OFFLINE_PROFILES[0])
-        try:
-            target.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            raise ValueError(f"Ordner für Offline-Kopien nicht anlegbar: {target} ({e.strerror or e})")
-        # copies on the same drive only get renamed and need no room; for the others the brake must still hold afterwards
-        need = sum((r["size"] or 0) for r in rows if not _same_drive(r["path"], target)) / 2 ** 30
-        free, keep = free_gb(target), min_free_gb(OFFLINE_PROFILES[0])
-        if need and free - need < keep:
-            raise ValueError(f"Zu wenig Platz in {target}: {need:.1f} GB nötig, {free:.1f} GB frei, "
-                             f"Mindestwert {keep:g} GB muss frei bleiben")
-        _move.update(running=True, total=len(rows), done=0, failed=0, bytes=0, current="", error="", finished_at=0)
-    threading.Thread(target=_move_all, args=(rows, target), daemon=True, name="laterna-offline-move").start()
+    move_start("offline")
     return move_offline_status()
 
 
@@ -301,15 +335,17 @@ def _move_one(r: dict, target: Path) -> None:
         try:
             os.remove(old)
         except OSError as e:  # e.g. a share that refuses to delete a file still being read: the copy works anyway
-            log.warning("Alte Offline-Kopie nicht löschbar (%s): %s", old, e)
+            log.warning("Alte Datei nicht löschbar (%s): %s", old, e)
 
 
-def _move_all(rows: list[dict], target: Path) -> None:
-    events.record("convert", f"Offline-Kopien verschieben: {len(rows)} nach {target}")
+def _move_all(rows: list[dict], what: str = "Dateien") -> None:
+    events.record("convert", f"{what} verschieben: {len(rows)} in den neuen Ordner")
     try:
         for r in rows:
+            target = r["target"]
             _move["current"] = r["title"] or os.path.basename(r["path"])
-            if not _same_drive(r["path"], target) and free_gb(target) - (r["size"] or 0) / 2 ** 30 < min_free_gb(OFFLINE_PROFILES[0]):
+            prof = OFFLINE_PROFILES[0] if r["profile"] in OFFLINE_PROFILES else None
+            if not _same_drive(r["path"], target) and free_gb(target) - (r["size"] or 0) / 2 ** 30 < min_free_gb(prof):
                 _move["error"] = f"Abgebrochen: zu wenig Platz in {target}"
                 break
             try:
@@ -319,10 +355,10 @@ def _move_all(rows: list[dict], target: Path) -> None:
             except OSError as e:
                 _move["failed"] += 1
                 _move["error"] = f"{_move['current']}: {e.strerror or e}"
-                log.warning("Offline-Kopie nicht verschoben (%s): %s", r["path"], e)
+                log.warning("Datei nicht verschoben (%s): %s", r["path"], e)
     finally:
         _move.update(running=False, current="", finished_at=int(time.time()))
-        msg = f"Offline-Kopien verschoben: {_move['done']} von {_move['total']}" + (f", {_move['failed']} fehlgeschlagen" if _move["failed"] else "")
+        msg = f"{what} verschoben: {_move['done']} von {_move['total']}" + (f", {_move['failed']} fehlgeschlagen" if _move["failed"] else "")
         log.info(msg)
         events.record("error" if _move["failed"] or _move["error"] else "convert", msg + (f" – {_move['error']}" if _move["error"] else ""))
 

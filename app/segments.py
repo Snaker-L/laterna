@@ -4,6 +4,7 @@ Episodes of one season share the same opening and closing music. ffmpeg's chroma
 the last minutes of every episode into an audio fingerprint (one 32-bit value per ~0.124 s); two episodes are then
 compared: the longest stretch of near-identical fingerprints at the start is the intro, at the end the credits.
 Results are kept in the 'segments' table and handed to the players with the item."""
+import json
 import logging
 import os
 import re
@@ -37,7 +38,8 @@ def fingerprint(path: str, start: float, length: float, audio_index: int | None 
         cmd += ["-map", f"0:{audio_index}"]
     cmd += ["-vn", "-sn", "-dn", "-ac", "1", "-ar", "11025", "-f", "chromaprint", "-fp_format", "raw", "-"]
     try:
-        out = subprocess.run(cmd, capture_output=True, timeout=1800 if length > 1200 else 300).stdout
+        # a window of a 4K file means gigabytes over the network (the picture is read along): 5 minutes were too short
+        out = subprocess.run(cmd, capture_output=True, timeout=1800 if length > 1200 else max(300, int(length * 2))).stdout
     except (subprocess.SubprocessError, OSError) as e:
         log.warning("Fingerabdruck fehlgeschlagen für %s: %s", path, e)
         return []
@@ -195,6 +197,7 @@ def detect_season(season_id: int, force: bool = False) -> dict:
             start = 0.0 if kind == "intro" else max(0.0, e["duration"] - win)
             part = f"{kind}:{lang}" if lang and amap[e["id"]] is not None else kind
             fps[e["id"]] = (start, _cached(e["id"], part, start, win, e["path"], amap[e["id"]] if part != kind else None))
+            state["step"] = state.get("step", 0) + 1  # progress within the show (page "Intro & Abspann")
         # a file that could not be read (share not mounted, file renamed) has no fingerprint: nothing may be marked
         # "analysed, nothing found" then - its neighbours lack a partner too - so the season is tried again next time
         unread = [e for e in eps if not fps[e["id"]][1]]
@@ -328,6 +331,11 @@ def detect_recaps(eps: list[dict], lang: str | None, amap: dict, force: bool = F
 
 def detect_show(show_id: int, force: bool = False) -> dict:
     total = {"seasons": 0, "intro": 0, "credits": 0, "recap": 0}
+    # steps for the progress: start and end of every episode in seasons with something to compare
+    n = db.q1("""SELECT COALESCE(SUM(c), 0) AS n FROM (SELECT COUNT(*) AS c FROM items e JOIN items s ON s.id = e.parent_id
+                 WHERE s.parent_id = ? AND s.type = 'season' AND e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL
+                   AND e.duration > 120 GROUP BY s.id HAVING COUNT(*) >= 2)""", (show_id,))["n"]
+    state.update({"step": 0, "steps": n * 2})
     for s in db.q("SELECT id FROM items WHERE parent_id = ? AND type = 'season' ORDER BY season_number", (show_id,)):
         r = detect_season(s["id"], force)
         total["seasons"] += 1; total["intro"] += r.get("intro", 0); total["credits"] += r.get("credits", 0); total["recap"] += r.get("recap", 0)
@@ -378,6 +386,25 @@ def blocked(show_id: int) -> str | None:
     return shares.blocked_by(_sample_path(show_id))
 
 
+def resume() -> None:
+    """After a restart: continue an interrupted detection with the shows it had not finished (the fingerprints made so
+    far are kept, so the show it was in goes on quickly)."""
+    raw = db.get_setting(RESUME_KEY)
+    if not raw or state.get("running"):
+        return
+    try:
+        d = json.loads(raw)
+        ids = [int(x) for x in d.get("ids") or []]
+    except (ValueError, TypeError):
+        db.set_setting(RESUME_KEY, None)
+        return
+    if ids:
+        log.info("Intro/Abspann: unterbrochene Erkennung wird fortgesetzt (%d Serie(n))", len(ids))
+        detect_async(show_ids=ids, force=bool(d.get("force")))
+    else:
+        db.set_setting(RESUME_KEY, None)
+
+
 def reopen_unread() -> int:
     """"Nothing found" without a fingerprint means the file could not be read back then (share missing): such episodes
     are open again, so the next run looks at them."""
@@ -391,20 +418,27 @@ def reopen_unread() -> int:
     return n
 
 
-def detect_async(library_id: int | None = None, show_id: int | None = None, force: bool = False) -> bool:
-    """Analyse in the background, one show after the other (runs after library scans)."""
+RESUME_KEY = "segments_resume"
+
+
+def detect_async(library_id: int | None = None, show_id: int | None = None, force: bool = False, show_ids: list[int] | None = None) -> bool:
+    """Analyse in the background, one show after the other (runs after library scans). The shows still to do are kept
+    in the settings: a restart or update in between continues with them (resume())."""
     def run():
         if not _lock.acquire(blocking=False):
             return
         try:
             reopen_unread()
-            shows = db.q("SELECT id, title FROM items WHERE id = ?", (show_id,)) if show_id else pending_shows(library_id)
+            ids = show_ids or ([show_id] if show_id else None)
+            shows = (db.q(f"SELECT id, title FROM items WHERE id IN ({','.join('?' * len(ids))})", ids) if ids
+                     else pending_shows(library_id))
             from . import shares
             bad = shares.broken()
             if bad:  # shows on a share that is not connected wait until it is back
                 shows = [sh for sh in shows if not shares.blocked_by(_sample_path(sh["id"]), bad)]
             state.update({"running": True, "done": 0, "total": len(shows)})
-            for sh in shows:
+            for i, sh in enumerate(shows):
+                db.set_setting(RESUME_KEY, json.dumps({"ids": [x["id"] for x in shows[i:]], "force": force}))
                 state["show"] = sh["title"]
                 t0 = time.time()
                 r = detect_show(sh["id"], force)
@@ -413,6 +447,7 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
         except Exception:  # noqa: BLE001
             log.exception("Intro-Erkennung fehlgeschlagen")
         finally:
+            db.set_setting(RESUME_KEY, None)  # finished (a restart never gets here: then resume() continues)
             state.update({"running": False, "show": None})
             _lock.release()
     threading.Thread(target=run, daemon=True, name="laterna-segments").start()

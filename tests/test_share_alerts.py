@@ -53,3 +53,19 @@ def test_pfade_auf_getrennter_freigabe_sind_gesperrt():
     assert shares.blocked_by("/medien/anderswo.mkv") is None
     shares._set_error(sid, None)
     assert shares.blocked_by(mp + "/Serien/x.mkv") is None
+
+
+def test_einmal_langsam_ist_kein_ausfall(monkeypatch):
+    sid = _share("Langsam", None)
+    others = [r["id"] for r in db.q("SELECT id FROM shares WHERE id != ?", (sid,))]
+    if others:
+        db.ex(f"UPDATE shares SET enabled = 0 WHERE id IN ({','.join('?' * len(others))})", others)
+    monkeypatch.setattr(shares, "is_mounted", lambda p: True)
+    monkeypatch.setattr(shares, "_responds", lambda p, timeout=30.0: False)
+    shares.watch_once()
+    assert not shares.get(sid)["last_error"]  # one check without an answer: wait for the next one
+    shares.watch_once()
+    assert shares.get(sid)["last_error"] == shares.LOST
+    monkeypatch.setattr(shares, "_responds", lambda p, timeout=30.0: True)
+    shares.watch_once()
+    assert not shares.get(sid)["last_error"]  # back: the notice goes away by itself

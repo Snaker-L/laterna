@@ -40,6 +40,9 @@ DEFAULTS = {
     "extras_local": True, "extras_youtube": True,
     # Mediatheken
     "combine_recent": False,
+    # Wechselnde Bilder: every art_rotate_days another poster/background from up to art_rotate_count per title
+    "art_rotate": False, "art_rotate_days": 7, "art_rotate_count": 5, "art_rotate_kinds": "poster,backdrop",
+    "art_rotate_libs": "", "art_rotate_auto": True,
     # DLNA
     "dlna_enabled": False, "dlna_name": "", "dlna_libraries": "", "dlna_max_age": "",
     # Sprachen (defaults for users without own choice)
@@ -145,6 +148,14 @@ def set_values(values: dict) -> dict:
             v = max(0, min(1000, v))  # 0 = same value as optimize_min_free_gb
         if k == "optimize_min_free_gb":
             v = max(1, min(1000, v))
+        if k == "art_rotate_days":
+            v = max(1, min(365, v))
+        if k == "art_rotate_count":
+            v = max(2, min(20, v))
+        if k == "art_rotate_kinds":
+            v = ",".join(x for x in v.split(",") if x in ("poster", "backdrop"))
+        if k == "art_rotate_libs":
+            v = ",".join(x.strip() for x in v.split(",") if x.strip().isdigit())
         if k == "offline_keep_days":
             v = max(0, min(3650, v))
         if k == "session_days":

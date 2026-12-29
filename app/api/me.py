@@ -1255,29 +1255,133 @@ SCREENSAVER_DEFAULT = 5
 SCREENSAVER_STEPS = (5, 10, 15, 20, 30)
 
 
+# ---------------------------------------------------------------- start screen (per household, user wish 2026-12-29)
+SPLASH_STYLES = {"lantern": "Aufgehende Laterne", "gnome": "Heinzelmännchen klopft an",
+                 "peek": "Heinzelmännchen schaut herein", "random": "Zufällig", "off": "Aus"}
+
+
+def startscreen(user: dict | None) -> dict:
+    """The household's start screen: which one ("off" = none) and whether its sound plays."""
+    row = db.q1("SELECT splash_style, splash_sound FROM households WHERE key = ?", (auth.household(user),)) if user else None
+    return {"style": row["splash_style"] if row and row["splash_style"] in SPLASH_STYLES else "lantern",
+            "sound": not (row and row["splash_sound"] == 0)}
+
+
+class StartscreenBody(BaseModel):
+    style: str | None = None
+    sound: bool | None = None
+
+
+@router.get("/startscreen")
+def api_startscreen(user: dict = Depends(auth.current_user)):
+    key = auth.household(user)
+    return {**startscreen(user), "styles": SPLASH_STYLES, "can_edit": auth.is_household_admin(user), "household": auth.household_name(key)}
+
+
+@router.put("/startscreen")
+def api_startscreen_set(body: StartscreenBody, user: dict = Depends(auth.household_admin)):
+    cur = startscreen(user)
+    if body.style is not None:
+        if body.style not in SPLASH_STYLES:
+            raise HTTPException(400, "Unbekannter Startbildschirm")
+        cur["style"] = body.style
+    if body.sound is not None:
+        cur["sound"] = bool(body.sound)
+    key = auth.household(user)
+    db.ex("""INSERT INTO households(key, name, splash_style, splash_sound) VALUES(?, '', ?, ?)
+             ON CONFLICT(key) DO UPDATE SET splash_style = excluded.splash_style, splash_sound = excluded.splash_sound""",
+          (key, cur["style"], int(cur["sound"])))
+    events.record("user", f"{user['username']} hat den Startbildschirm für {auth.household_name(key)} geändert: "
+                  f"{SPLASH_STYLES[cur['style']]}" + ("" if cur["style"] == "off" else (", mit Ton" if cur["sound"] else ", ohne Ton")))
+    return {"ok": True, **cur}
+
+
+# what it shows (user wish 2026-12-29): lanterns, starry sky, aurora, pictures of the library, or a random one each time
+SCREENSAVER_STYLES = {"lanterns": "Schwebende Laternen", "stars": "Sternenhimmel", "aurora": "Polarlicht",
+                      "walk": "Heinzelmännchen im Wald", "walkold": "Laternenspaziergang",
+                      "day": "Tag & Nacht", "campfire": "Lagerfeuer", "fireplace": "Kaminfeuer", "posters": "Bilder der Mediathek",
+                      "random": "Zufällig"}
+
+
+SCREENSAVER_AGES = (0, 6, 12, 16, 18)  # "Bilder der Mediathek": shown up to this age rating (household admin decides)
+SCREENSAVER_AGE_DEFAULT = 16
+
+
 class ScreensaverBody(BaseModel):
-    minutes: int  # 0 = off
+    minutes: int | None = None  # 0 = off
+    style: str | None = None
+    max_age: int | None = None
+
+
+def _screensaver(user: dict) -> tuple[int, str]:
+    row = db.q1("SELECT screensaver, screensaver_style FROM households WHERE key = ?", (auth.household(user),))
+    minutes = row["screensaver"] if row and row["screensaver"] is not None else SCREENSAVER_DEFAULT
+    style = row["screensaver_style"] if row and row["screensaver_style"] in SCREENSAVER_STYLES else "lanterns"
+    return minutes, style
+
+
+def _screensaver_age(user: dict) -> int:
+    row = db.q1("SELECT screensaver_max_age FROM households WHERE key = ?", (auth.household(user),))
+    v = row["screensaver_max_age"] if row else None
+    return v if v in SCREENSAVER_AGES else SCREENSAVER_AGE_DEFAULT
 
 
 @router.get("/screensaver")
 def api_screensaver(user: dict = Depends(auth.current_user)):
-    """Minutes without input until the lantern screensaver starts on every device of the user's household (0 = off)."""
+    """Minutes without input until the screensaver starts on every device of the user's household (0 = off), and what it shows."""
     key = auth.household(user)
-    row = db.q1("SELECT screensaver FROM households WHERE key = ?", (key,))
-    minutes = row["screensaver"] if row and row["screensaver"] is not None else SCREENSAVER_DEFAULT
-    return {"minutes": minutes, "default": SCREENSAVER_DEFAULT, "can_edit": auth.is_household_admin(user), "household": auth.household_name(key)}
+    minutes, style = _screensaver(user)
+    return {"minutes": minutes, "style": style, "styles": SCREENSAVER_STYLES, "default": SCREENSAVER_DEFAULT,
+            "max_age": _screensaver_age(user), "ages": SCREENSAVER_AGES,
+            "can_edit": auth.is_household_admin(user), "household": auth.household_name(key)}
 
 
 @router.put("/screensaver")
 def api_screensaver_set(body: ScreensaverBody, user: dict = Depends(auth.household_admin)):
-    # only Aus / 5 / 10 / 15 / 20 / 30 minutes (user wish 2026-11-21); anything else snaps to the nearest step
-    minutes = 0 if int(body.minutes) <= 0 else min(SCREENSAVER_STEPS, key=lambda m: abs(m - int(body.minutes)))
     key = auth.household(user)
-    db.ex("""INSERT INTO households(key, name, screensaver) VALUES(?, '', ?)
-             ON CONFLICT(key) DO UPDATE SET screensaver = excluded.screensaver""", (key, minutes))
+    minutes, style = _screensaver(user)
+    if body.minutes is not None:
+        # only Aus / 5 / 10 / 15 / 20 / 30 minutes (user wish 2026-11-21); anything else snaps to the nearest step
+        minutes = 0 if int(body.minutes) <= 0 else min(SCREENSAVER_STEPS, key=lambda m: abs(m - int(body.minutes)))
+    if body.style is not None:
+        if body.style not in SCREENSAVER_STYLES:
+            raise HTTPException(400, "Unbekannter Bildschirmschoner")
+        style = body.style
+    max_age = _screensaver_age(user)
+    if body.max_age is not None:
+        if body.max_age not in SCREENSAVER_AGES:
+            raise HTTPException(400, "Ungültige Altersfreigabe")
+        max_age = body.max_age
+    db.ex("""INSERT INTO households(key, name, screensaver, screensaver_style, screensaver_max_age) VALUES(?, '', ?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET screensaver = excluded.screensaver, screensaver_style = excluded.screensaver_style,
+             screensaver_max_age = excluded.screensaver_max_age""", (key, minutes, style, max_age))
     events.record("user", f"{user['username']} hat den Bildschirmschoner für {auth.household_name(key)} auf "
-                  + (f"{minutes} Minuten" if minutes else "aus") + " gestellt")
-    return {"ok": True, "minutes": minutes}
+                  + (f"{minutes} Minuten" if minutes else "aus") + f" gestellt ({SCREENSAVER_STYLES[style]})")
+    return {"ok": True, "minutes": minutes, "style": style, "max_age": max_age}
+
+
+@router.get("/screensaver/art")
+def api_screensaver_art(n: int = 30, user: dict = Depends(auth.current_user)):
+    """Backgrounds of random films and series the profile may see (its libraries, its age rating) for the
+    "Bilder der Mediathek" screensaver - and only up to the age rating the household admin set for it (it runs in the
+    living room, on the TV everyone looks at; Whisparr titles count as 18)."""
+    from .routes import age_limit, age_sql, allowed_library_ids
+    top = _screensaver_age(user)
+    where, args = ("i.type IN ('movie','show') AND i.missing = 0 AND i.has_backdrop > 0 AND l.type IN ('movie','tv')"
+                   " AND (i.age_rating IS NULL OR i.age_rating <= ?)"), [top]
+    if top < 18:
+        where += " AND COALESCE(i.extra, '') NOT LIKE '%\"source\": \"whisparr\"%'"
+    libs = allowed_library_ids(user)
+    if libs is not None:
+        if not libs:
+            return {"items": []}
+        where += f" AND i.library_id IN ({','.join('?' * len(libs))})"
+        args += libs
+    extra, eargs = age_sql(*age_limit(user), alias="i")
+    rows = db.q(f"""SELECT i.id, i.title, i.year, i.type, i.has_backdrop FROM items i JOIN libraries l ON l.id = i.library_id
+                    WHERE {where}{extra} ORDER BY RANDOM() LIMIT ?""", (*args, *eargs, max(1, min(80, n))))
+    return {"items": [{"title": r["title"], "sub": " · ".join(x for x in (str(r["year"] or ""), "Film" if r["type"] == "movie" else "Serie") if x),
+                       "url": f"/api/items/{r['id']}/image/backdrop?v={r['has_backdrop']}"} for r in rows]}
 
 
 @router.get("/dashboard")
@@ -1464,6 +1568,26 @@ def api_server_settings_save(values: dict, user: dict = Depends(auth.admin_user)
         from .. import dlna
         dlna.reconfigure()
     return {"values": out}
+
+
+@router.get("/files/move")
+def api_files_move_status(user: dict = Depends(auth.admin_user)):
+    """Admin: optimised versions / offline copies still in an old folder, and a running move."""
+    from .. import optimize
+    return optimize.move_status()
+
+
+@router.post("/files/move")
+def api_files_move(body: dict, user: dict = Depends(auth.admin_user)):
+    """Admin: move the files of a group ("optimized", "offline" or both when empty) from old folders into the current one."""
+    from .. import optimize
+    group = body.get("group") or None
+    if group not in (None, *optimize.GROUPS):
+        raise HTTPException(400, "Unbekannte Auswahl")
+    try:
+        return optimize.move_start(group)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/dlna/status")
@@ -1719,21 +1843,19 @@ def api_edit_metadata(item_id: int, body: MetaEditBody, user: dict = Depends(aut
 
 
 @router.post("/items/{item_id}/poster")
-async def api_upload_poster(item_id: int, file: UploadFile = File(...), user: dict = Depends(auth.admin_user)):
+async def api_upload_poster(item_id: int, file: UploadFile = File(...), default: bool = False, user: dict = Depends(auth.admin_user)):
     data = await file.read()
     if not data or len(data) > 20 * 1024 * 1024:
         raise HTTPException(400, "Bild fehlt oder ist zu groß")
-    metadata.store_image(item_id, "poster", data)
-    return {"ok": True}
+    return metadata.upload_artwork(item_id, "poster", data, as_default=default)
 
 
 @router.post("/items/{item_id}/backdrop")
-async def api_upload_backdrop(item_id: int, file: UploadFile = File(...), user: dict = Depends(auth.admin_user)):
+async def api_upload_backdrop(item_id: int, file: UploadFile = File(...), default: bool = False, user: dict = Depends(auth.admin_user)):
     data = await file.read()
     if not data or len(data) > 20 * 1024 * 1024:
         raise HTTPException(400, "Bild fehlt oder ist zu groß")
-    metadata.store_image(item_id, "backdrop", data)
-    return {"ok": True}
+    return metadata.upload_artwork(item_id, "backdrop", data, as_default=default)
 
 
 @router.post("/items/{item_id}/watched")

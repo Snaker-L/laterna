@@ -31,13 +31,34 @@ def radarr_configured() -> bool:
     return all(radarr_settings())
 
 
+errors: dict[str, str] = {}  # service name -> why its list could not be read (last attempt), for hints in the UI
+
+
+def _why(e: Exception) -> str:
+    code = getattr(e, "code", None)
+    if code in (401, 403):
+        return "lehnt die Anmeldung ab – der API-Schlüssel stimmt nicht (unter Metadaten & Dienste prüfen)"
+    return f"ist nicht erreichbar ({e})"
+
+
 def _rows(svc: dict, path: str) -> list[dict]:
     try:
         data = services.get_json(svc, path, timeout=60)
+        errors.pop(svc.get("name") or "", None)
         return data if isinstance(data, list) else []
     except (urllib.error.URLError, OSError, ValueError) as e:
         log.warning("%s nicht erreichbar: %s", svc.get("name"), e)
+        errors[svc.get("name") or ""] = _why(e)
         return []
+
+
+def problem(kind: str) -> str | None:
+    """Why no instance of this type (sonarr/radarr/...) could be read, None when one works or none is set up."""
+    svcs = services.of_type(kind)
+    bad = [s.get("name") or kind for s in svcs if (s.get("name") or "") in errors]
+    if svcs and len(bad) == len(svcs):
+        return f"{bad[0]} {errors[bad[0]]}"
+    return None
 
 
 def _by_folder(kind: str, path: str) -> dict[str, dict]:

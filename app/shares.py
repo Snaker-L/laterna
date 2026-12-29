@@ -400,7 +400,7 @@ def auth_error(err: str | None) -> bool:
     return bool(err) and ("Permission denied" in err or "Benutzername/Passwort" in err or "error(13)" in err)
 
 
-def _responds(path: Path, timeout: float = 15.0) -> bool:
+def _responds(path: Path, timeout: float = 30.0) -> bool:
     """Whether a mounted share still answers: a dead SMB server leaves the mount in place, but every access hangs."""
     box: list[bool] = []
 
@@ -408,11 +408,14 @@ def _responds(path: Path, timeout: float = 15.0) -> bool:
         try:
             os.listdir(path)
             box.append(True)
-        except OSError:
-            pass
+        except OSError as e:
+            log.info("Freigabe %s: Prüfung fehlgeschlagen: %s", path, e)
+    t0 = time.time()
     t = threading.Thread(target=look, daemon=True, name="share-check")
     t.start()
     t.join(timeout)
+    if t.is_alive():
+        log.info("Freigabe %s: keine Antwort nach %.0f s", path, time.time() - t0)
     return bool(box)
 
 
@@ -450,6 +453,8 @@ def blocked_message(name: str) -> str:
 WATCH_EVERY = 120          # seconds between checks
 AUTH_RETRY = 30 * 60       # a wrong password is only tried again every half hour: NAS block an address after a few failures
 _last_try: dict[int, float] = {}
+_misses: dict[int, int] = {}  # checks in a row without an answer: one slow moment (NAS busy with a scan) is no outage
+LOST_AFTER = 2
 
 
 def watch_once() -> None:
@@ -458,10 +463,16 @@ def watch_once() -> None:
         try:
             if is_mounted(mp):
                 if not _responds(mp):
-                    if s["last_error"] != LOST:
-                        log.warning("Freigabe %s antwortet nicht mehr", s["name"])
-                    _set_error(s["id"], LOST)
-                elif s["last_error"]:
+                    _misses[s["id"]] = _misses.get(s["id"], 0) + 1
+                    if _misses[s["id"]] < LOST_AFTER:
+                        log.info("Freigabe %s antwortet gerade nicht, nächste Prüfung entscheidet", s["name"])
+                    else:
+                        if s["last_error"] != LOST:
+                            log.warning("Freigabe %s antwortet nicht mehr", s["name"])
+                        _set_error(s["id"], LOST)
+                    continue
+                _misses.pop(s["id"], None)
+                if s["last_error"]:
                     log.info("Freigabe %s wieder erreichbar", s["name"])
                     _set_error(s["id"], None)
             elif s["last_error"]:  # failed before (not disconnected by hand): try again

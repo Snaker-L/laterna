@@ -63,6 +63,16 @@ def _scheduler() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Abspiel-Check fortsetzen")
         try:
+            from . import artrotate
+            artrotate.tick()  # wechselnde Bilder: alle x Tage ein neues Poster/Hintergrund
+        except Exception:  # noqa: BLE001
+            log.exception("Wechselnde Bilder")
+        try:
+            from . import segments
+            segments.resume()  # ebenso eine unterbrochene Intro-/Abspann-Erkennung
+        except Exception:  # noqa: BLE001
+            log.exception("Intro-Erkennung fortsetzen")
+        try:
             hours = serverconf.get("scan_interval_hours")
             if serverconf.get("scan_periodic") and hours > 0 and time.time() - last_scan > hours * 3600:
                 last_scan = time.time()
@@ -106,6 +116,8 @@ async def lifespan(app: FastAPI):
     shares.probe_sweep(all_=True)  # leftovers of the share browser from a previous run
     shares.mount_all()  # before the first scan, so share-based libraries are reachable
     threading.Thread(target=shares.watch_loop, args=(_stop,), daemon=True, name="laterna-share-watch").start()
+    from . import health  # TMDB, Sonarr, Radarr ... with a wrong key or gone: notice for the admins
+    threading.Thread(target=health.loop, args=(_stop,), daemon=True, name="laterna-health").start()
     from . import mover  # copies of a move cut off by a restart go (the originals were never touched)
     threading.Thread(target=mover.cleanup_leftovers, daemon=True, name="laterna-move-cleanup").start()
     from . import hls
@@ -266,6 +278,34 @@ class TextGzipMiddleware:
 app.add_middleware(TextGzipMiddleware)
 
 
+class CookieRenewMiddleware:
+    """A sign-in in use was given a new lifetime (auth.current_user): the browser's cookie gets it too. Plain ASGI, so
+    streamed video is passed on untouched."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_renewed(msg):
+            if msg["type"] == "http.response.start":
+                token = (scope.get("state") or {}).get("renew_cookie")
+                if token:
+                    from starlette.requests import Request as _Req
+                    from starlette.responses import Response as _Resp
+                    from . import serverconf
+                    r = _Resp()
+                    r.set_cookie(auth.COOKIE_NAME, token, max_age=serverconf.session_seconds(), httponly=True, samesite="lax",
+                                 secure=serverconf.secure_cookie(_Req(scope)))
+                    msg = {**msg, "headers": list(msg.get("headers") or []) + [h for h in r.raw_headers if h[0] == b"set-cookie"]}
+            await send(msg)
+        await self.app(scope, receive, send_renewed)
+
+
+app.add_middleware(CookieRenewMiddleware)
+
+
 def base_url(request: Request) -> str:
     """Public address for links and OAuth redirects: setting public_url, else the address the browser used."""
     return (db.get_setting("public_url") or str(request.base_url)).rstrip("/")
@@ -298,6 +338,9 @@ def _render(request: Request, name: str, **ctx) -> HTMLResponse:
                 "password_rules": [label for _, label, _ in auth.PASSWORD_RULES],
                 "server_name": db.get_setting("server_name") or "Laterna", "version": ASSET_REV,
                 "downloads_shared": db.get_setting("downloads_shared") == "1"})
+    if user and "startscreen" not in ctx:
+        from .api.me import startscreen
+        ctx["startscreen"] = startscreen(user)
     return templates.TemplateResponse(request, name, ctx)
 
 

@@ -124,7 +124,7 @@ def upsert(data: dict) -> dict:
             raise ValueError("API-Key eintragen")
         entry = {"id": cur["id"] if cur else _new_id(), "type": t, "name": (data.get("name") or "").strip() or TYPES[t]["label"],
                  "url": url, "api_key": key}
-        web = (data.get("web_url") or "").strip().rstrip("/")
+        web = (data.get("web_url") if data.get("web_url") is not None else (cur or {}).get("web_url") or "").strip().rstrip("/")
         if web:
             if not web.startswith(("http://", "https://")):
                 raise ValueError("Adresse im Browser muss mit http:// oder https:// beginnen")
@@ -202,7 +202,7 @@ def test(data: dict) -> dict:
         n = len(items) if isinstance(items, list) else len((items or {}).get("items") or (items or {}).get("results") or [])
         return {"ok": True, "version": version, "count": n, "unit": spec["list"][1]}
     except urllib.error.HTTPError as e:
-        return {"ok": False, "error": "API-Key falsch" if e.code == 401 else f"HTTP {e.code}"}
+        return {"ok": False, "error": "API-Key falsch – der Dienst lehnt ihn ab (HTTP %d)" % e.code if e.code in (401, 403) else f"HTTP {e.code}"}
     except (urllib.error.URLError, OSError, ValueError) as e:
         return {"ok": False, "error": f"nicht erreichbar ({e})"}
 
@@ -211,7 +211,7 @@ def test(data: dict) -> dict:
 
 # besides the default ports: what Docker setups often publish instead (second instance, 4K, Anime)
 EXTRA_PORTS = (8990, 7879, 8687, 6970)
-_APP_RE = re.compile(r"window\.(Sonarr|Radarr|Lidarr|Whisparr|Listenarr)\b|<title>\s*([^<]{1,80}?)\s*</title>", re.IGNORECASE)
+_APP_RE = re.compile(r"window\.(Sonarr|Radarr|Lidarr|Whisparr|Listenarr)\b|<title[^>]*>\s*([^<]{1,80}?)\s*</title>", re.IGNORECASE)  # Seerr (Next.js): <title data-next-head="">
 
 
 def _identify(url: str, timeout: float = 4) -> dict | None:
@@ -267,7 +267,7 @@ def scan_subnets(client_ip: str | None = None) -> list[str]:
 
 
 async def discover(subnets: list[str], kind: str | None = None, timeout: float = 0.6) -> list[dict]:
-    """Sonarr, Radarr, Lidarr, Whisparr, Listenarr in the given networks: open default ports (and a few common
+    """Sonarr, Radarr, Lidarr, Whisparr, Listenarr, Seerr in the given networks: open default ports (and a few common
     alternatives, and the ports of the services already entered), then the page that answers there names the app.
     kind: only that type. Already entered ones carry known=True."""
     ports = {v["port"] for k, v in TYPES.items() if not kind or k == kind}

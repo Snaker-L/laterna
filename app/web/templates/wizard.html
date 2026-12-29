@@ -7,5 +7,6 @@
   <button class="wizclose" id="wizclose" title="Schließen" aria-label="Schließen">✕</button>
   <div id="app" class="wizard" data-remote="{{ '1' if remote_access else '0' }}" data-public-url="{{ public_url or '' }}">Lade…</div>
 </div>
+<template id="splashtpl">{% include "partials/splash_markup.html" %}</template>
 {% endblock %}
 {% block scripts %}{{ super() }}<script src="/static/settings.js?v={{ version }}"></script>{% endblock %}

@@ -258,11 +258,18 @@ def resolve_user(request: Request) -> dict | None:
     token = request.headers.get("x-laterna-token") or request.cookies.get(COOKIE_NAME) or request.query_params.get("token")
     if token:
         user = db.q1(
-            "SELECT u.*, s.last_seen AS _session_seen, s.user_agent AS _session_ua FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
+            "SELECT u.*, s.last_seen AS _session_seen, s.user_agent AS _session_ua, s.expires_at AS _session_exp FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
             (token, db.now()),
         )
         if user:
             seen = user.pop("_session_seen") or 0
+            exp = user.pop("_session_exp", 0) or 0
+            # in use = stays signed in: the lifetime counts from the last use, not from the login (renewed at most daily)
+            life = serverconf.session_seconds()
+            if exp < db.now() + life - 86400:
+                db.ex("UPDATE sessions SET expires_at = ? WHERE token = ?", (db.now() + life, token))
+                if request.cookies.get(COOKIE_NAME) == token:
+                    request.state.renew_cookie = token  # the browser's cookie gets the new lifetime too (main.py)
             cur_ua = user.pop("_session_ua", None) or ""
             ua = (request.headers.get("user-agent") or "")[:300]
             ip = request.client.host if request.client else None

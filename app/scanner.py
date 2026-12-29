@@ -201,20 +201,25 @@ def find_trailer_in(folder: Path, skip: Path | None = None) -> Path | None:
 def _local_sidecars(folder: Path, stem: str | None = None) -> dict:
     """Find local poster/backdrop/nfo next to the media."""
     found = {}
+    try:  # one listing instead of ~30 single lookups: on a busy NAS each of them can take seconds
+        names = set(os.listdir(folder))
+        exists = lambda p: p.name in names  # noqa: E731
+    except OSError:
+        exists = lambda p: p.exists()  # noqa: E731
     candidates = ["poster", "folder", "cover"] + ([stem, f"{stem}-poster"] if stem else [])
     for base in candidates:
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
             p = folder / f"{base}{ext}"
-            if p.exists():
+            if exists(p):
                 found.setdefault("poster", p)
     for base in ["fanart", "backdrop", "background"] + ([f"{stem}-fanart"] if stem else []):
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
             p = folder / f"{base}{ext}"
-            if p.exists():
+            if exists(p):
                 found.setdefault("backdrop", p)
     for base in ([stem] if stem else []) + ["movie", "tvshow"]:
         p = folder / f"{base}.nfo"
-        if p.exists():
+        if exists(p):
             found.setdefault("nfo", p)
     return found
 
