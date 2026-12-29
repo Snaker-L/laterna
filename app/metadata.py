@@ -1648,12 +1648,41 @@ def refresh_item(item_id: int, force: bool = False) -> bool:
         _local.lang = None
 
 
+def arr_artwork(item_id: int) -> int:
+    """Missing poster/background (and season posters) from Radarr/Sonarr, when TMDB had none. Returns how many were added."""
+    from . import arr  # noqa: PLC0415
+    item = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("movie", "show"):
+        return 0
+    try:
+        art = arr.artwork(item)
+    except Exception as e:  # noqa: BLE001 - Radarr/Sonarr down must never stop the metadata
+        log.warning("Bilder aus Radarr/Sonarr für %s nicht geholt: %s", item["title"], e)
+        return 0
+    if not art:
+        return 0
+    n = 0
+    for kind in ("poster", "backdrop"):
+        if not item.get("has_" + kind) and art.get(kind):
+            _download_url(None, item_id, kind, art[kind])
+            n += 1
+    if item["type"] == "show" and art.get("seasons"):
+        for s in db.q("SELECT id, season_number FROM items WHERE parent_id = ? AND type = 'season' AND has_poster = 0", (item_id,)):
+            u = art["seasons"].get(s["season_number"])
+            if u:
+                _download_url(None, s["id"], "poster", u)
+                n += 1
+    if n:
+        log.info("%s: %d Bild(er) von %s", item["title"], n, "Sonarr" if item["type"] == "show" else "Radarr")
+    return n
+
+
 def _refresh_item(item: dict) -> bool:
     with _client() as client:
-        if item["type"] == "movie":
-            return fetch_movie(client, item)
-        if item["type"] == "show":
-            return fetch_show(client, item)
+        if item["type"] in ("movie", "show"):
+            ok = fetch_movie(client, item) if item["type"] == "movie" else fetch_show(client, item)
+            arr_artwork(item["id"])
+            return ok
         if item["type"] in ("season", "episode"):
             show_id = item["parent_id"]
             if item["type"] == "episode":
@@ -1692,6 +1721,7 @@ def _refresh_library(lib_id: int, force: bool, only_ids: list[int] | None = None
                 progress(n, len(rows))
             try:
                 ok = fetch_movie(client, item) if item["type"] == "movie" else fetch_show(client, item)
+                arr_artwork(item["id"])
                 done += int(ok)
                 if not ok:
                     db.ex("UPDATE items SET metadata_fetched = 1 WHERE id = ?", (item["id"],))  # avoid retry loop

@@ -1433,8 +1433,8 @@
 
   // Was Laterna je Diensttyp nutzt (Übersicht + Liste)
   const SERVICE_USE = {
-    sonarr: "Richtige Serie bei gleichen Namen, TheTVDB-Folgendaten (Titel, Text, Bild) wo TMDB eine Folge nicht kennt, fehlende Folgen (gelbes Dreieck)",
-    radarr: "Richtiger Film bei gleichen Namen (TMDB-ID aus Radarr)",
+    sonarr: "Richtige Serie bei gleichen Namen, TheTVDB-Folgendaten (Titel, Text, Bild) wo TMDB eine Folge nicht kennt, Poster, Hintergrund und Staffelposter wo TMDB keine hat, fehlende Folgen (gelbes Dreieck)",
+    radarr: "Richtiger Film bei gleichen Namen (TMDB-ID aus Radarr), Poster und Hintergrund wo TMDB keine hat",
     lidarr: "Künstlerfotos und -hintergründe, fehlende Alben/Titel (gelbes Dreieck)",
     whisparr: "Titel, Poster und Beschreibung für Inhalte, die TMDB nicht kennt – immer ab 18",
     listenarr: "Cover und Beschreibung von Hörbüchern (Mediatheken mit Hörbuch-Symbol)",

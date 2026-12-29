@@ -171,6 +171,29 @@ def sonarr_original_names(show: dict) -> dict[str, str]:
     return out
 
 
+def _img(images: list | None, kind: str) -> str | None:
+    url = next((i.get("remoteUrl") for i in images or [] if i.get("coverType") == kind and i.get("remoteUrl")), None)
+    return url if url and url.startswith("http") else None
+
+
+def artwork(item: dict) -> dict:
+    """Pictures Radarr (film) or Sonarr (show) know for a title - fallback when TMDB has none:
+    {"poster": url, "backdrop": url, "seasons": {number: url}}. Only public addresses (remoteUrl: TMDB, TheTVDB,
+    fanart.tv); empty without Radarr/Sonarr or when the folder is not theirs."""
+    folder = folder_of(item)
+    if not folder or item.get("type") not in ("movie", "show"):
+        return {}
+    r = _maps()["series" if item["type"] == "show" else "movies"].get(_norm(folder))
+    if not r:
+        return {}
+    out = {"poster": _img(r.get("images"), "poster"), "backdrop": _img(r.get("images"), "fanart"), "seasons": {}}
+    for s in r.get("seasons") or []:
+        u = _img(s.get("images"), "poster")
+        if u and s.get("seasonNumber") is not None:
+            out["seasons"][int(s["seasonNumber"])] = u
+    return out
+
+
 def whisparr_movie(item: dict) -> dict | None:
     """Whisparr's record for a film folder (TMDB does not know these titles), None = not managed by Whisparr."""
     folder = folder_of(item)

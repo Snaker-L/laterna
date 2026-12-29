@@ -3,8 +3,9 @@ mehrere vom selben Typ (zweites Sonarr für Anime/4K). Gespeichert als JSON in d
 [{"id": "s1", "type": "sonarr", "name": "Sonarr", "url": "http://…:8989", "api_key": "…"}]
 
 Was Laterna je Typ damit macht:
-  sonarr     TMDB-ID der Serie, TheTVDB-Folgendaten, fehlende Folgen (gelbes Dreieck)
-  radarr     TMDB-ID des Films
+  sonarr     TMDB-ID der Serie, TheTVDB-Folgendaten, fehlende Folgen (gelbes Dreieck), Poster/Hintergrund/Staffelposter,
+             wenn TMDB keine hat
+  radarr     TMDB-ID des Films, Poster/Hintergrund, wenn TMDB keine hat
   lidarr     Künstlerfotos, fehlende Alben/Titel
   whisparr   Titel, Poster, Beschreibung direkt aus Whisparr (TMDB kennt diese Inhalte nicht)
   listenarr  Cover, Autor, Beschreibung von Hörbüchern
