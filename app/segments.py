@@ -318,25 +318,31 @@ def detect_show(show_id: int, force: bool = False) -> dict:
 
 
 def pending_shows(library_id: int | None = None) -> list[dict]:
-    """Shows with episodes that were never analysed."""
+    """Shows with episodes that were never analysed (an episode alone in its season has nothing to be compared with)."""
     lib = " AND e.library_id = ?" if library_id else ""
     return db.q(f"""SELECT DISTINCT sh.id, sh.title FROM items e JOIN items s ON s.id = e.parent_id JOIN items sh ON sh.id = s.parent_id
                     WHERE e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL AND e.duration > 120{lib}
-                      AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.item_id = e.id)""", (library_id,) if library_id else ())
+                      AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.item_id = e.id) AND {_PEERS} >= 2""", (library_id,) if library_id else ())
+
+
+# analysable episodes in the same season as e: detect_season compares within a season and needs at least two
+_PEERS = """(SELECT COUNT(*) FROM items x WHERE x.parent_id = e.parent_id AND x.type = 'episode' AND x.missing = 0
+             AND x.path IS NOT NULL AND x.duration > 120)"""
 
 
 def overview() -> dict:
     """For the page "Intro & Abspann": per show how many episodes were analysed and what was found."""
-    rows = db.q("""SELECT sh.id, sh.title, COUNT(*) AS episodes,
+    rows = db.q(f"""SELECT sh.id, sh.title, COUNT(*) AS episodes,
                          SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'intro')) AS intro,
                          SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'credits')) AS credits,
                          SUM(EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id AND g.kind = 'recap')) AS recap,
-                         SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id)) AS open,
+                         SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id) AND {_PEERS} >= 2) AS open,
+                         SUM(NOT EXISTS(SELECT 1 FROM segments g WHERE g.item_id = e.id) AND {_PEERS} < 2) AS single,
                          MAX((SELECT MAX(g.updated_at) FROM segments g WHERE g.item_id = e.id)) AS checked
                   FROM items e JOIN items s ON s.id = e.parent_id JOIN items sh ON sh.id = s.parent_id
                   WHERE e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL AND e.duration > 120
                   GROUP BY sh.id ORDER BY sh.sort_title, sh.title""")
-    tot = {k: sum(r[k] or 0 for r in rows) for k in ("episodes", "intro", "credits", "recap", "open")}
+    tot = {k: sum(r[k] or 0 for r in rows) for k in ("episodes", "intro", "credits", "recap", "open", "single")}
     return {"state": state, "totals": {**tot, "shows": len(rows), "open_shows": sum(1 for r in rows if r["open"])}, "shows": rows}
 
 

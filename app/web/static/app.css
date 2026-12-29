@@ -1365,3 +1365,6 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .offtable.pctable td,.offtable.pctable th{white-space:normal}
 .clsteps{padding-left:1.3em;margin:.6em 0 1em;line-height:1.5}.clsteps li{margin:.35em 0}
 .tvlink code{color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+
+.sgsearch{width:min(420px,100%);margin:.6em 0 .4em}
+.sgsec{margin:.9em 0}.sgsec>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:.5em;padding:.75em 1em;border-radius:8px;background:#ffffff0d;border-left:4px solid var(--accent,#8b7cf6);font-size:1.15rem}.sgsec>summary::-webkit-details-marker{display:none}.sgsec>summary::before{content:'▸';color:var(--accent,#8b7cf6);transition:transform .15s;display:inline-block}.sgsec[open]>summary::before{transform:rotate(90deg)}.sgsec>summary:hover{background:#ffffff17}.sgsec>summary .hint{font-size:.9rem}.sgsec[data-k=now]>summary{border-left-color:#5ec269}.sgsec[data-k=now]>summary::before{color:#5ec269}.sgsec[data-k=open]>summary{border-left-color:#f2b134}.sgsec[data-k=open]>summary::before{color:#f2b134}.sgsec>.tblwrap,.sgsec>p{margin:.5em 0 0 .3em}

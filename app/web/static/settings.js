@@ -1290,22 +1290,47 @@
   // gründlich im Hintergrund (Anfang und Ende jeder Datei anspielen)
   // Intro & Abspann: status of the detection (runs after every scan) and what was found per show
   SECTIONS.introabspann = async el => {
-    const d = await api("/admin/segments"), st = d.state || {}, t = d.totals;
-    const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
-    const done = t.episodes - t.open;
     el.innerHTML = `<p class="hint">Laterna erkennt bei Serien Intro, Abspann und Rückblick („Bisher bei …“) selbst: Die Folgen einer Staffel haben dieselbe Musik am Anfang und am Ende, Laterna vergleicht sie. Daraus werden „Intro überspringen“, „Abspann überspringen“ und „Nächste Folge“ auf allen Geräten. Die Erkennung läuft nach jedem Scan für neue Folgen; einzelne Serien lassen sich auf ihrer Seite über „Intro/Abspann neu erkennen“ noch einmal prüfen.</p>
-      <div class="sgstat">${st.running
+      <div id="sgbody"></div>`;
+    const body = $("#sgbody", el);
+    const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
+    const opened = {now: true, open: true, done: false};
+    let d = null, q = "", timer = 0;
+    const table = (list, st, none = "Keine.") => list.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th></tr>
+        ${list.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ' <span class="ok">· läuft</span>' : ""}</td><td>${s.episodes}</td>
+          <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
+          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
+    const draw = () => {
+      const st = d.state || {}, t = d.totals, done = t.episodes - t.open - (t.single || 0);
+      const hit = s => !q || s.title.toLowerCase().includes(q);
+      const now = st.running ? d.shows.filter(s => s.title === st.show && hit(s)) : [];
+      const open = d.shows.filter(s => s.open && hit(s) && !now.includes(s));
+      const fin = d.shows.filter(s => !s.open && hit(s) && !now.includes(s));
+      const sec = (k, label, list, extra = "", none) => `<details class="sgsec" data-k="${k}"${opened[k] || (q && list.length) ? " open" : ""}><summary><b>${label}</b> <span class="hint">${list.length} Serie${list.length === 1 ? "" : "n"}</span>${extra}</summary>${table(list, st, none)}</details>`;
+      body.innerHTML = `<div class="sgstat">${st.running
         ? `<p><b>⏳ Erkennung läuft:</b> ${esc(st.show || "")} <span class="hint">· Serie ${Math.min(st.done + 1, st.total || 1)} von ${st.total || 1}</span></p><div class="hbt" style="max-width:420px"><i style="width:${st.total ? Math.round(st.done / st.total * 100) : 0}%"></i></div>`
         : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun">Jetzt erkennen</button></p>`
         : t.episodes ? `<p class="ok">✓ Alle Folgen sind untersucht.</p>` : `<p class="muted">Noch keine Serien in den Mediatheken.</p>`}</div>
       ${t.episodes ? `<p><b>${done}</b> von ${t.episodes} Folgen untersucht (${pct(done, t.episodes)}) · Intro bei <b>${t.intro}</b> · Abspann bei <b>${t.credits}</b> · Rückblick bei <b>${t.recap}</b> <span class="hint">· ${t.shows} Serien</span></p>
-      <div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th></tr>
-        ${d.shows.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ' <span class="ok">· läuft</span>' : ""}</td><td>${s.episodes}</td>
-          <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
-          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : ""}`;
-    const b = el.querySelector("#sgrun");
-    if (b) b.onclick = async () => { b.disabled = true; await api("/admin/segments/run", {method: "POST"}); setTimeout(() => SECTIONS.introabspann(el), 1500); };
-    if (st.running) setTimeout(() => { if (el.isConnected) SECTIONS.introabspann(el); }, 5000);
+      ${t.single ? `<p class="hint">${t.single} Folge${t.single === 1 ? " ist" : "n sind"} allein in ihrer Staffel: Laterna erkennt Intro und Abspann durch den Vergleich mit den anderen Folgen der Staffel, hier gibt es keine. Kommt eine zweite Folge dazu, wird die Staffel automatisch untersucht.</p>` : ""}
+      ${sec("now", "Gerade untersucht", now, "", "Gerade läuft keine Erkennung – sie startet nach jedem Scan für neue Folgen oder mit „Jetzt erkennen“.")}
+      ${sec("open", "Offen", open, open.length ? ` <span class="hint">· ${open.reduce((n, s) => n + s.open, 0)} Folgen</span>` : "")}
+      ${sec("done", "Fertig untersucht", fin)}` : ""}`;
+      body.querySelectorAll("details.sgsec").forEach(x => x.ontoggle = () => { if (!q) opened[x.dataset.k] = x.open; });
+      const b = $("#sgrun", body);
+      if (b) b.onclick = async () => { b.disabled = true; await api("/admin/segments/run", {method: "POST"}); clearTimeout(timer); timer = setTimeout(load, 1500); };
+    };
+    const load = async () => {
+      if (!el.isConnected) return;
+      d = await api("/admin/segments");
+      draw();
+      if ((d.state || {}).running) timer = setTimeout(load, 5000);
+    };
+    const box = document.createElement("input");
+    Object.assign(box, {type: "search", placeholder: "Serie suchen …", className: "sgsearch"});
+    box.oninput = () => { q = box.value.trim().toLowerCase(); if (d) draw(); };
+    body.before(box);
+    await load();
   };
 
   SECTIONS.abspielcheck = async el => {
@@ -1321,7 +1346,7 @@
       if (filter !== "all" && filter !== "ignored" && !counts[filter]) filter = "all";
       if (filter === "ignored" && !hidden) filter = "all";
       const rows = filter === "ignored" ? d.items.filter(r => r.ignored) : filter === "all" ? open : open.filter(r => r.problems.some(p => p.kind === filter));
-      const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> <span class="hint">${dp.skipped ? `${dp.skipped} schon geprüft, übersprungen · ` : ""}${esc(dp.current || "")}</span><div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
+      const run = dp.running ? `<div class="offmove"><span class="ok">Gründliche Prüfung läuft … ${dp.done} von ${dp.total}</span> ${dp.skipped ? `<span class="hint">${dp.skipped} schon geprüft, übersprungen${dp.current ? " |" : ""}</span>` : ""}${dp.current ? ` <span class="bad">Jetzt:</span> <span class="hint">${esc(dp.current)}</span>` : ""}<div class="hbt"><i style="width:${dp.total ? Math.round(dp.done / dp.total * 100) : 0}%"></i></div><button data-pcstop="1">Anhalten</button></div>`
         : `<div class="row" style="gap:.5em;flex-wrap:wrap;margin:.6em 0"><button class="primary" data-pcdeep="new">Gründlich prüfen${d.deep_checked ? " (nur neue/geänderte)" : ""}</button>${d.deep_checked ? `<button data-pcdeep="all">Alles noch einmal</button>` : ""}<span class="hint">${d.deep_checked} von ${d.total} Dateien gründlich geprüft${dp.finished_at ? ` · zuletzt ${new Date(dp.finished_at * 1000).toLocaleString("de-AT", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}` : ""}</span></div>`;
       const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${open.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}${hidden ? `<button class="${filter === "ignored" ? "primary" : ""}" data-pcf="ignored">✓ Als in Ordnung markiert <span class="hint">${hidden}</span></button>` : ""}</div>` : "";
       const clock = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
