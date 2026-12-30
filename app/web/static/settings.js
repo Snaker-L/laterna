@@ -820,9 +820,13 @@
       if (!play) { box.insertAdjacentHTML("beforeend", '<button type="button" class="spplay" title="Abspielen">▶</button>'); return; }
       const go = () => { sp.classList.add("run"); timer = setTimeout(() => { sp.classList.add("splash-out"); timer = setTimeout(() => draw(false), 700); }, kind ? kind[2] : 5000); };
       if (!cfg.sound) { go(); return; }
-      audio = new Audio(kind ? kind[1] : "/static/intro.mp3"); audio.volume = 0.8;
-      audio.addEventListener("playing", go, {once: true});
-      audio.play().catch(go);
+      // as on start: the picture first, the sound once its first frame is drawn (a late sound jumps to the picture)
+      const a = audio = new Audio(kind ? kind[1] : "/static/intro.mp3"); a.volume = 0.8; a.preload = "auto";
+      let t0 = 0, began = false;
+      const start = () => { if (began || audio !== a) return; began = true; go(); requestAnimationFrame(() => requestAnimationFrame(() => { t0 = Date.now(); if (audio === a) a.play().catch(() => {}); })); };
+      a.addEventListener("playing", () => { const lag = (Date.now() - t0) / 1000; if (t0 && lag > 0.12) try { a.currentTime = lag; } catch (e) {} }, {once: true});
+      a.addEventListener("canplaythrough", start, {once: true});
+      setTimeout(start, 3500); a.load();
     };
     box.onclick = () => draw(true);
     const save = async body => {

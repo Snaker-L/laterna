@@ -1605,12 +1605,12 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 /* searching: the eyes look around, the brows go up, the lantern swings */
 .spp-r .spp-eyes { -webkit-animation: sppLook 2.6s ease-in-out forwards; animation: sppLook 2.6s ease-in-out forwards; }
 .spp-l .spp-eyes { -webkit-animation: sppLook2 1.6s 2.6s ease-in-out forwards, sppLookC .3s 5s ease-out forwards; animation: sppLook2 1.6s 2.6s ease-in-out forwards, sppLookC .3s 5s ease-out forwards; }
-@keyframes sppLook { 0%, 20% { transform: translate(0, 0); } 35% { transform: translate(-5px, 1px); } 55% { transform: translate(-4px, -4px); } 75% { transform: translate(3px, -2px); } 100% { transform: translate(-5px, 0); } }
-@-webkit-keyframes sppLook { 0%, 20% { -webkit-transform: translate(0, 0); } 35% { -webkit-transform: translate(-5px, 1px); } 55% { -webkit-transform: translate(-4px, -4px); } 75% { -webkit-transform: translate(3px, -2px); } 100% { -webkit-transform: translate(-5px, 0); } }
-@keyframes sppLook2 { 0%, 30% { transform: translate(0, 0); } 55% { transform: translate(-5px, -3px); } 80% { transform: translate(2px, 1px); } 100% { transform: translate(0, 0); } }
-@-webkit-keyframes sppLook2 { 0%, 30% { -webkit-transform: translate(0, 0); } 55% { -webkit-transform: translate(-5px, -3px); } 80% { -webkit-transform: translate(2px, 1px); } 100% { -webkit-transform: translate(0, 0); } }
-@keyframes sppLookC { to { transform: translate(-5px, -3px); } }
-@-webkit-keyframes sppLookC { to { -webkit-transform: translate(-5px, -3px); } }
+@keyframes sppLook { 0%, 20% { transform: translate(0, 0); } 35% { transform: translate(-3px, 1px); } 55% { transform: translate(-2.4px, -2.2px); } 75% { transform: translate(2px, -1.2px); } 100% { transform: translate(-3px, 0); } }
+@-webkit-keyframes sppLook { 0%, 20% { -webkit-transform: translate(0, 0); } 35% { -webkit-transform: translate(-3px, 1px); } 55% { -webkit-transform: translate(-2.4px, -2.2px); } 75% { -webkit-transform: translate(2px, -1.2px); } 100% { -webkit-transform: translate(-3px, 0); } }
+@keyframes sppLook2 { 0%, 30% { transform: translate(0, 0); } 55% { transform: translate(-3px, -1.8px); } 80% { transform: translate(1.5px, .8px); } 100% { transform: translate(0, 0); } }
+@-webkit-keyframes sppLook2 { 0%, 30% { -webkit-transform: translate(0, 0); } 55% { -webkit-transform: translate(-3px, -1.8px); } 80% { -webkit-transform: translate(1.5px, .8px); } 100% { -webkit-transform: translate(0, 0); } }
+@keyframes sppLookC { to { transform: translate(-3px, -1.8px); } }
+@-webkit-keyframes sppLookC { to { -webkit-transform: translate(-3px, -1.8px); } }
 .spp-brows { -webkit-animation: sppBrow .65s ease-in-out 4 alternate; animation: sppBrow .65s ease-in-out 4 alternate; }
 .spp-l .spp-brows { -webkit-animation-delay: 2.6s; animation-delay: 2.6s; -webkit-animation-iteration-count: 2; animation-iteration-count: 2; }
 @keyframes sppBrow { to { transform: translateY(-4px); } }
@@ -1731,3 +1731,4 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 
 /* a walker going left is drawn mirrored: the lantern is turned back so that the logo shows the right way round */
 .lswalk.lwl .lwlogo { -webkit-transform: translate(64px, 0) scaleX(-1); transform: translate(64px, 0) scaleX(-1); }
+.sp-peek .spp-r, .sp-peek .spp-l, .sp-gnome .spg-walk { will-change: transform; }
