@@ -235,7 +235,7 @@ def public_user(user: dict) -> dict:
     return {"id": user["id"], "username": user["username"], "is_admin": bool(user["is_admin"]), "email": user.get("email"),
             "must_change_password": bool(user.get("must_change_password")),
             "has_password": user.get("password_hash") != "!external", "full_name": user.get("full_name"),
-            "has_avatar": bool(user.get("has_avatar")), "totp_enabled": bool(user.get("totp_enabled")), "can_upload": bool(user.get("can_upload")), "upload_library_id": user.get("upload_library_id"),
+            "has_avatar": bool(user.get("has_avatar")), "totp_enabled": bool(user.get("totp_enabled")), "can_upload": bool(user.get("can_upload")), "can_discover": not user.get("no_discover"), "upload_library_id": user.get("upload_library_id"),
             "avatar_url": f"/api/users/{user['id']}/avatar?v={user.get('has_avatar') or 0}" if user.get("has_avatar") else None,
             "display_name": user.get("full_name") or user["username"].split("@")[0],
             "in_home": bool(user.get("home")) and not user.get("is_guest"), "household_owner": household_owner(user),

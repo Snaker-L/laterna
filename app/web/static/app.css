@@ -1318,6 +1318,16 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 .dov{font-size:.85rem;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .dchips{display:flex;flex-wrap:wrap;gap:.35em}.dchip{font-size:.78rem;padding:.15em .6em;border-radius:12px;background:#ffffff12;color:var(--fg);text-decoration:none}.dchip.ok{background:#2ecc7126;color:#7be0a5}
 .dact{display:flex;flex-wrap:wrap;gap:.4em;margin-top:auto}.dact .btnlike,.dact button{font-size:.85rem}
+/* the search cards share .dposter/.dinfo with the detail page: keep its phone rules (poster 150px, grid) out */
+.dcard .dposter{flex:0 0 6.5em;width:6.5em;min-width:0}.dcard .dposter img,.dcard .dposter .ph{width:100%;height:auto;max-width:none}
+.dcard .dinfo{display:flex;flex-direction:column;gap:.35em;margin:0}
+@media (max-width:600px){.dcard{gap:.7em;padding:.6em}.dcard .dposter{flex-basis:5.2em;width:5.2em}.dcard .dt{font-size:.95rem}.dcard .dov{-webkit-line-clamp:4}
+  .dcard .dact{margin-top:.4em}.dcard .dact .btnlike,.dcard .dact button{flex:1 1 auto;justify-content:center;text-align:center;padding:.5em .7em}}
+/* request dialog: each way its own card, one below the other */
+.rqway{display:flex;gap:.75em;align-items:flex-start;padding:.75em .9em;margin:.5em 0;border:1px solid #ffffff1f;border-radius:10px;background:#ffffff06;cursor:pointer}
+.rqway input{margin:.2em 0 0;flex:none;width:1.15em;height:1.15em;accent-color:var(--accent)}
+.rqway>span{display:flex;flex-direction:column;gap:.15em;min-width:0}.rqway .muted{font-size:.9rem}
+.rqway:has(input:checked){border-color:var(--accent);background:#6c5ce71c}
 /* Sicherung: Cloud-Anmeldung */
 .bkcloud{margin:.6em 0}
 .bkapp{margin:.6em 0}
@@ -1732,3 +1742,17 @@ h1 .repl{font-size:.38em;vertical-align:.4em}
 /* a walker going left is drawn mirrored: the lantern is turned back so that the logo shows the right way round */
 .lswalk.lwl .lwlogo { -webkit-transform: translate(64px, 0) scaleX(-1); transform: translate(64px, 0) scaleX(-1); }
 .sp-peek .spp-r, .sp-peek .spp-l, .sp-gnome .spg-walk { will-change: transform; }
+/* phone: episode list as small cards - picture and title side by side, the description across the full width below */
+@media (max-width:600px){
+  .eplist .ep{display:grid;grid-template-columns:8.4em minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:.75em;padding:.55em;align-items:start}
+  .eplist .ep .thumb{grid-column:1;grid-row:1;width:100%;border-radius:6px;overflow:hidden}
+  .eplist .ep .body{display:contents}
+  .eplist .ep .body>div{grid-column:2;grid-row:1;align-self:center;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+  .eplist .ep .body>div .num{display:inline;margin-right:.35em}
+  .eplist .ep .body>div>.muted{display:block;font-weight:400;font-size:.82rem;margin-top:.15em}
+  .eplist .ep .body>p{grid-column:1/-1;grid-row:2;margin:.5em .1em 0;font-size:.85rem}
+  .eplist .ep .epwatch{grid-column:3;grid-row:1;align-self:center;margin:0;width:2.3em;height:2.3em}
+  .eplist .ep .epwatch svg{width:1.5em;height:1.5em}
+  .eplist .ep .thumb .flags{bottom:.35em;left:.3em}.eplist .ep .thumb .flags .flag{width:1.1em;height:.75em}
+  .epbadimg{font-size:.62rem;padding:.25em .35em;top:.25em;right:.25em}
+}

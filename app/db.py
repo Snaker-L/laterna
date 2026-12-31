@@ -300,12 +300,14 @@ def init() -> None:
 
 MIGRATIONS = {  # table -> {column: definition}; added when missing (older databases)
     "playcheck": {"ignored": "INTEGER NOT NULL DEFAULT 0"},
+    "media_requests": {"via": "TEXT"},  # "seerr": after approval to Seerr, else Radarr/Sonarr/Lidarr
     "users": {"email": "TEXT", "must_change_password": "INTEGER NOT NULL DEFAULT 0", "prefs": "TEXT", "full_name": "TEXT",
               "has_avatar": "INTEGER NOT NULL DEFAULT 0", "hh_admin": "INTEGER NOT NULL DEFAULT 0", "totp_secret": "TEXT", "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
               "pin_hash": "TEXT", "is_managed": "INTEGER NOT NULL DEFAULT 0", "is_guest": "INTEGER NOT NULL DEFAULT 0",
               "home": "INTEGER NOT NULL DEFAULT 0", "allowed_libraries": "TEXT", "max_age": "INTEGER",
               "block_unrated": "INTEGER NOT NULL DEFAULT 0", "home_owner": "INTEGER", "can_upload": "INTEGER NOT NULL DEFAULT 0", "upload_library_id": "INTEGER",
-              "app_password_hash": "TEXT", "home_position": "INTEGER"},
+              "app_password_hash": "TEXT", "home_position": "INTEGER",
+              "no_discover": "INTEGER NOT NULL DEFAULT 0"},  # 1 = no search/requests via Seerr/Radarr/Sonarr/Lidarr
     "sessions": {"user_agent": "TEXT", "ip": "TEXT", "last_seen": "INTEGER", "label": "TEXT", "client_ip": "TEXT", "client_internal_ip": "TEXT"},
     "libraries": {"language": "TEXT", "options": "TEXT", "allow_upload": "INTEGER NOT NULL DEFAULT 0", "icon": "TEXT", "position": "INTEGER"},
     # orig_id/dev_title/unassigned: die Nummer und der Titel, wie das Gerät sie gemeldet hat; unassigned = 1, wenn die

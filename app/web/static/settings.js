@@ -736,6 +736,7 @@
       ${u.is_admin ? `<p class="hint">Ausgeblendete Mediatheken sieht ${u.id === LATERNA.user.id ? "du" : "dieser Admin"} nirgends (Seitenleiste, Startseite, Suche, TV). Für Admins gibt es keine Altersgrenze.</p>` : ageFields(u)}
       <label style="margin-top:1em">Abspielverlauf teilen</label><select id="ahv" style="width:100%"><option value="private" ${u.history_visibility !== "users" ? "selected" : ""}>Privat – nur der Benutzer selbst (und du als Admin)</option><option value="users" ${u.history_visibility === "users" ? "selected" : ""}>Für die anderen im Haushalt sichtbar („Gesehen von …“, Bewertungen, Aktivität)</option></select>
       <p class="hint" style="margin-top:.3em">Das ist dieselbe Einstellung, die der Benutzer unter Mein Konto bzw. Datenschutz selbst wählen kann.</p>
+      ${u.is_owner ? "" : `<label style="color:inherit;margin-top:1em;display:flex;gap:.5em;align-items:flex-start"><input type="checkbox" id="adisc" ${u.can_discover !== false ? "checked" : ""} style="min-width:0;width:auto;margin-top:.25em"> <span>Darf Filme, Serien und Musik über Seerr/Radarr/Sonarr/Lidarr suchen und anfragen<span class="hint" style="display:block">Ohne Haken fehlt „Nicht in Laterna – anfordern“ in der Suche. Angefragtes gibt immer der Hauptadmin frei.</span></span></label>`}
       ${!u.is_managed && admin() ? `${u.id === LATERNA.user.id ? "" : `<label style="color:inherit;margin-top:1em;display:block"><input type="checkbox" id="ah" ${u.home ? "checked" : ""} style="min-width:0;width:auto"> Mitglied von Laterna Home (Benutzerwechsel ohne Passwort)</label>`}
       <label style="color:inherit;margin-top:1em;display:block">Darf Dateien hochladen in</label>
       <select id="aup" style="width:100%"><option value="">— kein Upload —</option>${libs.map(l => `<option value="${l.id}" ${u.upload_library_id === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>` : ""}</div>
@@ -743,7 +744,7 @@
     $("#ax", m).onclick = () => m.remove();
     $("#aok", m).onclick = async () => {
       const all = [...m.querySelectorAll(".al")], chosen = all.filter(c => c.checked).map(c => +c.value);
-      const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...(u.is_admin ? {} : ageValue(m)), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
+      const body = {allowed_libraries: chosen.length === all.length ? null : chosen, ...(u.is_admin ? {} : ageValue(m)), history_visibility: $("#ahv", m).value}; const h = $("#ah", m); if (h) body.home = h.checked; const dc = $("#adisc", m); if (dc) body.discover = dc.checked; const up = $("#aup", m); if (up) body.upload_library_id = up.value ? +up.value : null;
       try { await api(`/users/${userId}/access`, {method: "PUT", body}); m.remove(); done && done(); } catch (e) { await uiAlert(e.message); }
     };
   }
@@ -1616,12 +1617,12 @@
   SECTIONS.anfragen = async el => {
     const d = await api("/requests"), kindName = {movie: "Film", tv: "Serie", music: "Künstler"};
     const st = r => ({pending: "<span class='bad'>wartet auf Freigabe</span>", approved: "<span class='ok'>angefordert</span>", declined: "abgelehnt"})[r.status] || esc(r.status);
-    const modes = [["approve", "Anfragen zur Freigabe (der Admin entscheidet)"], ["auto", "Jeder darf direkt anfordern"], ["off", "Nur Admins dürfen anfordern"]];
-    el.innerHTML = `<p class="hint">Filme, Serien und Musik findest du über die normale Suche: unter den Treffern steht „Nicht in Laterna – anfordern“.${d.admin ? " Anfragen über Seerr verwaltet Seerr selbst." : ""}</p>
-      ${d.admin ? `<label>Anfragen der anderen Profile (direkt über Radarr/Sonarr/Lidarr)</label><select id="rqmode">${modes.map(([k, l]) => `<option value="${k}" ${d.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+    const modes = [["approve", "Anfragen zur Freigabe (du entscheidest)"], ["off", "Niemand außer dir darf anfragen"]];
+    el.innerHTML = `<p class="hint">Filme, Serien und Musik findest du über die normale Suche: unter den Treffern steht „Nicht in Laterna – anfordern“.${d.admin ? " Sofort geladen wird nur, was du als Hauptadmin anforderst. Alle anderen – auch Admins anderer Haushalte und Unterkonten – stellen eine Anfrage, auch über Seerr; erst wenn du sie freigibst, geht sie an Seerr bzw. Radarr/Sonarr/Lidarr. Wer gar nicht suchen und anfragen darf, stellst du je Benutzer unter Benutzer › Zugriff ein." : " Was du anfragst, gibt der Admin frei."}</p>
+      ${d.admin ? `<label>Anfragen der anderen Benutzer</label><select id="rqmode">${modes.map(([k, l]) => `<option value="${k}" ${d.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
       ${d.items.length ? `<table class="tvtable" style="margin-top:1em"><tr><th></th><th>Titel</th>${d.admin ? "<th>Von</th>" : ""}<th>Angefragt</th><th>Status</th><th></th></tr>
       ${d.items.map(r => `<tr><td>${r.poster ? `<img src="${esc(r.poster)}" alt="" style="width:2.6em;border-radius:4px">` : ""}</td><td><b>${esc(r.title)}</b>${r.year ? ` <span class="muted">${r.year}</span>` : ""}<div class="hint">${kindName[r.kind] || ""}</div></td>
-        ${d.admin ? `<td>${esc(r.user)}</td>` : ""}<td>${fmtDate(r.created_at)}</td><td>${st(r)}${r.note ? `<div class="hint">${esc(r.note)}</div>` : ""}</td>
+        ${d.admin ? `<td>${esc(r.user)}</td>` : ""}<td>${fmtDate(r.created_at)}${r.via === "seerr" ? `<div class="hint">über Seerr</div>` : ""}</td><td>${st(r)}${r.note ? `<div class="hint">${esc(r.note)}</div>` : ""}</td>
         <td style="white-space:nowrap">${d.admin && r.status === "pending" ? `<button class="primary" data-rqok="${r.id}">Freigeben</button> <button data-rqno="${r.id}">Ablehnen</button> ` : ""}${r.status === "pending" || d.admin ? `<button class="danger" data-rqdel="${r.id}" title="Entfernen">✕</button>` : ""}</td></tr>`).join("")}</table>`
       : `<div class="empty">Noch keine Anfragen.</div>`}`;
     const m = $("#rqmode", el); if (m) m.onchange = async () => { await api("/requests/mode", {method: "PUT", body: {mode: m.value}}); toast("Gespeichert"); };

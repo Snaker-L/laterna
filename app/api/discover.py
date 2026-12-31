@@ -8,21 +8,30 @@ router = APIRouter(prefix="/api")
 
 
 def _err(e: Exception):
-    raise HTTPException(400, str(e))
+    raise HTTPException(403 if isinstance(e, PermissionError) else 400, str(e))
+
+
+def owner_user(user: dict = Depends(auth.current_user)) -> dict:
+    """Approving and the Radarr/Sonarr settings of a request: only the Hauptadmins."""
+    if not discover.can_add(user):
+        raise HTTPException(403, "Das darf nur der Hauptadmin")
+    return user
 
 
 @router.get("/discover")
 def api_discover(q: str, kind: str = "all", user: dict = Depends(auth.current_user)):
     if kind not in ("all", "movie", "tv", "music"):
         raise HTTPException(400, "Unbekannte Art")
+    if not discover.can_discover(user):
+        raise HTTPException(403, "Suchen und Anfordern ist für dich ausgeschaltet")
     try:
-        return discover.search(q, kind)
+        return {**discover.search(q, kind), "can_add": discover.can_add(user)}
     except Exception as e:  # noqa: BLE001 - TMDB/Dienste nicht erreichbar: lesbare Meldung statt 500
         _err(e)
 
 
 @router.get("/discover/options")
-def api_discover_options(kind: str, user: dict = Depends(auth.admin_user)):
+def api_discover_options(kind: str, user: dict = Depends(owner_user)):
     if kind not in ("movie", "tv", "music"):
         raise HTTPException(400, "Unbekannte Art")
     return {"instances": discover.arr_options(kind), "defaults": discover._defaults().get(kind, {})}
@@ -42,13 +51,13 @@ class RequestBody(BaseModel):
 def api_discover_request(body: RequestBody, user: dict = Depends(auth.current_user)):
     try:
         return discover.request(user, body.kind, body.key, body.title, body.year, body.poster, body.via, body.opts)
-    except (ValueError, RuntimeError) as e:
+    except (ValueError, RuntimeError, PermissionError) as e:
         _err(e)
 
 
 @router.get("/requests")
 def api_requests(user: dict = Depends(auth.current_user)):
-    return {"items": discover.list_requests(user), "mode": discover.requests_mode(), "admin": bool(user.get("is_admin"))}
+    return {"items": discover.list_requests(user), "mode": discover.requests_mode(), "admin": discover.can_add(user)}
 
 
 class DecideBody(BaseModel):
@@ -57,7 +66,7 @@ class DecideBody(BaseModel):
 
 
 @router.post("/requests/{req_id}/approve")
-def api_request_approve(req_id: int, body: DecideBody, user: dict = Depends(auth.admin_user)):
+def api_request_approve(req_id: int, body: DecideBody, user: dict = Depends(owner_user)):
     try:
         return discover.decide(req_id, True, user, body.opts)
     except (ValueError, RuntimeError) as e:
@@ -65,7 +74,7 @@ def api_request_approve(req_id: int, body: DecideBody, user: dict = Depends(auth
 
 
 @router.post("/requests/{req_id}/decline")
-def api_request_decline(req_id: int, body: DecideBody, user: dict = Depends(auth.admin_user)):
+def api_request_decline(req_id: int, body: DecideBody, user: dict = Depends(owner_user)):
     try:
         return discover.decide(req_id, False, user, note=body.note)
     except ValueError as e:
@@ -77,7 +86,7 @@ def api_request_delete(req_id: int, user: dict = Depends(auth.current_user)):
     r = db.q1("SELECT * FROM media_requests WHERE id = ?", (req_id,))
     if not r:
         raise HTTPException(404, "Nicht gefunden")
-    if not user.get("is_admin") and (r["user_id"] != user["id"] or r["status"] != "pending"):
+    if not discover.can_add(user) and (r["user_id"] != user["id"] or r["status"] != "pending"):
         raise HTTPException(403, "Nur eigene offene Anfragen lassen sich zurückziehen")
     db.ex("DELETE FROM media_requests WHERE id = ?", (req_id,))
     return {"ok": True}
@@ -88,8 +97,8 @@ class ModeBody(BaseModel):
 
 
 @router.put("/requests/mode")
-def api_requests_mode(body: ModeBody, user: dict = Depends(auth.admin_user)):
-    if body.mode not in ("auto", "approve", "off"):
+def api_requests_mode(body: ModeBody, user: dict = Depends(owner_user)):
+    if body.mode not in ("approve", "off"):
         raise HTTPException(400, "Unbekannte Einstellung")
     db.set_setting("requests_mode", body.mode)
     return {"mode": body.mode}

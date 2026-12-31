@@ -1156,6 +1156,7 @@ class AccessBody(BaseModel):
     block_unrated: bool | None = None
     upload_library_id: int | None = -1  # -1 = unchanged, None = no upload, id = library this user may upload into
     history_visibility: str | None = None  # private | users: the admin may set the sharing of the play history for this user
+    discover: bool | None = None  # may search and request via Seerr/Radarr/Sonarr/Lidarr
 
 
 @router.put("/users/{user_id}/access")
@@ -1185,6 +1186,10 @@ def api_user_access(user_id: int, body: AccessBody, user: dict = Depends(auth.ho
         db.ex("UPDATE users SET max_age = ? WHERE id = ?", (body.max_age, user_id))
     if body.block_unrated is not None:
         db.ex("UPDATE users SET block_unrated = ? WHERE id = ?", (int(body.block_unrated), user_id))
+    if body.discover is not None:
+        if not body.discover and auth.is_owner(target):
+            raise HTTPException(400, "Einem Hauptadmin lässt sich das Suchen und Anfordern nicht abschalten")
+        db.ex("UPDATE users SET no_discover = ? WHERE id = ?", (0 if body.discover else 1, user_id))
     if body.pin is not None and target["is_managed"]:
         db.ex("UPDATE users SET pin_hash = ? WHERE id = ?", (_check_pin(body.pin), user_id))
     if body.upload_library_id != -1:

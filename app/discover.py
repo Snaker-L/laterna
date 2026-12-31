@@ -3,10 +3,12 @@ Laterna statt in Seerr, Sonarr, Radarr und Lidarr einzeln.
 
 Suche: TMDB (Filme, Serien), Lidarr (Künstler, Alben). Zu jedem Treffer: in Laterna vorhanden (Link), in Radarr/Sonarr/
 Lidarr (überwacht, Datei da), Status in Seerr (angefragt, wird geladen, verfügbar) und Links zum Öffnen dort.
-Anfordern: über Seerr (Seerr entscheidet über Freigaben, angefragt im Namen des Laterna-Profils, wenn es in Seerr
-denselben Benutzernamen hat) oder direkt in Radarr/Sonarr/Lidarr. Direkt: Admins sofort; andere Profile je nach
-Einstellung "requests_mode" sofort, als Anfrage zur Freigabe (Standard) oder gar nicht. Offene Anfragen in der Tabelle
-media_requests."""
+Anfordern: über Seerr (angefragt im Namen des Laterna-Profils, wenn es in Seerr denselben Benutzernamen hat) oder
+direkt in Radarr/Sonarr/Lidarr. Sofort geladen wird nur, was ein Hauptadmin anfordert; alle anderen (auch Admins anderer
+Haushalte und Unterkonten) stellen eine Anfrage, die ein Hauptadmin freigibt (Wunsch 2026-12-31) - auch über Seerr,
+das sonst ohne passenden Seerr-Benutzer als Admin angefragt und gleich geladen hätte. Einstellung "requests_mode":
+"approve" (Anfragen) oder "off" (nur Hauptadmins). Einzelnen Benutzern lässt sich Suche und Anfragen ganz abschalten
+(users.no_discover). Offene Anfragen in der Tabelle media_requests."""
 import json
 import logging
 import threading
@@ -42,7 +44,17 @@ def invalidate() -> None:
 
 def requests_mode() -> str:
     m = db.get_setting("requests_mode") or "approve"
-    return m if m in ("auto", "approve", "off") else "approve"
+    return m if m == "off" else "approve"  # the old "auto" (everyone directly) no longer exists: a request instead
+
+
+def can_add(user: dict) -> bool:
+    """Loads right away (Radarr/Sonarr/Lidarr or Seerr) and approves requests: only the Hauptadmins."""
+    from . import auth
+    return auth.is_owner(user)
+
+
+def can_discover(user: dict) -> bool:
+    return bool(user) and not user.get("no_discover")
 
 
 def _web(svc: dict) -> str:
@@ -175,7 +187,7 @@ def search(q: str, kind: str = "all") -> dict:
             links.append({"label": arr["service"], "url": arr["link"]})
         it["links"] = links
     return {"items": items, "error": error, "seerr": bool(svc), "arr": {k: bool(services.of_type(t)) for k, t in (("movie", "radarr"), ("tv", "sonarr"), ("music", "lidarr"))},
-            "mode": requests_mode()}
+            "mode": requests_mode()}  # can_add is added per user by the API
 
 
 def _search_tmdb(q: str, kind: str) -> list[dict]:
@@ -356,22 +368,25 @@ def request(user: dict, kind: str, key: str, title: str, year: int | None = None
             opts: dict | None = None) -> dict:
     if kind not in ("movie", "tv", "music"):
         raise ValueError("Unbekannte Art")
-    if via == "seerr":
-        if kind == "music":
-            raise ValueError("Musik geht nur über Lidarr")
-        return {"status": "sent", "message": to_seerr(kind, int(key), user)}
-    mode = requests_mode()
-    if user.get("is_admin") or mode == "auto":
-        msg = add_to_arr(kind, key, opts if user.get("is_admin") else None)
-        db.ex("""INSERT INTO media_requests(user_id, kind, ext_id, title, year, poster, status, created_at, decided_at, decided_by)
-                 VALUES(?,?,?,?,?,?, 'approved', ?, ?, ?)""", (user["id"], kind, str(key), title[:300], year, poster, db.now(), db.now(), user["id"]))
+    if not can_discover(user):
+        raise PermissionError("Suchen und Anfordern ist für dich ausgeschaltet")
+    if via not in ("arr", "seerr"):
+        raise ValueError("Unbekannter Weg")
+    if via == "seerr" and kind == "music":
+        raise ValueError("Musik geht nur über Lidarr")
+    if can_add(user):  # Hauptadmin: right away
+        if via == "seerr":
+            return {"status": "sent", "message": to_seerr(kind, int(key), user)}
+        msg = add_to_arr(kind, key, opts)
+        db.ex("""INSERT INTO media_requests(user_id, kind, ext_id, title, year, poster, status, created_at, decided_at, decided_by, via)
+                 VALUES(?,?,?,?,?,?, 'approved', ?, ?, ?, 'arr')""", (user["id"], kind, str(key), title[:300], year, poster, db.now(), db.now(), user["id"]))
         return {"status": "approved", "message": msg}
-    if mode == "off":
+    if requests_mode() == "off":
         raise ValueError("Anfragen sind ausgeschaltet – frag den Admin")
     if db.q1("SELECT 1 FROM media_requests WHERE kind = ? AND ext_id = ? AND status = 'pending'", (kind, str(key))):
         return {"status": "pending", "message": "Ist schon angefragt"}
-    db.ex("""INSERT INTO media_requests(user_id, kind, ext_id, title, year, poster, status, created_at) VALUES(?,?,?,?,?,?, 'pending', ?)""",
-          (user["id"], kind, str(key), title[:300], year, poster, db.now()))
+    db.ex("""INSERT INTO media_requests(user_id, kind, ext_id, title, year, poster, status, created_at, via) VALUES(?,?,?,?,?,?, 'pending', ?, ?)""",
+          (user["id"], kind, str(key), title[:300], year, poster, db.now(), via))
     try:
         from . import events
         events.record("request", f"Neue Anfrage: {title}" + (f" ({year})" if year else ""))
@@ -382,8 +397,8 @@ def request(user: dict, kind: str, key: str, title: str, year: int | None = None
 
 def list_requests(user: dict) -> list[dict]:
     names = {u["id"]: u["full_name"] or u["username"] for u in db.q("SELECT id, full_name, username FROM users")}
-    rows = db.q("SELECT * FROM media_requests" + ("" if user.get("is_admin") else " WHERE user_id = ?") + " ORDER BY status = 'pending' DESC, created_at DESC LIMIT 300",
-                () if user.get("is_admin") else (user["id"],))
+    rows = db.q("SELECT * FROM media_requests" + ("" if can_add(user) else " WHERE user_id = ?") + " ORDER BY status = 'pending' DESC, created_at DESC LIMIT 300",
+                () if can_add(user) else (user["id"],))
     return [{**r, "user": names.get(r["user_id"], "?"), "decided_by_name": names.get(r["decided_by"]) if r["decided_by"] else None} for r in rows]
 
 
@@ -393,7 +408,13 @@ def decide(req_id: int, approve: bool, admin: dict, opts: dict | None = None, no
         raise ValueError("Anfrage nicht gefunden")
     if r["status"] != "pending":
         raise ValueError("Diese Anfrage ist schon erledigt")
-    msg = add_to_arr(r["kind"], r["ext_id"], opts) if approve else "Abgelehnt"
+    if not approve:
+        msg = "Abgelehnt"
+    elif r.get("via") == "seerr":  # in the name of whoever asked (their Seerr user, if there is one)
+        asker = db.q1("SELECT * FROM users WHERE id = ?", (r["user_id"],)) or admin
+        msg = to_seerr(r["kind"], int(r["ext_id"]), asker)
+    else:
+        msg = add_to_arr(r["kind"], r["ext_id"], opts)
     db.ex("UPDATE media_requests SET status = ?, decided_at = ?, decided_by = ?, note = ? WHERE id = ?",
           ("approved" if approve else "declined", db.now(), admin["id"], note[:300] or None, req_id))
     return {"message": msg}

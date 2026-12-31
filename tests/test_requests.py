@@ -1,5 +1,6 @@
-"""Suche & Anfragen: Treffer zeigen, was schon in Laterna / Radarr / Seerr ist; Admins legen direkt an, andere Profile
-fragen an (je nach Einstellung), Seerr bekommt die Anfrage im Namen des passenden Benutzers. Dienste sind nachgebaut."""
+"""Suche & Anfragen: Treffer zeigen, was schon in Laterna / Radarr / Seerr ist; nur der Hauptadmin legt direkt an, alle
+anderen (auch weitere Admins) fragen an, auch über Seerr - Seerr bekommt die Anfrage erst nach der Freigabe, im Namen
+des passenden Benutzers. Einzelnen Benutzern lässt sich Suchen und Anfragen abschalten. Dienste sind nachgebaut."""
 import os
 import sys
 import tempfile
@@ -11,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest  # noqa: E402
 
-from app import db, discover, services  # noqa: E402
+from app import auth, db, discover, services  # noqa: E402
 
 ORIG_TMDB = discover._search_tmdb
 RADARR = {"id": "r1", "type": "radarr", "name": "Radarr", "url": "http://radarr.local:7878", "api_key": "k"}
@@ -94,17 +95,23 @@ def test_without_seerr_a_rejected_tmdb_key_is_reported(fake, monkeypatch):
     assert r["items"] == [] and "Schlüssel" in r["error"]
 
 
-def test_admin_adds_directly_to_radarr(fake):
-    r = discover.request(_user(admin=True), "movie", "11", "Beispielfilm", 2020)
+def _owner():
+    u = _user(admin=True)
+    auth.set_owner_ids([u["id"]])
+    return u
+
+
+def test_owner_adds_directly_to_radarr(fake):
+    r = discover.request(_owner(), "movie", "11", "Beispielfilm", 2020)
     assert r["status"] == "approved"
     name, method, path, body = fake[-1]
     assert (name, method, path) == ("Radarr", "POST", "/api/v3/movie")
     assert body["qualityProfileId"] == 4 and body["rootFolderPath"] == "/data/filme" and body["addOptions"]["searchForMovie"]
 
 
-def test_other_profiles_ask_and_the_admin_approves(fake):
+def test_other_profiles_ask_and_the_owner_approves(fake):
     db.set_setting("requests_mode", "approve")
-    u, admin = _user(), _user(admin=True)
+    u, admin = _user(), _owner()
     r = discover.request(u, "movie", "11", "Beispielfilm", 2020)
     assert r["status"] == "pending" and not fake
     assert discover.request(_user(), "movie", "11", "Beispielfilm")["message"] == "Ist schon angefragt"
@@ -115,18 +122,46 @@ def test_other_profiles_ask_and_the_admin_approves(fake):
         discover.decide(req["id"], True, admin)  # schon erledigt
 
 
-def test_requests_off_and_auto(fake):
+def test_requests_off_and_the_old_auto_mode_asks(fake):
+    _owner()
     db.set_setting("requests_mode", "off")
     with pytest.raises(ValueError):
-        discover.request(_user(), "movie", "11", "Beispielfilm")
-    db.set_setting("requests_mode", "auto")
-    assert discover.request(_user(), "movie", "11", "Beispielfilm")["status"] == "approved"
+        discover.request(_user(), "movie", "12", "Beispielfilm")
+    db.set_setting("requests_mode", "auto")  # früher: jeder lädt direkt - jetzt nur noch eine Anfrage
+    assert discover.request(_user(), "movie", "12", "Beispielfilm")["status"] == "pending" and not fake
     db.set_setting("requests_mode", "approve")
 
 
-def test_seerr_request_in_the_name_of_the_matching_user(fake):
+def test_other_admins_only_ask(fake):
+    _owner()
+    other_admin = _user(admin=True)  # zweiter Server-Admin, kein Hauptadmin
+    assert discover.request(other_admin, "movie", "13", "Beispielfilm")["status"] == "pending" and not fake
+    assert not discover.can_add(other_admin)
+
+
+def test_switched_off_user_can_neither_search_nor_ask(fake):
+    _owner()
+    u = _user()
+    db.ex("UPDATE users SET no_discover = 1 WHERE id = ?", (u["id"],))
+    u = dict(db.q1("SELECT * FROM users WHERE id = ?", (u["id"],)))
+    assert not discover.can_discover(u)
+    with pytest.raises(PermissionError):
+        discover.request(u, "movie", "14", "Beispielfilm")
+    assert not fake
+
+
+def test_seerr_request_waits_for_the_owner_then_goes_in_the_name_of_the_matching_user(fake):
+    owner = _owner()
     u = _user(name="kind@example.org")
     r = discover.request(u, "tv", "55", "Beispielserie", via="seerr")
-    assert r["status"] == "sent"
+    assert r["status"] == "pending" and not fake  # vorher ging das sofort an Seerr (ohne Seerr-Benutzer sogar als Admin)
+    req = next(x for x in discover.list_requests(owner) if x["ext_id"] == "55")
+    assert req["via"] == "seerr"
+    discover.decide(req["id"], True, owner)
     name, method, path, body = fake[-1]
     assert (name, path) == ("Seerr", "/api/v1/request") and body == {"mediaType": "tv", "mediaId": 55, "seasons": "all", "userId": 9}
+
+
+def test_owner_sends_to_seerr_right_away(fake):
+    r = discover.request(_owner(), "movie", "56", "Beispielfilm", via="seerr")
+    assert r["status"] == "sent" and fake[-1][2] == "/api/v1/request"

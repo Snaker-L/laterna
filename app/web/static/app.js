@@ -739,7 +739,7 @@ const pages = {
         ...ta.people.map(p => p.id ? `<a class="sgch person" href="/person/${p.id}">👤 ${esc(p.name)}</a>` : `<a class="sgch person" href="/search?q=${encodeURIComponent(p.name)}">👤 ${esc(p.name)}</a>`)].join("");
       const groups = [["movie", "Filme"], ["show", "Serien"], ["episode", "Episoden"], ["artist", "Künstler"], ["album", "Alben"], ["track", "Titel"], ["video", "Videos"]].map(([t, label]) => section(label, items.filter(i => i.type === t), {play: t === "episode"})).join("");
       res.innerHTML = `<div class="toolbar"><h1>Suche: ${esc(q)}</h1><span class="muted">${items.length} Treffer</span></div>` + (groups || "<div class='empty'><b>⌕</b>Keine Treffer in Laterna.</div>");
-      discoverInto($("#sdisc", app), q, () => my === seq);
+      if (LATERNA.user && LATERNA.user.can_discover !== false) discoverInto($("#sdisc", app), q, () => my === seq);  // switched off per user in Zugriff
     };
     inp.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(inp.value), 300); };
     addClearButton(inp, () => { clearTimeout(timer); run(""); });
@@ -766,7 +766,7 @@ async function discoverInto(box, q, current) {
   if (!current()) return;
   const tabs = [["all", "Alle"], ["movie", "Filme"], ["tv", "Serien"], ...(d.arr.music ? [["music", "Musik"]] : [])];
   const kindName = {movie: "Film", tv: "Serie", music: "Künstler"};
-  const canRequest = it => !it.laterna_id && !(it.arr && it.arr.monitored) && !it.seerr && (d.mode !== "off" || LATERNA.user.is_admin || (d.seerr && it.kind !== "music")) && (d.arr[it.kind] || (d.seerr && it.kind !== "music"));
+  const canRequest = it => !it.laterna_id && !(it.arr && it.arr.monitored) && !it.seerr && (d.can_add || d.mode !== "off") && (d.arr[it.kind] || (d.seerr && it.kind !== "music"));
   const card = (it, i) => {
     const chips = [it.laterna_id ? `<a class="dchip ok" href="/item/${it.laterna_id}">In Laterna ›</a>` : "",
       it.arr ? `<span class="dchip ${it.arr.have ? "ok" : ""}">${esc(it.arr.service)}: ${it.arr.have ? "Datei da" : it.arr.monitored ? "überwacht, wird gesucht" : "nicht überwacht"}</span>` : "",
@@ -786,13 +786,14 @@ async function discoverInto(box, q, current) {
 }
 
 async function requestDialog(it, d, done) {
-  const admin = LATERNA.user.is_admin, svcName = {movie: "Radarr", tv: "Sonarr", music: "Lidarr"}[it.kind];
-  const ways = [...(d.seerr && it.kind !== "music" ? [["seerr", "Über Seerr", "Seerr kümmert sich um Freigabe und Benachrichtigung"]] : []),
-    ...(d.arr[it.kind] ? [["arr", `Direkt in ${svcName}`, admin || d.mode === "auto" ? "wird gleich angelegt und gesucht" : "der Admin gibt die Anfrage frei"]] : [])];
+  // only the Hauptadmin loads right away; everyone else asks, and the Hauptadmin approves (also the way via Seerr)
+  const admin = !!d.can_add, svcName = {movie: "Radarr", tv: "Sonarr", music: "Lidarr"}[it.kind];
+  const ways = [...(d.seerr && it.kind !== "music" ? [["seerr", "Über Seerr", admin ? "Seerr kümmert sich um Freigabe und Benachrichtigung" : "der Admin gibt die Anfrage frei, dann geht sie an Seerr"]] : []),
+    ...(d.arr[it.kind] ? [["arr", admin ? `Direkt in ${svcName}` : `Über ${svcName}`, admin ? "wird gleich angelegt und gesucht" : "der Admin gibt die Anfrage frei"]] : [])];
   const m = modal(`<h2>Anfordern: ${esc(it.title)}${it.year ? ` (${it.year})` : ""}</h2>
-    ${ways.length > 1 ? ways.map(([k, l, h], i) => `<label class="chk"><input type="radio" name="rqway" value="${k}" ${i === 0 ? "checked" : ""}> <b>${l}</b> <span class="muted">– ${h}</span></label>`).join("") : `<p class="muted">${ways[0][1]} – ${ways[0][2]}</p>`}
+    ${ways.length > 1 ? ways.map(([k, l, h], i) => `<label class="rqway"><input type="radio" name="rqway" value="${k}" ${i === 0 ? "checked" : ""}><span><b>${l}</b><span class="muted">${h}</span></span></label>`).join("") : `<p class="muted">${ways[0][1]} – ${ways[0][2]}</p>`}
     <div id="rqopts"></div><p class="hint rqmsg"></p>
-    <div class="row" style="gap:.5em;margin-top:1em"><button class="primary" id="rqgo">Anfordern</button><button id="rqx">Abbrechen</button></div>`);
+    <div class="row" style="gap:.5em;margin-top:1em"><button class="primary" id="rqgo">${admin ? "Anfordern" : "Anfrage senden"}</button><button id="rqx">Abbrechen</button></div>`);
   const way = () => (m.querySelector("[name=rqway]:checked") || {value: ways[0][0]}).value;
   const optsBox = $("#rqopts", m);
   let inst = [];
