@@ -349,6 +349,69 @@ def to_seerr(kind: str, tmdb_id: int, user: dict) -> str:
     return "An Seerr geschickt" + ("" if uid else " (als Admin – dein Profil gibt es in Seerr nicht)")
 
 
+# ---------------------------------------------------------------- Seerr: no Auto-Approve for the others
+
+# Seerr permission bits: Auto-Approve (normal/movies/series and the same in 4K) - and "Manage Requests", with which Seerr
+# approves a user's own requests too. Only the Hauptadmins may load right away (user wish 2026-12-31): Laterna takes
+# these from every other Seerr user and from the defaults for new users. Seerr admins (and Seerr's owner, id 1) stay.
+SEERR_ADMIN = 2
+SEERR_MANAGE_REQUESTS = 16
+SEERR_AUTO_APPROVE = 128 | 256 | 512 | 32768 | 65536 | 131072
+SEERR_STRIP = SEERR_AUTO_APPROVE | SEERR_MANAGE_REQUESTS
+SEERR_CHECK_EVERY = 900  # new Seerr users (first login via Laterna) lose it within 15 minutes
+_seerr_last: dict = {}
+
+
+def seerr_no_autoapprove() -> bool:
+    return db.get_setting("seerr_no_autoapprove") != "0"  # on unless switched off
+
+
+def enforce_seerr_permissions() -> dict:
+    """Takes Auto-Approve (and Manage Requests) from every Seerr user except the Hauptadmins and Seerr admins, and from
+    the defaults for new users. Returns {"users": [names changed], "defaults": bool, "error": str|None}."""
+    out = {"users": [], "defaults": False, "error": None, "at": int(time.time())}
+    svc = _seerr()
+    if not svc or not seerr_no_autoapprove():
+        return out
+    try:
+        main = services.get_json(svc, "/api/v1/settings/main", timeout=15) or {}
+        dp = int(main.get("defaultPermissions") or 0)
+        if dp & SEERR_STRIP:
+            services.send_json(svc, "POST", "/api/v1/settings/main", {"defaultPermissions": dp & ~SEERR_STRIP}, timeout=15)
+            out["defaults"] = True
+        from . import auth
+        owners = [db.q1("SELECT * FROM users WHERE id = ?", (i,)) for i in auth.owner_ids()]
+        names = set()
+        for o in filter(None, owners):
+            names |= {(o.get(k) or "").lower() for k in ("username", "email", "full_name")} - {""}
+        d = services.get_json(svc, "/api/v1/user?take=1000", timeout=15) or {}
+        for u in d.get("results", []):
+            perms = int(u.get("permissions") or 0)
+            if u.get("id") == 1 or perms & SEERR_ADMIN or not perms & SEERR_STRIP:
+                continue
+            if {(u.get(k) or "").lower() for k in ("jellyfinUsername", "plexUsername", "username", "email", "displayName")} & names:
+                continue  # a Hauptadmin's own Seerr user
+            services.send_json(svc, "POST", f"/api/v1/user/{u['id']}/settings/permissions", {"permissions": perms & ~SEERR_STRIP}, timeout=15)
+            out["users"].append(u.get("displayName") or u.get("username") or u.get("email") or str(u.get("id")))
+        if out["users"] or out["defaults"]:
+            log.info("Seerr: Auto-Approve ausgeschaltet für %s%s", ", ".join(out["users"]) or "-", " und für neue Benutzer" if out["defaults"] else "")
+    except Exception as e:  # noqa: BLE001 - Seerr nicht erreichbar / alte Version: nächste Runde
+        out["error"] = str(e)
+        log.warning("Seerr-Rechte: %s", e)
+    _seerr_last.clear()
+    _seerr_last.update(out)
+    return out
+
+
+def seerr_loop(stop: threading.Event) -> None:
+    if stop.wait(20):
+        return
+    while True:
+        enforce_seerr_permissions()
+        if stop.wait(SEERR_CHECK_EVERY):
+            return
+
+
 def _seerr_user(svc: dict, user: dict) -> int | None:
     """Seerr-Benutzer mit demselben Namen (Seerr meldet sich über Laterna an, die Namen stimmen dann überein)."""
     names = {(user.get("username") or "").lower(), (user.get("email") or "").lower(), (user.get("full_name") or "").lower()} - {""}

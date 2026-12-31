@@ -1620,12 +1620,18 @@
     const modes = [["approve", "Anfragen zur Freigabe (du entscheidest)"], ["off", "Niemand außer dir darf anfragen"]];
     el.innerHTML = `<p class="hint">Filme, Serien und Musik findest du über die normale Suche: unter den Treffern steht „Nicht in Laterna – anfordern“.${d.admin ? " Sofort geladen wird nur, was du als Hauptadmin anforderst. Alle anderen – auch Admins anderer Haushalte und Unterkonten – stellen eine Anfrage, auch über Seerr; erst wenn du sie freigibst, geht sie an Seerr bzw. Radarr/Sonarr/Lidarr. Wer gar nicht suchen und anfragen darf, stellst du je Benutzer unter Benutzer › Zugriff ein." : " Was du anfragst, gibt der Admin frei."}</p>
       ${d.admin ? `<label>Anfragen der anderen Benutzer</label><select id="rqmode">${modes.map(([k, l]) => `<option value="${k}" ${d.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+      ${d.admin && d.seerr ? `<label style="color:inherit;margin-top:1em;display:flex;gap:.5em;align-items:flex-start"><input type="checkbox" id="rqseerr" ${d.seerr_no_autoapprove ? "checked" : ""} style="min-width:0;width:auto;margin-top:.25em"> <span>In Seerr „Auto-Approve“ für alle außer dir ausschalten (empfohlen)<span class="hint" style="display:block">Auch wer direkt auf der Seerr-Seite anfragt, braucht dann deine Freigabe. Laterna nimmt allen anderen Seerr-Benutzern „Auto-Approve“ und „Manage Requests“ und stellt das auch für neue Benutzer ein; geprüft wird alle 15 Minuten. Seerr-Admins bleiben unverändert.${d.seerr_last && d.seerr_last.at ? ` Zuletzt geprüft ${fmtDate(d.seerr_last.at)}${d.seerr_last.error ? ` – <span class="bad">${esc(d.seerr_last.error)}</span>` : d.seerr_last.users && d.seerr_last.users.length ? ` – ausgeschaltet für ${esc(d.seerr_last.users.join(", "))}` : " – alles in Ordnung"}.` : ""}</span></span></label>` : ""}
       ${d.items.length ? `<table class="tvtable" style="margin-top:1em"><tr><th></th><th>Titel</th>${d.admin ? "<th>Von</th>" : ""}<th>Angefragt</th><th>Status</th><th></th></tr>
       ${d.items.map(r => `<tr><td>${r.poster ? `<img src="${esc(r.poster)}" alt="" style="width:2.6em;border-radius:4px">` : ""}</td><td><b>${esc(r.title)}</b>${r.year ? ` <span class="muted">${r.year}</span>` : ""}<div class="hint">${kindName[r.kind] || ""}</div></td>
         ${d.admin ? `<td>${esc(r.user)}</td>` : ""}<td>${fmtDate(r.created_at)}${r.via === "seerr" ? `<div class="hint">über Seerr</div>` : ""}</td><td>${st(r)}${r.note ? `<div class="hint">${esc(r.note)}</div>` : ""}</td>
         <td style="white-space:nowrap">${d.admin && r.status === "pending" ? `<button class="primary" data-rqok="${r.id}">Freigeben</button> <button data-rqno="${r.id}">Ablehnen</button> ` : ""}${r.status === "pending" || d.admin ? `<button class="danger" data-rqdel="${r.id}" title="Entfernen">✕</button>` : ""}</td></tr>`).join("")}</table>`
       : `<div class="empty">Noch keine Anfragen.</div>`}`;
     const m = $("#rqmode", el); if (m) m.onchange = async () => { await api("/requests/mode", {method: "PUT", body: {mode: m.value}}); toast("Gespeichert"); };
+    const sa = $("#rqseerr", el); if (sa) sa.onchange = async () => {
+      try { const r = await api("/requests/seerr-autoapprove", {method: "PUT", body: {on: sa.checked}});
+        toast(!sa.checked ? "Seerr bleibt, wie es ist" : r.error ? `Seerr: ${r.error}` : r.users.length ? `Auto-Approve ausgeschaltet für ${r.users.join(", ")}` : "Seerr geprüft – niemand sonst hat Auto-Approve"); SECTIONS.anfragen(el); }
+      catch (e) { await uiAlert(e.message); }
+    };
     el.onclick = async e => {
       const ok = e.target.closest("[data-rqok]"), no = e.target.closest("[data-rqno]"), del = e.target.closest("[data-rqdel]");
       try {

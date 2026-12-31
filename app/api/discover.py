@@ -57,7 +57,21 @@ def api_discover_request(body: RequestBody, user: dict = Depends(auth.current_us
 
 @router.get("/requests")
 def api_requests(user: dict = Depends(auth.current_user)):
-    return {"items": discover.list_requests(user), "mode": discover.requests_mode(), "admin": discover.can_add(user)}
+    admin = discover.can_add(user)
+    return {"items": discover.list_requests(user), "mode": discover.requests_mode(), "admin": admin,
+            **({"seerr": bool(discover._seerr()), "seerr_no_autoapprove": discover.seerr_no_autoapprove(), "seerr_last": dict(discover._seerr_last)} if admin else {})}
+
+
+class SeerrAutoBody(BaseModel):
+    on: bool
+
+
+@router.put("/requests/seerr-autoapprove")
+def api_seerr_autoapprove(body: SeerrAutoBody, user: dict = Depends(owner_user)):
+    """on = Laterna takes Auto-Approve from everyone except the Hauptadmins in Seerr (default). Off: Seerr's own
+    settings stay as they are (nothing is given back)."""
+    db.set_setting("seerr_no_autoapprove", "1" if body.on else "0")
+    return discover.enforce_seerr_permissions() if body.on else {"users": [], "defaults": False, "error": None}
 
 
 class DecideBody(BaseModel):

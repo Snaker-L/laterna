@@ -118,6 +118,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=shares.watch_loop, args=(_stop,), daemon=True, name="laterna-share-watch").start()
     from . import health  # TMDB, Sonarr, Radarr ... with a wrong key or gone: notice for the admins
     threading.Thread(target=health.loop, args=(_stop,), daemon=True, name="laterna-health").start()
+    from . import discover  # Seerr: Auto-Approve only for the Hauptadmins
+    threading.Thread(target=discover.seerr_loop, args=(_stop,), daemon=True, name="laterna-seerr-perms").start()
     from . import mover  # copies of a move cut off by a restart go (the originals were never touched)
     threading.Thread(target=mover.cleanup_leftovers, daemon=True, name="laterna-move-cleanup").start()
     from . import hls

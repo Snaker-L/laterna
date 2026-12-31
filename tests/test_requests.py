@@ -165,3 +165,35 @@ def test_seerr_request_waits_for_the_owner_then_goes_in_the_name_of_the_matching
 def test_owner_sends_to_seerr_right_away(fake):
     r = discover.request(_owner(), "movie", "56", "Beispielfilm", via="seerr")
     assert r["status"] == "sent" and fake[-1][2] == "/api/v1/request"
+
+
+def test_seerr_auto_approve_is_taken_from_everyone_but_the_owner_and_seerr_admins(monkeypatch):
+    owner = _owner()
+    db.ex("UPDATE users SET username = ? WHERE id = ?", (f"chef{owner['id']}@example.org", owner["id"]))
+    sent = []
+    users = [{"id": 1, "permissions": 2, "displayName": "Seerr-Besitzer"},
+             {"id": 2, "permissions": 32 | 128, "displayName": "Kind", "jellyfinUsername": "kind@example.org"},
+             {"id": 3, "permissions": 32 | 16 | 256, "displayName": "Gast"},
+             {"id": 4, "permissions": 32 | 128, "displayName": "Chef", "email": f"chef{owner['id']}@example.org"},
+             {"id": 5, "permissions": 2 | 128, "displayName": "Zweiter Admin"},
+             {"id": 6, "permissions": 32, "displayName": "Ohne"}]
+
+    def get_json(svc, path, timeout=30):
+        if path == "/api/v1/settings/main":
+            return {"defaultPermissions": 32 | 128}
+        if path.startswith("/api/v1/user"):
+            return {"results": users}
+        raise AssertionError(path)
+    monkeypatch.setattr(services, "of_type", lambda t: [SEERR] if t == "seerr" else [])
+    monkeypatch.setattr(services, "get_json", get_json)
+    monkeypatch.setattr(services, "send_json", lambda svc, m, path, body=None, timeout=60: sent.append((path, body)))
+    r = discover.enforce_seerr_permissions()
+    assert r["defaults"] and r["users"] == ["Kind", "Gast"] and r["error"] is None
+    assert ("/api/v1/settings/main", {"defaultPermissions": 32}) in sent
+    assert ("/api/v1/user/2/settings/permissions", {"permissions": 32}) in sent
+    assert ("/api/v1/user/3/settings/permissions", {"permissions": 32}) in sent
+    assert not any("/user/4/" in p or "/user/5/" in p or "/user/1/" in p or "/user/6/" in p for p, _ in sent)
+    db.set_setting("seerr_no_autoapprove", "0")  # ausgeschaltet: Laterna lässt Seerr in Ruhe
+    sent.clear()
+    assert discover.enforce_seerr_permissions()["users"] == [] and not sent
+    db.set_setting("seerr_no_autoapprove", "1")
