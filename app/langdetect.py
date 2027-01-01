@@ -16,21 +16,16 @@ The result is written into the stream entry of items.media_info ("language" plus
 confidence), so flags, track names and the automatic language choice use it like a real tag. The file is not touched.
 A track that was checked without a clear result gets "lang_check" too and is not checked again; a new file (rescan
 after a change) is probed again and therefore checked again.
-The work runs in a separate low-priority process ("nice"), so the model's memory is freed afterwards and playback
-keeps its CPU."""
+The queue, the background thread and the low-priority process are in app/langverify.py (tracks with and without a tag
+share one queue: one "Jetzt prüfen", one "Anhalten", a pause while somebody is watching)."""
 import json
-import logging
 import os
 import subprocess
-import sys
-import tempfile
-import threading
 import time
 from collections import Counter
 
 from . import config, db, langs
 
-log = logging.getLogger("laterna.langdetect")
 MODEL_DIR = os.environ.get("LATERNA_WHISPER_MODEL", "/opt/whisper/base")
 BIG_MODEL_DIR = os.environ.get("LATERNA_WHISPER_MODEL_BIG", "/opt/whisper/small")
 STAGE_VERSION = 2  # unclear results below this version are checked again with the further stages
@@ -49,16 +44,20 @@ TO3 = {"de": "ger", "en": "eng", "ja": "jpn", "fr": "fre", "es": "spa", "it": "i
        "uk": "ukr"}
 NAMES = {"de": "Deutsch", "en": "Englisch", "ja": "Japanisch", "fr": "Französisch", "es": "Spanisch", "it": "Italienisch",
          "ko": "Koreanisch", "zh": "Chinesisch", "ru": "Russisch", "pl": "Polnisch", "nl": "Niederländisch", "tr": "Türkisch"}
-_lock = threading.Lock()
-state = {"running": False, "done": 0, "total": 0, "found": 0}
 
 
 def available() -> bool:
     return os.path.isdir(MODEL_DIR)
 
 
-def _jobs() -> list[dict]:
-    jobs = []
+def own_result(s: dict) -> bool:
+    """A track without a tag in the file that was already checked (with lang_tag: app/langverify.py overruled a wrong tag)."""
+    return bool(s.get("lang_check")) and not s.get("lang_tag")
+
+
+def _jobs(asked: dict[int, int] | None = None) -> list[dict]:
+    """asked = {item id: time}: checked again when the last result is older ("Neu prüfen")."""
+    jobs, asked = [], asked or {}
     audio_ok = available()
     for r in db.q("SELECT id, path, duration, media_info FROM items WHERE type IN ('movie','episode','video') AND missing = 0 "
                   "AND path IS NOT NULL AND media_info LIKE '%\"streams\"%'"):
@@ -72,84 +71,38 @@ def _jobs() -> list[dict]:
         for s in streams:
             lc = s.get("lang_check")
             again = bool(lc) and not lc.get("lang") and (lc.get("v") or 1) < STAGE_VERSION and lc.get("m") != "error"
-            if (lc and not again) or (s.get("language") or "").strip().lower() not in UNTAGGED:
+            forced = own_result(s) and r["id"] in asked and (lc.get("at") or 0) < asked[r["id"]]
+            if not forced and ((lc and not again) or (s.get("language") or "").strip().lower() not in UNTAGGED):
                 continue
-            if s.get("type") == "audio" and (no_flag or again) and audio_ok and (r["duration"] or 0) > 60:
-                jobs.append({"item": r["id"], "path": r["path"], "index": s["index"], "kind": "audio", "duration": r["duration"], "again": again})
-            elif s.get("type") == "subtitle" and (no_sub_lang or again) and s.get("codec") in TEXT_SUBS:
-                jobs.append({"item": r["id"], "path": r["path"], "index": s["index"], "kind": "text", "again": again})
+            job = {"item": r["id"], "path": r["path"], "index": s["index"], "duration": r["duration"], "again": again and not forced,
+                   "forced": forced or (r["id"] in asked and not lc)}
+            if s.get("type") == "audio" and (no_flag or again or forced) and audio_ok and (r["duration"] or 0) > 60:
+                jobs.append({**job, "kind": "audio"})
+            elif s.get("type") == "subtitle" and (no_sub_lang or again or forced) and s.get("codec") in TEXT_SUBS:
+                jobs.append({**job, "kind": "text"})
     return jobs
 
 
-def _apply(res: dict) -> None:
+def _apply(res: dict) -> bool:
+    """Write the result into the stream entry. True if the language of the track changed."""
     row = db.q1("SELECT media_info FROM items WHERE id = ?", (res["item"],))
     if not row or not row["media_info"]:
-        return
+        return False
     mi = json.loads(row["media_info"])
     for s in mi.get("streams") or []:
-        if s.get("index") == res["index"] and (s.get("language") or "").strip().lower() in UNTAGGED:
+        if s.get("index") == res["index"] and (own_result(s) or (s.get("language") or "").strip().lower() in UNTAGGED):
+            before = s.get("language") or ""
             s["lang_check"] = {"m": res["method"], "lang": res.get("lang"), "p": res.get("p"), "at": int(time.time()), "v": STAGE_VERSION}
             for k in ("why", "heard", "n"):
                 if res.get(k):
                     s["lang_check"][k] = res[k]
-            if res.get("lang"):
-                s["language"] = res["lang"]
-                state["found"] += 1
+            s["language"] = res.get("lang") or ""
             db.ex("UPDATE items SET media_info = ? WHERE id = ?", (json.dumps(mi), res["item"]))
-            return
+            return s["language"] != before
+    return False
 
 
-def detect_async() -> bool:
-    """Check all untagged tracks in the background (after library scans). Returns False when already running."""
-    if _lock.locked():
-        return False
-
-    def run():
-        if not _lock.acquire(blocking=False):
-            return
-        jf = None
-        try:
-            jobs = _jobs()
-            if not jobs:
-                return
-            state.update({"running": True, "done": 0, "total": len(jobs), "found": 0})
-            log.info("Sprachen erkennen: %d Spuren ohne Sprachangabe", len(jobs))
-            fd, jf = tempfile.mkstemp(prefix="langjobs-", suffix=".json", dir=str(config.TRANSCODE_DIR))
-            with os.fdopen(fd, "w") as f:
-                json.dump(jobs, f)
-            proc = subprocess.Popen(["nice", "-n", "15", sys.executable, "-m", "app.langdetect", jf], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            for line in proc.stdout:
-                try:
-                    res = json.loads(line)
-                except ValueError:
-                    continue
-                state["done"] += 1
-                if res.get("method") == "error":
-                    continue  # file not readable right now (NAS): try again after the next scan
-                _apply(res)
-            proc.wait()
-            conn = db.connect()
-            try:
-                langs.refresh_all(conn)
-            finally:
-                conn.close()
-            log.info("Sprachen erkannt: %d von %d Spuren", state["found"], state["total"])
-        except Exception:  # noqa: BLE001
-            log.exception("Spracherkennung fehlgeschlagen")
-        finally:
-            if jf:
-                try:
-                    os.unlink(jf)
-                except OSError:
-                    pass
-            state["running"] = False
-            _lock.release()
-    threading.Thread(target=run, daemon=True, name="laterna-langdetect").start()
-    return True
-
-
-# ------------------------------------------------------------------ worker process (python -m app.langdetect jobs.json)
+# ------------------------------------------------------------------ listening and reading (in the process of app/langverify.py)
 
 def _ffmpeg(args: list[str], timeout: int) -> bytes:
     return subprocess.run([config.FFMPEG_PATH, "-hide_banner", "-loglevel", "error", "-nostdin", *args],
@@ -256,34 +209,3 @@ def _text(ident, job: dict) -> dict:
         res = {"method": "text", "lang": None, "p": p, "why": (f"zu wenig Text ({letters} Buchstaben)" if letters < TEXT_MIN_LETTERS
                                                                else f"unsicher (am ehesten {NAMES.get(lang, lang)}, {round(p * 100)} %)")}
     return res
-
-
-def _worker(path: str) -> None:
-    with open(path) as f:
-        jobs = json.load(f)
-    ident = None
-    loaded: dict = {}
-
-    def get(name: str, path: str):
-        if name not in loaded:
-            from faster_whisper import WhisperModel
-            loaded[name] = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=2)
-        return loaded[name]
-    models = {"base": lambda: get("base", MODEL_DIR), "small": lambda: get("small", BIG_MODEL_DIR)}
-    for job in jobs:
-        try:
-            if job["kind"] == "audio":
-                res = _audio(models, job)
-            else:
-                if ident is None:
-                    from py3langid.langid import MODEL_FILE, LanguageIdentifier
-                    ident = LanguageIdentifier.from_pickled_model(MODEL_FILE, norm_probs=True)
-                res = _text(ident, job)
-        except Exception as e:  # noqa: BLE001
-            res = {"method": "error", "error": str(e)[:200]}
-        res.update({"item": job["item"], "index": job["index"]})
-        print(json.dumps(res), flush=True)
-
-
-if __name__ == "__main__":
-    _worker(sys.argv[1])

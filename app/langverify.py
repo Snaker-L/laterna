@@ -1,4 +1,7 @@
-"""Audio tracks with a WRONG language tag: listens to tagged tracks too and compares with the tag.
+"""The language check of the page "Erkannte Sprachen": queue, background thread and results.
+
+Tracks without a tag: app/langdetect.py says which and how. This module adds the audio tracks with a WRONG language tag:
+it listens to tagged tracks too and compares with the tag.
 
 Some releases tag an English track as "ger". Then flags, track names and the automatic language choice are wrong.
 Tracks tagged German come first, then the others. Judged far more strictly than untagged tracks (app/langdetect.py):
@@ -9,8 +12,9 @@ Tracks tagged German come first, then the others. Judged far more strictly than 
 Results are kept in lang_verify by size + modification time + stream, so they survive rescans, renames and a rebuilt
 entry; every file is checked once. The stream entry in items.media_info gets the heard language as "language" and the
 file's own tag as "lang_tag"; the video file is never touched.
-New/changed files and those an admin asked for are checked at any time, the existing collection only inside the
-maintenance window - one track after the other, never while somebody is watching (a running check is stopped at once and
+Untagged tracks, new/changed files and those an admin asked for are checked at any time, the existing collection inside
+the maintenance window - or at once after "Jetzt prüfen" (start_all, goes on after a restart). "Anhalten" (stop_all)
+stops everything until the next start by hand or the next maintenance window. One track after the other, never while somebody is watching (a running check is stopped at once and
 done again later)."""
 import json
 import logging
@@ -23,7 +27,7 @@ import threading
 import time
 from collections import Counter
 
-from . import db, langdetect, langs, serverconf
+from . import db, langdetect, langs, serverconf, shares
 
 log = logging.getLogger("laterna.langverify")
 # tags langs.CODES does not know (no flag), but Whisper does: confirmable, so they are not "another language"
@@ -37,9 +41,12 @@ SURE = langdetect.AUDIO_SURE
 MIN_SURE, SHARE = 8, 0.9
 MIN_DURATION = 240      # shorter: the 15 excerpts would be the same seconds again and again
 IDLE_AFTER = 120        # nobody watching since this many seconds
-JOB_LIMIT = 1200
+JOB_LIMIT = 2400        # whole subtitles of a large file take a while
 RETRY_AFTER = 6 * 3600  # file not readable right now
-state = {"running": False, "paused": False, "title": None, "pending": None, "waiting": 0, "done": 0, "found": 0}
+RUN_KEY, HOLD_KEY = "lang_verify_run", "lang_verify_hold"
+state = {"running": False, "paused": False, "title": None, "key": None}
+_todo: list[dict] | None = None  # the queue as the thread has it, None = not built yet
+_retry = threading.Event()
 _dirty = threading.Event()
 _dirty.set()
 
@@ -138,31 +145,151 @@ def set_keep(row_id: int, keep: bool) -> bool:
     return True
 
 
+def _track_numbers(rows: list[dict]) -> list[dict]:
+    """"Tonspur 1, 2 …" as in the player (counted among the audio tracks) instead of the stream index."""
+    for r in rows:
+        streams = [s for s in db.item_media_info(r).get("streams") or [] if s.get("type") == "audio"]
+        r.pop("media_info", None)
+        r["track"] = next((n for n, s in enumerate(streams, 1) if s.get("index") == r["idx"]), r["idx"])
+    return rows
+
+
+_EPISODE = """i.id AS item_id, i.type, i.title, i.year, i.season_number, i.episode_number, i.media_info,
+              CASE WHEN json_valid(i.extra) THEN json_extract(i.extra, '$.episode_end') END AS episode_end"""
+
+
 def mislabelled() -> list[dict]:
-    return db.q("""SELECT v.id, v.idx, v.tag, v.lang, v.p, v.n, v.state, v.heard, v.at, i.id AS item_id, i.type, i.title, i.year, i.season_number,
-                          i.episode_number, CASE WHEN json_valid(i.extra) THEN json_extract(i.extra, '$.episode_end') END AS episode_end, sh.title AS show_title
+    return _track_numbers(db.q(f"""SELECT v.id, v.idx, v.tag, v.lang, v.p, v.n, v.state, v.at, {_EPISODE}, COALESCE(sh.id, i.id) AS key, sh.title AS show_title
                    FROM lang_verify v JOIN items i ON i.size = v.size AND i.mtime = v.mtime AND i.missing = 0 AND i.type IN ('movie','episode','video')
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
                    WHERE v.state IN ('wrong', 'keep') AND v.lang IS NOT NULL
-                   ORDER BY COALESCE(sh.title, i.title) COLLATE NOCASE, i.season_number, i.episode_number, v.idx""")
+                   ORDER BY COALESCE(sh.title, i.title) COLLATE NOCASE, i.season_number, i.episode_number, v.idx"""))
+
+
+def overview() -> dict:
+    """For the page "Erkannte Sprachen": one entry per show/film, summed up here (some ten thousand tracks)."""
+    todo = _todo
+    todo = jobs() if todo is None or _dirty.is_set() else list(todo)
+    names = {r["id"]: r for r in db.q(TITLES)}
+    groups: dict[int, dict] = {}
+    files: dict[int, set] = {}
+
+    def group(item: int) -> dict:
+        t = names[item]
+        files.setdefault(t["key"], set()).add(item)
+        return groups.setdefault(t["key"], {"id": t["key"], "type": t["kind"], "title": t["name"], "year": t["year"], "checked": 0, "open": 0, "open_subs": 0,
+                                            "wrong": 0, "unclear": 0, "untagged": 0, "asked": 0, "why": {}, "tags": {}, "audio": {}, "subs": {}, "min_p": None, "at": 0})
+
+    def count(d: dict, k: str) -> None:
+        d[k] = d.get(k, 0) + 1
+
+    def result(g: dict, kind: str, lang: str | None, tag: str | None, why: str | None, p: float | None, at: int | None) -> None:
+        """One checked track; why is set when there was no clear result."""
+        g["checked"] += 1
+        g["at"] = max(g["at"], at or 0)
+        if lang:
+            count(g[kind], lang)
+        if why:
+            g["unclear"] += 1
+            count(g["why"], why)
+            count(g["tags"], tag or "")
+        elif p is not None:
+            g["min_p"] = p if g["min_p"] is None else min(g["min_p"], p)
+    pending, sample = set(), {}
+    for j in todo:
+        if j["item"] not in names:
+            continue
+        g = group(j["item"])
+        g["open"] += 1
+        g["open_subs"] += j["kind"] == "text"
+        g["asked"] += j["forced"]
+        pending.add((j["item"], j["index"]))
+        sample.setdefault(g["id"], j["path"])
+    for r in db.q("""SELECT i.id, i.path, v.idx, v.state, v.tag, v.lang, v.why, v.p, v.at FROM lang_verify v
+                     JOIN items i ON i.size = v.size AND i.mtime = v.mtime AND i.missing = 0 AND i.type IN ('movie','episode','video')"""):
+        if (r["id"], r["idx"]) in pending:  # asked for again: open until the new result is there
+            continue
+        g = group(r["id"])
+        sample.setdefault(g["id"], r["path"])
+        result(g, "audio", r["lang"] if r["state"] == "wrong" else r["tag"], r["tag"], (r["why"] or "unsicher") if r["state"] == "unsure" else None, r["p"], r["at"])
+        g["wrong"] += r["state"] == "wrong"
+    for r in db.q("""SELECT id, path, media_info FROM items WHERE type IN ('movie','episode','video') AND missing = 0
+                     AND media_info LIKE '%"lang_check"%'"""):
+        for s in db.item_media_info(r).get("streams") or []:
+            if not langdetect.own_result(s) or (r["id"], s.get("index")) in pending:
+                continue
+            lc, g = s["lang_check"], group(r["id"])
+            sample.setdefault(g["id"], r["path"])
+            result(g, "audio" if s.get("type") == "audio" else "subs", lc.get("lang"), None, None if lc.get("lang") else lc.get("why") or "unsicher", lc.get("p"), lc.get("at"))
+            g["untagged"] += 1
+    bad = shares.broken()
+    for k, g in groups.items():
+        g["files"] = len(files[k])
+        g["blocked"] = shares.blocked_by(sample.get(k), bad)
+    titles = sorted(groups.values(), key=lambda g: g["title"].lower())
+    tot = {k: sum(g[k] for g in titles) for k in ("checked", "open", "open_subs", "wrong", "unclear")}
+    return {"available": langdetect.available(),
+            "state": {**state, "manual": bool(db.get_setting(RUN_KEY)) and bool(todo), "held": bool(db.get_setting(HOLD_KEY)),
+                      "waiting": sum(j["forced"] for j in todo)},
+            "night": [serverconf.get("maint_start"), serverconf.get("maint_end")],
+            "totals": {**tot, "titles": len(titles), "open_titles": sum(1 for g in titles if g["open"])}, "titles": titles, "wrong": mislabelled()}
+
+
+def unclear(key: int) -> list[dict]:
+    """Every track of a show/film without a clear result, with the reason (the row opened on the page)."""
+    out = []
+    for r in db.q(f"""SELECT {_EPISODE}, i.size, i.mtime FROM items i LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
+                     WHERE i.type IN ('movie','episode','video') AND i.missing = 0 AND (i.id = ? OR se.parent_id = ?)
+                     ORDER BY i.season_number, i.episode_number, i.sort_title""", (key, key)):
+        streams = db.item_media_info(r).get("streams") or []
+        known = {v["idx"]: v for v in db.q("SELECT idx, tag, why, at FROM lang_verify WHERE size = ? AND mtime = ? AND state = 'unsure'", (r["size"] or 0, r["mtime"] or 0))}
+        ep = {k: r[k] for k in ("item_id", "type", "title", "season_number", "episode_number", "episode_end")}
+        for kind in ("audio", "subtitle"):
+            for n, s in enumerate((s for s in streams if s.get("type") == kind), 1):
+                lc, v = s.get("lang_check") or {}, known.get(s.get("index")) if kind == "audio" else None
+                if v or (langdetect.own_result(s) and not lc.get("lang")):
+                    out.append({**ep, "kind": kind, "track": n, "tag": v["tag"] if v else None, "why": (v or lc).get("why") or "unsicher", "at": (v or lc).get("at")})
+    return out
 
 
 # ------------------------------------------------------------------ what is to be checked
 
 def request(item: dict) -> int:
-    """Admin button "Tonsprache prüfen": film, episode, season or show. Number of files queued (kept after a restart)."""
+    """"Tonsprache prüfen" / "Neu prüfen": film, episode, season or show. Number of files queued (kept after a restart)."""
     ids = [item["id"]] if item["type"] in ("movie", "episode", "video") else [r["id"] for r in db.q(
         "SELECT id FROM items WHERE type = 'episode' AND missing = 0 AND path IS NOT NULL AND "
         + ("parent_id = ?" if item["type"] == "season" else "parent_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'season')"), (item["id"],))]
     with db.cursor() as conn:
         conn.executemany("INSERT OR IGNORE INTO lang_queue(item_id, at) VALUES(?, ?)", [(i, int(time.time())) for i in ids])
+    db.set_setting(HOLD_KEY, None)
+    _retry.set()
     _dirty.set()
     return len(ids)
+
+
+def start_all() -> None:
+    """"Jetzt prüfen": everything that is open, also outside the maintenance window."""
+    db.set_setting(HOLD_KEY, None)
+    db.set_setting(RUN_KEY, "1")
+    _retry.set()  # wakes the thread; the queue itself is unchanged
+
+
+def stop_all() -> None:
+    """"Anhalten": nothing runs until the next start by hand or the next maintenance window. Results and queue stay."""
+    db.set_setting(RUN_KEY, None)
+    db.set_setting(HOLD_KEY, "1")
 
 
 def kick() -> None:
     """After a scan: look for new and changed files."""
     _dirty.set()
+
+
+# every film/episode/video with the title it is listed under: the show, else itself
+TITLES = """SELECT i.id, COALESCE(sh.id, i.id) AS key, COALESCE(sh.title, i.title) AS name, CASE WHEN sh.id IS NULL THEN i.type ELSE 'show' END AS kind,
+                   CASE WHEN sh.id IS NULL THEN i.year ELSE sh.year END AS year
+            FROM items i LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
+            WHERE i.type IN ('movie','episode','video') AND i.missing = 0"""
 
 
 def jobs() -> list[dict]:
@@ -174,8 +301,15 @@ def jobs() -> list[dict]:
     asked = {r["item_id"]: r["at"] for r in db.q("SELECT item_id, at FROM lang_queue")}
     done_at = {(r["size"], r["mtime"], r["idx"]): r["at"] for r in db.q("SELECT size, mtime, idx, at FROM lang_verify")} if asked else {}
     out, seen, open_items = [], set(), set()
-    for r in db.q("""SELECT id, title, path, size, mtime, duration, added_at, media_info FROM items WHERE type IN ('movie','episode','video')
-                     AND missing = 0 AND path IS NOT NULL AND size > 0 AND duration >= ? AND media_info LIKE '%"streams"%'""", (MIN_DURATION,)):
+    names = {r["id"]: r for r in db.q(TITLES)}
+    for j in langdetect._jobs(asked):  # no tag in the file
+        t = names[j["item"]]
+        if j["forced"]:
+            open_items.add(j["item"])
+        out.append({**j, "key": t["key"], "title": t["name"], "new": True, "code": None})
+    for r in db.q("""SELECT id, path, size, mtime, duration, added_at, media_info FROM items WHERE type IN ('movie','episode','video')
+                     AND missing = 0 AND path IS NOT NULL AND size > 0 AND duration >= ? AND media_info LIKE '%"streams"%'""",
+                  (MIN_DURATION,)) if langdetect.available() else []:
         for s in db.item_media_info(r).get("streams") or []:
             if s.get("type") != "audio" or (s.get("lang_check") and not s.get("lang_tag")):  # no tag in the file: langdetect's
                 continue
@@ -187,7 +321,7 @@ def jobs() -> list[dict]:
             seen.add(key)
             if forced:
                 open_items.add(r["id"])
-            out.append({"item": r["id"], "title": r["title"], "path": r["path"], "size": key[0], "mtime": key[1], "index": key[2], "tag": tag,
+            out.append({"item": r["id"], "kind": "tagged", "key": names[r["id"]]["key"], "title": names[r["id"]]["name"], "path": r["path"], "size": key[0], "mtime": key[1], "index": key[2], "tag": tag,
                         "code": code(tag), "duration": r["duration"], "forced": forced, "new": max(r["added_at"] or 0, r["mtime"] or 0) > since})
     finished = [(i,) for i in asked if i not in open_items]
     if finished:
@@ -219,7 +353,7 @@ class _Worker:
         self.proc = None
 
     def run(self, job: dict, stop) -> dict | None:
-        """The result; None = stopped because somebody started watching (or the server stops)."""
+        """The result; None = stopped: somebody started watching, "Anhalten" or the server stops."""
         if not self.proc or self.proc.poll() is not None:
             self.proc = subprocess.Popen(["nice", "-n", "15", sys.executable, "-m", "app.langverify"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, start_new_session=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -235,7 +369,7 @@ class _Worker:
                     return json.loads(line)
                 except ValueError:
                     continue
-            if stop.is_set() or watching():
+            if stop.is_set() or watching() or db.get_setting(HOLD_KEY):
                 self.close()
                 return None
         self.close()
@@ -253,60 +387,78 @@ class _Worker:
             self.proc = None
 
 
+def _nap(stop: threading.Event, seconds: int) -> None:
+    """Wait, but notice a click ("Jetzt prüfen", "Neu prüfen") or a finished scan within two seconds."""
+    end = time.time() + seconds
+    while time.time() < end and not (stop.wait(2) or _dirty.is_set() or _retry.is_set()):
+        pass
+
+
+def _idle(worker: _Worker, paused: bool = False) -> None:
+    worker.close()
+    state.update(running=False, paused=paused, title=None, key=None)
+
+
 def loop(stop: threading.Event) -> None:
-    if not langdetect.available():
-        return
-    stop.wait(60)
-    worker, todo, failed, errors, flags_due = _Worker(), [], {}, 0, 0.0
+    global _todo
+    stop.wait(60)  # shares connect first
+    worker, failed, errors, flags_due, was_night = _Worker(), {}, 0, 0.0, night()
     while not stop.is_set():
         try:
-            if _dirty.is_set() or state["pending"] is None:
+            if _dirty.is_set() or _todo is None:
                 _dirty.clear()
-                todo = jobs()
-            now = time.time()
+                _todo = None  # building takes a moment: the page must not show the old queue meanwhile
+                _todo = jobs()
+            if _retry.is_set():
+                _retry.clear()
+                failed, errors = {}, 0
+            now, dark = time.time(), night()
+            if dark and not was_night:  # "Anhalten" holds until the next maintenance window
+                db.set_setting(HOLD_KEY, None)
+            was_night = dark
             failed = {k: t for k, t in failed.items() if now - t < RETRY_AFTER}
-            ready = [j for j in todo if (j["path"], j["index"]) not in failed]
-            job = next((j for j in ready if j["forced"] or j["new"] or night()), None)
-            state.update(pending=len(todo), waiting=sum(j["forced"] for j in todo), paused=False)
-            busy = job is not None and (watching() or langdetect.state["running"] and not job["forced"])
+            held, run, bad = bool(db.get_setting(HOLD_KEY)), bool(db.get_setting(RUN_KEY)), shares.broken()
+            job = None if held else next((j for j in _todo if (j["forced"] or j["new"] or dark or run) and (j["path"], j["index"]) not in failed
+                                          and not shares.blocked_by(j["path"], bad)), None)
+            if run and job is None and not bad:  # all done (or not readable now): the next night goes on with the rest
+                db.set_setting(RUN_KEY, None)
+            busy = job is not None and watching()
             if flags_due and (job is None or busy or now > flags_due):
                 refresh_flags()
                 flags_due = 0.0
             if job is None or busy:
-                worker.close()
-                state.update(running=False, title=None, paused=busy)
-                for _ in range(15):  # a click on "Tonsprache prüfen" is noticed within two seconds
-                    if stop.wait(2) or (_dirty.is_set() and not busy):
-                        break
+                _idle(worker, paused=busy)
+                _nap(stop, 10 if busy else 30)
                 continue
-            state.update(running=True, title=job["title"])
+            state.update(running=True, paused=False, title=job["title"], key=job["key"])
             res = worker.run(job, stop)
             if res is None:
                 continue
-            if res["state"] == "error":  # NAS gone, file just being replaced …: later again
+            if "error" in (res.get("state"), res.get("method")):  # NAS gone, file just being replaced …: later again
                 failed[(job["path"], job["index"])] = time.time()
                 errors += 1
                 if errors >= 5:
-                    worker.close()
-                    state.update(running=False, title=None)
-                    stop.wait(600)
+                    errors = 0
+                    _idle(worker)
+                    _nap(stop, 600)
                 continue
             errors = 0
-            todo.remove(job)
-            state["done"] += 1
-            if res["state"] == "wrong":
-                state["found"] += 1
-                log.info("Tonspur falsch beschriftet: %s, Spur %s: Datei sagt %s, gesprochen wird %s (%s)", job["path"], job["index"], job["tag"],
-                         res["lang"], res.get("heard"))
-            if store(job, res):
+            if job["kind"] == "tagged":
+                changed = store(job, res)
+                if res["state"] == "wrong":
+                    log.info("Tonspur falsch beschriftet: %s, Spur %s: Datei sagt %s, gesprochen wird %s (%s)", job["path"], job["index"], job["tag"],
+                             res["lang"], res.get("heard"))
+            else:
+                changed = langdetect._apply({**res, "item": job["item"], "index": job["index"]})
+            _todo.remove(job)
+            if changed:
                 flags_due = flags_due or (time.time() + (0 if job["forced"] else 120))
-            if job["forced"] and not any(j["item"] == job["item"] for j in todo):
+            if job["forced"] and not any(j["item"] == job["item"] and j["forced"] for j in _todo):
                 db.ex("DELETE FROM lang_queue WHERE item_id = ?", (job["item"],))
         except Exception:  # noqa: BLE001
             log.exception("Prüfung der Tonsprache fehlgeschlagen")
-            worker.close()
-            state.update(running=False, title=None)
-            stop.wait(300)
+            _idle(worker)
+            stop.wait(60)
             _dirty.set()
     worker.close()
 
@@ -357,10 +509,20 @@ def _worker() -> None:
             from faster_whisper import WhisperModel  # noqa: PLC0415
             loaded[path] = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=2)
         return loaded[path]
+    ident: list = []
+
+    def text(job: dict) -> dict:
+        if not ident:
+            from py3langid.langid import MODEL_FILE, LanguageIdentifier  # noqa: PLC0415
+            ident.append(LanguageIdentifier.from_pickled_model(MODEL_FILE, norm_probs=True))
+        return langdetect._text(ident[0], job)
     models = {"base": lambda: get(langdetect.MODEL_DIR), "small": lambda: get(langdetect.BIG_MODEL_DIR)}
     for line in sys.stdin:
         try:
-            res = check(json.loads(line), models)
+            job = json.loads(line)
+            with open(job["path"], "rb") as f:  # raises (= try again later) while the share is not connected
+                f.read(1)
+            res = check(job, models) if job["kind"] == "tagged" else text(job) if job["kind"] == "text" else langdetect._audio(models, job)
         except Exception as e:  # noqa: BLE001
             res = {"state": "error", "why": str(e)[:200]}
         print(json.dumps(res), flush=True)

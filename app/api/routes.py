@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, lidarr, mail, metadata, names, oauth, replacements, scanner, segments, serverconf, shares, streaming, upload
+from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, langdetect, langverify, lidarr, mail, metadata, names, oauth, replacements, scanner, segments, serverconf, shares, streaming, upload
 
 router = APIRouter(prefix="/api", tags=["api"])
 log = logging.getLogger("laterna.api")
@@ -3883,45 +3883,17 @@ def api_health(response: Response):
             "ffmpeg": ffmpeg.HW.ffmpeg_found}
 
 
-# ------------------------------------------------------------------ languages recognised by Laterna (files without tags)
+# ------------------------------------------------------------------ page "Erkannte Sprachen" (app/langverify.py)
 @router.get("/admin/langdetect")
 def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
-    """Films/shows whose flags come from Laterna's own detection (app/langdetect.py), not from the files - candidates for
-    a better release. Grouped by show; a replaced file is probed again and drops out of this list."""
-    from .. import langdetect, langverify
-    groups: dict = {}
-    for r in db.q("""SELECT i.id, i.type, i.title, i.year, i.media_info, sh.id AS show_id, sh.title AS show_title, sh.year AS show_year
-                     FROM items i LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
-                     WHERE i.type IN ('movie','episode','video') AND i.missing = 0 AND i.media_info LIKE '%lang_check%'"""):
-        try:
-            streams = json.loads(r["media_info"]).get("streams") or []
-        except (ValueError, TypeError):
-            continue
-        hits = [s for s in streams if s.get("lang_check") and not s.get("lang_tag")]  # with lang_tag: list "wrong" below
-        if not hits:
-            continue
-        key = r["show_id"] or r["id"]
-        g = groups.setdefault(key, {"id": key, "type": "show" if r["show_id"] else r["type"], "title": r["show_title"] or r["title"],
-                                    "year": r["show_year"] if r["show_id"] else r["year"], "files": 0, "audio": {}, "subs": {},
-                                    "unclear_audio": 0, "unclear_subs": 0, "why_audio": {}, "why_subs": {}, "min_p": None, "checked": 0})
-        g["files"] += 1
-        for s in hits:
-            lc = s["lang_check"]
-            kind = "audio" if s.get("type") == "audio" else "subs"
-            g["checked"] = max(g["checked"], lc.get("at") or 0)
-            if lc.get("lang"):
-                g[kind][lc["lang"]] = g[kind].get(lc["lang"], 0) + 1
-                g["min_p"] = lc.get("p") if g["min_p"] is None else min(g["min_p"], lc.get("p") or 0)
-            else:
-                g["unclear_" + kind] += 1
-                why = lc.get("why") or "unsicher"
-                g["why_" + kind][why] = g["why_" + kind].get(why, 0) + 1
-    pending = len(langdetect._jobs()) if not langdetect.state["running"] else None
-    return {"available": langdetect.available(), "state": langdetect.state, "pending": pending,
-            "verify": {**langverify.state, "night": [serverconf.get("maint_start"), serverconf.get("maint_end")],
-                       "checked": db.q1("SELECT COUNT(*) AS n FROM lang_verify")["n"]},
-            "wrong": langverify.mislabelled(),
-            "groups": sorted(groups.values(), key=lambda g: (-g["files"], g["title"].lower()))}
+    """Status of the language check and per show/film what was found."""
+    return langverify.overview()
+
+
+@router.get("/admin/langdetect/unclear/{item_id}")
+def api_admin_lang_unclear(item_id: int, user: dict = Depends(auth.admin_user)):
+    """Tracks of a show/film without a clear result, one by one with the reason."""
+    return langverify.unclear(item_id)
 
 
 class LangKeepIn(BaseModel):
@@ -3931,7 +3903,6 @@ class LangKeepIn(BaseModel):
 @router.post("/admin/langdetect/wrong/{row_id}")
 def api_admin_lang_keep(row_id: int, body: LangKeepIn, user: dict = Depends(auth.admin_user)):
     """"Angabe der Datei behalten" (never overruled again) / use the heard language after all."""
-    from .. import langverify
     if not langverify.set_keep(row_id, body.keep):
         raise HTTPException(404, "Nicht gefunden")
     return {"ok": True}
@@ -3940,17 +3911,29 @@ def api_admin_lang_keep(row_id: int, body: LangKeepIn, user: dict = Depends(auth
 @router.post("/items/{item_id}/check-audio-language")
 def api_check_audio_language(item_id: int, user: dict = Depends(auth.admin_user)):
     """Listen to the audio tracks of this film/episode/season/show now and compare with the tags of the files."""
-    from .. import langdetect, langverify
     item = db.q1(f"SELECT {ITEM_COLS} FROM items WHERE id = ?", (item_id,))
     if not item or item["type"] not in ("movie", "episode", "video", "season", "show"):
         raise HTTPException(404, "Nicht gefunden")
     _check_access(user, item)
     if not langdetect.available():
         raise HTTPException(400, "Das Sprachmodell fehlt in diesem Image")
+    sample = db.q1("""SELECT MIN(e.path) AS p FROM items e LEFT JOIN items s ON s.id = e.parent_id
+                      WHERE (e.id = ? OR e.parent_id = ? OR s.parent_id = ?) AND e.path IS NOT NULL AND e.missing = 0""", (item_id,) * 3)
+    name = shares.blocked_by(sample["p"])
+    if name:
+        raise HTTPException(409, shares.blocked_message(name))
     return {"files": langverify.request(item), "paused": langverify.watching()}
 
 
 @router.post("/admin/langdetect/run")
 def api_admin_langdetect_run(user: dict = Depends(auth.admin_user)):
-    from .. import langdetect
-    return {"started": langdetect.detect_async()}
+    """"Jetzt prüfen": all open tracks, also outside the maintenance window."""
+    langverify.start_all()
+    return {"ok": True}
+
+
+@router.delete("/admin/langdetect/run")
+def api_admin_langdetect_stop(user: dict = Depends(auth.admin_user)):
+    """"Anhalten": results stay, the next start goes on from there."""
+    langverify.stop_all()
+    return {"ok": True}

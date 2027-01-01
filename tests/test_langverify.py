@@ -21,7 +21,10 @@ from app.main import app  # noqa: E402
 @pytest.fixture(autouse=True)
 def _clean():
     db.init()
-    for t in ("lang_verify", "lang_queue", "progress"):
+    langverify._todo = None
+    langverify.stop_all()
+    db.set_setting(langverify.HOLD_KEY, None)
+    for t in ("lang_verify", "lang_queue", "progress", "items"):
         db.ex(f"DELETE FROM {t}")
 
 
@@ -178,3 +181,131 @@ def test_flaggen_json_bleibt_lesbar(tmp_path):
     item, _ = _file(tmp_path, "ger")
     langverify.store(_jobs(item)[0], WRONG)
     assert json.loads(db.q1("SELECT heard FROM lang_verify")["heard"]) == {"en": 15}
+
+
+def _untagged(tmp_path, tag=""):
+    """A show with two episodes: one without a tag in the file, one tagged German."""
+    lib = db.ex("INSERT INTO libraries (name, type, path, created_at) VALUES (?, 'tv', ?, 0)", (f"S{time.time_ns()}", str(tmp_path)))
+
+    def add(**k):
+        k = {"library_id": lib, "added_at": 1, "updated_at": 1, "sort_title": k["title"], **k}
+        return db.ex(f"INSERT INTO items({','.join(k)}) VALUES({','.join('?' * len(k))})", tuple(k.values()))
+    show = add(type="show", title="Beispielserie")
+    season = add(type="season", title="Staffel 1", parent_id=show, season_number=1)
+    ids = []
+    for n, t in ((1, tag), (2, "ger")):
+        f = tmp_path / f"folge{n}.mkv"
+        f.write_bytes(b"x" * (10 + n))
+        ids.append(add(type="episode", title=f"Folge {n}", parent_id=season, season_number=1, episode_number=n, path=str(f), size=10 + n, mtime=5, duration=300,
+                       media_info=json.dumps({"streams": [{"index": 0, "type": "video"}, {"index": 1, "type": "audio", "language": t}]})))
+    return show, ids
+
+
+def test_uebersicht_je_titel(tmp_path, monkeypatch):
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    show, (a, b) = _untagged(tmp_path)
+    o = langverify.overview()
+    g, = o["titles"]
+    assert (g["id"], g["files"], g["open"], g["checked"]) == (show, 2, 2, 0) and langverify.unclear(show) == []  # not checked yet: "Offen"
+    langdetect._apply({"item": a, "index": 1, "method": "whisper", "lang": None, "why": "kaum Sprache (Musik/Geräusche)"})
+    langverify.store(next(j for j in langverify.jobs() if j["item"] == b), {"state": "unsure", "why": "zwei Sprachen", "p": 0.5, "n": 15})
+    o = langverify.overview()
+    g, = o["titles"]
+    assert (g["open"], g["checked"], g["unclear"], g["untagged"]) == (0, 2, 2, 1)
+    assert g["why"] == {"kaum Sprache (Musik/Geräusche)": 1, "zwei Sprachen": 1} and g["tags"] == {"": 1, "ger": 1} and g["audio"] == {"ger": 1}
+    assert o["totals"]["unclear"] == 2 and o["totals"]["open"] == 0
+    assert [(r["item_id"], r["track"], r["tag"], r["why"]) for r in langverify.unclear(show)] == \
+        [(a, 1, None, "kaum Sprache (Musik/Geräusche)"), (b, 1, "ger", "zwei Sprachen")]
+    # "Neu prüfen": both files again, also the one without a tag; the old result stays until the new one is there
+    db.ex("UPDATE lang_verify SET at = at - 10")
+    mi = db.item_media_info(db.q1("SELECT media_info FROM items WHERE id = ?", (a,)))
+    mi["streams"][1]["lang_check"]["at"] -= 10
+    db.ex("UPDATE items SET media_info = ? WHERE id = ?", (json.dumps(mi), a))
+    assert langverify.request({"id": show, "type": "show"}) == 2
+    assert {(j["item"], j["kind"], j["forced"]) for j in langverify.jobs()} == {(a, "audio", True), (b, "tagged", True)}
+    assert langdetect._apply({"item": a, "index": 1, "method": "whisper", "lang": "ger", "p": 0.9})
+    assert [j["item"] for j in langverify.jobs()] == [b] and langverify.overview()["titles"][0]["asked"] == 1
+
+
+def _run_loop(seconds_until, monkeypatch):
+    """The real background loop with a worker that answers at once; runs until seconds_until() is true."""
+    stop = threading.Event()
+    monkeypatch.setattr(langverify, "_nap", lambda s, n: s.wait(0.02))
+    real_wait = stop.wait
+    monkeypatch.setattr(stop, "wait", lambda t=None: real_wait(min(t or 0, 0.02)))
+    th = threading.Thread(target=langverify.loop, args=(stop,), daemon=True)
+    th.start()
+    end = time.time() + 5
+    while time.time() < end and not seconds_until():
+        time.sleep(0.01)
+    stop.set()
+    th.join(5)
+    assert not th.is_alive()
+    return seconds_until()
+
+
+def test_jetzt_pruefen_anhalten_weiter(tmp_path, monkeypatch):
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    monkeypatch.setattr(langverify, "night", lambda: False)
+    db.set_setting("lang_verify_since", str(int(time.time()) + 100))  # existing collection, nothing new
+    for _ in range(4):
+        _file(tmp_path, "ger")
+    done, look = [], {"on": False}
+
+    def run(self, job, stop):
+        if db.get_setting(langverify.HOLD_KEY):
+            return None
+        done.append(job["item"])
+        if len(done) == 2:
+            langverify.stop_all()  # "Anhalten" while it runs
+        return dict(OK)
+    monkeypatch.setattr(langverify._Worker, "run", run)
+    monkeypatch.setattr(langverify, "watching", lambda: look["on"])
+    assert not _run_loop(lambda: bool(done) or None, monkeypatch) or done == []  # by day nothing starts by itself
+    langverify.start_all()
+    _run_loop(lambda: len(done) > 2, monkeypatch)
+    assert len(done) == 2 and langverify.overview()["totals"]["open"] == 2 and langverify.overview()["state"]["held"]
+    look["on"] = True                                        # somebody watches: pause, then on with the rest only
+    langverify.start_all()
+    _run_loop(lambda: langverify.state["paused"], monkeypatch)
+    assert len(done) == 2
+    look["on"] = False
+    _run_loop(lambda: db.get_setting(langverify.RUN_KEY) is None, monkeypatch)
+    assert len(done) == 4 and len(set(done)) == 4 and langverify.overview()["totals"]["open"] == 0
+
+
+def test_anhalten_gilt_bis_zur_naechsten_nacht(tmp_path, monkeypatch):
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    db.set_setting("lang_verify_since", str(int(time.time()) + 100))
+    _file(tmp_path, "ger")
+    dark, done = {"on": True}, []
+    monkeypatch.setattr(langverify, "night", lambda: dark["on"])
+    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop: done.append(1) or dict(OK))
+    langverify.stop_all()
+    stop_at = time.time() + 0.3
+    _run_loop(lambda: time.time() > stop_at, monkeypatch)
+    assert not done                                          # stopped in the night: not this night any more
+    dark["on"] = False
+    times = iter([False] * 3)
+    monkeypatch.setattr(langverify, "night", lambda: next(times, True))
+    assert _run_loop(lambda: bool(done), monkeypatch)
+
+
+def test_uebersicht_zeigt_neu_pruefen_sofort(tmp_path, monkeypatch):
+    """While the thread rebuilds the queue the page must not show the old one."""
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    monkeypatch.setattr(langverify, "night", lambda: False)
+    db.set_setting("lang_verify_since", str(int(time.time()) + 100))
+    _file(tmp_path, "ger")
+    real, seen = langverify.jobs, []
+
+    def jobs():
+        if not seen:
+            seen.append(1)
+            seen.append(langverify.overview()["totals"]["open"])
+        return real()
+    langverify._todo = []                                    # the old queue: nothing open
+    langverify._dirty.set()
+    monkeypatch.setattr(langverify, "jobs", jobs)
+    _run_loop(lambda: len(seen) > 1, monkeypatch)
+    assert seen[1] == 1

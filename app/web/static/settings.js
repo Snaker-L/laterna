@@ -766,42 +766,96 @@
     el.querySelectorAll("[data-delcur]").forEach(b => b.onclick = async () => { if (!await uiConfirm("Aktuelles Profilbild entfernen?")) return; await api(`/admin/avatars/${b.dataset.delcur}/current`, {method: "DELETE"}); SECTIONS.profilbilder(el); });
   };
 
-  // tracks without a language tag whose language Laterna recognised itself (app/langdetect.py): candidates for a better release
+  // language of the audio tracks: same layout as "Intro & Abspann" (search, status, sums, folded sections)
   SECTIONS.spracherkannt = async el => {
-    const d = await api("/admin/langdetect");
-    const chip = (c, n) => { const l = lang2(c); return `<span class="langchip">${l ? flagSvg(l) : ""}<span>${esc(l ? LANG_NAMES[l] : c)}</span>${n > 1 ? `<span class="cnt">${n}×</span>` : ""}</span>`; };
-    const whyT = w => "Auch nach allen Stufen (15 Ausschnitte, größeres Modell bzw. ganzer Untertitel) nicht eindeutig - keine Sprache gesetzt:\n" + Object.entries(w || {}).map(([k, n]) => `${n}× ${k}`).join("\n");
-    const chips = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(c, n)).join("");
-    const st = d.state || {};
-    const files = d.groups.reduce((n, g) => n + g.files, 0);
-    const v = d.verify || {}, wrong = d.wrong || [], lname = c => LANG_NAMES[lang2(c)] || String(c || "").toUpperCase();
-    const wrongHtml = `<h3>Falsch beschriftet</h3>
-      <p class="hint">Laterna hört auch Tonspuren <b>mit</b> Sprachangabe ab und vergleicht. Nur wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites Modell das bestätigt, gilt die gehörte Sprache – für Flaggen, Spurnamen und automatische Sprachwahl. Im Zweifel bleibt die Angabe der Datei. Die Datei selbst bleibt unverändert.
-        Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach zwischen ${(v.night || [])[0]} und ${(v.night || [])[1]} Uhr (Wartungsfenster), nie während jemand schaut.</p>
-      <p>${v.running ? `⏳ Wird geprüft: ${esc(v.title || "")}. ` : v.paused ? "⏸ Pause, weil gerade jemand schaut oder eine andere Erkennung läuft. " : ""}${v.checked || 0} Tonspuren geprüft${v.pending ? `, ${v.pending} offen` : v.pending === 0 ? ", keine offen" : ""}.</p>
-      ${wrong.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Titel</th><th>Tonspur</th><th>Angabe in der Datei</th><th>Erkannt</th><th>Sicherheit</th><th></th></tr>
-        ${wrong.map(r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> S${r.season_number} E${epNum(r)} · ` : ""}${esc(r.title)}</a></td><td>${r.idx}</td><td>${chip(r.tag, 1)}</td><td>${chip(r.lang, 1)}</td>
-          <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button>`}</td></tr>`).join("")}</table></div>`
-        : `<p class="muted">Bisher keine falsch beschrifteten Tonspuren gefunden.</p>`}
-      <h3>Ohne Sprachangabe</h3>`;
-    el.innerHTML = `${wrongHtml}<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Ist das Ergebnis unklar, prüft Laterna weiter: 15 Ausschnitte, dann ein größeres Modell bzw. der ganze Untertitel. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
-      Geprüft werden nur Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache. Wird eine Datei durch eine neue Version ersetzt, gelten deren Angaben und der Titel verschwindet hier.</p>
-      ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image - nur Untertitel werden erkannt.</p>` : ""}
-      <p>${st.running ? `⏳ Erkennung läuft: ${st.done} von ${st.total} Spuren, ${st.found} erkannt.` : d.pending ? `${d.pending} Spuren warten auf die Erkennung (läuft nach jedem Scan).` : "Alle Spuren ohne Sprachangabe sind geprüft."}
-        ${!st.running && d.pending ? `<button id="ldrun">Jetzt prüfen</button>` : ""}</p>
-      ${d.groups.length ? `<p class="hint">${d.groups.length} Titel · ${files} Dateien</p><div class="tblwrap"><table class="ldtbl"><tr><th>Art</th><th>Titel</th><th>Dateien</th><th>Ton</th><th>Untertitel</th><th>Sicherheit</th><th>Geprüft</th></tr>
-        ${d.groups.map(g => `<tr><td class="hint">${g.type === "show" ? "Serie" : g.type === "movie" ? "Film" : "Video"}</td><td><a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}</td>
-          <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint ldwhy" title="${esc(whyT(g.why_audio))}"> ${g.unclear_audio}× unklar</span>` : ""}</td>
-          <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint ldwhy" title="${esc(whyT(g.why_subs))}"> ${g.unclear_subs}× unklar</span>` : ""}</td>
-          <td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${g.checked ? new Date(g.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted">Noch keine erkannten Sprachen.</p>`}`;
-    el.querySelectorAll("[data-lk]").forEach(x => x.onclick = async () => {
-      x.disabled = true;
-      try { await api(`/admin/langdetect/wrong/${x.dataset.lk}`, {method: "POST", body: {keep: x.dataset.v === "1"}}); } catch (e) { await uiAlert(e.message); }
-      SECTIONS.spracherkannt(el);
-    });
-    const b = el.querySelector("#ldrun");
-    if (b) b.onclick = async () => { b.disabled = true; await api("/admin/langdetect/run", {method: "POST"}); setTimeout(() => SECTIONS.spracherkannt(el), 1500); };
-    if (st.running || v.running || v.waiting) setTimeout(() => { if (el.isConnected) SECTIONS.spracherkannt(el); }, 10000);
+    el.innerHTML = `<p class="hint">Laterna hört die Tonspuren ab und vergleicht sie mit der Sprachangabe der Datei. Daraus werden Flaggen, Spurnamen und die automatische Sprachwahl auf allen Geräten. Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach im Wartungsfenster oder sofort mit „Jetzt prüfen“, nie während jemand schaut. Die Dateien selbst bleiben unverändert.</p>
+      <div id="ldbody"></div>`;
+    const body = $("#ldbody", el), LIMIT = 200;
+    const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
+    const opened = {now: false, wrong: false, unclear: false, open: false, done: false}, all = {};  // closed until the user opens one (kept while the page refreshes)
+    const eps = new Map();  // shows opened under "Nicht erkannt": id -> {n, rows}
+    let d = null, q = "", timer = 0, infoOpen = false;
+    const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+    const lname = c => LANG_NAMES[lang2(c)] || String(c || "").toUpperCase();
+    const chip = (c, n) => { const l = lang2(c); return `<span class="langchip">${l ? flagSvg(l) : ""}<span>${esc(lname(c))}</span>${n > 1 ? `<span class="cnt">${n}×</span>` : ""}</span>`; };
+    const chips = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, n]) => c ? chip(c, n) : `<span class="langchip"><span>ohne Angabe</span>${n > 1 ? `<span class="cnt">${n}×</span>` : ""}</span>`).join("");
+    const date = t => t ? new Date(t * 1000).toLocaleDateString("de-AT") : "";
+    const title = g => `<a href="/item/${g.id}">${esc(g.title)}</a>${g.year ? ` <span class="hint">(${g.year})</span>` : ""}`;
+    const again = (id, g) => `<button class="sgre" data-id="${id}"${g && g.blocked ? ` disabled title="Die Freigabe „${esc(g.blocked)}“ ist nicht verbunden – zuerst beheben"` : g && g.asked ? ' disabled title="Ist schon vorgemerkt und kommt als Nächstes dran"' : ' title="Alle Dateien dieses Titels noch einmal anhören (bisherige Ergebnisse werden ersetzt)"'}>${g && g.asked ? "Vorgemerkt" : "Neu prüfen"}</button>`;
+    const reasons = w => Object.entries(w).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<div>${n > 1 ? `${n}× ` : ""}${esc(k)}</div>`).join("");
+    const epName = r => r.type === "episode" ? `S${r.season_number} E${epNum(r)} · ${esc(r.title)}` : esc(r.title);
+    const table = (k, head, list, row, none) => !list.length ? `<p class="hint">${q ? "Kein Titel mit diesem Namen." : none}</p>`
+      : `<div class="tblwrap"><table class="ldtbl"><tr>${head.map(h => `<th>${h}</th>`).join("")}<th></th></tr>${(all[k] ? list : list.slice(0, LIMIT)).map(row).join("")}</table></div>
+        ${!all[k] && list.length > LIMIT ? `<p><button data-all="${k}">Alle ${list.length} anzeigen</button></p>` : ""}`;
+    const epRows = g => { const x = eps.get(g.id); return !x ? "" : `<tr class="lddet"><td colspan="6">${!x.rows ? `<span class="hint">Lädt …</span>` : `<table class="ldtbl"><tr><th>Folge</th><th>Spur</th><th>Angabe in der Datei</th><th>Grund</th></tr>
+      ${x.rows.map(r => `<tr><td><a href="/item/${r.item_id}">${epName(r)}</a></td><td>${r.kind === "audio" ? "Tonspur" : "Untertitel"} ${r.track}</td><td>${r.tag ? `${chip(r.tag, 1)}<span class="hint">bleibt</span>` : `<span class="hint">keine</span>`}</td><td>${esc(r.why)}</td></tr>`).join("")}</table>`}</td></tr>`; };
+    const openRow = g => `<tr><td>${title(g)}</td><td>${g.files}</td><td>${g.checked} <span class="hint">${pct(g.checked, g.checked + g.open)}</span></td><td><span class="warn">${g.open}</span></td><td class="hint">${date(g.at)}</td><td>${again(g.id, g)}</td></tr>`;
+    const openHead = ["Titel", "Dateien", "Geprüfte Spuren", "Offen", "Zuletzt"];
+    const draw = () => {
+      const st = d.state, t = d.totals, hit = s => !q || s.toLowerCase().includes(q), of = t.checked + t.open;
+      const active = st.running || st.paused || st.manual || (st.waiting && !st.held);
+      const list = d.titles.filter(g => hit(g.title));
+      const now = list.filter(g => st.running && g.id === st.key), rest = list.filter(g => !now.includes(g));
+      const wrong = d.wrong.filter(r => hit(`${r.show_title || ""} ${r.title}`)), unclear = list.filter(g => g.unclear);
+      const open = rest.filter(g => g.open), fin = rest.filter(g => !g.open);
+      const openAll = d.titles.filter(g => g.open), blocked = openAll.length && openAll.every(g => g.blocked);
+      const openText = [t.open - t.open_subs ? many(t.open - t.open_subs, "Tonspur", "Tonspuren") : "", t.open_subs ? many(t.open_subs, "Untertitel", "Untertitel") : ""].filter(Boolean).join(" und ");
+      // closed sections stay empty: some thousand rows need not be drawn every five seconds
+      const sec = (k, label, n, extra, html) => { const on = opened[k] || (q && n); return `<details class="sgsec" data-k="${k}"${on ? " open" : ""}><summary><b>${label}</b> ${extra}</summary>${on ? html() : ""}</details>`; };
+      const cnt = (n, more = "") => `<span class="hint">${many(n, "Titel", "Titel")}${more}</span>`;
+      body.innerHTML = `${shareNote(d.titles.filter(g => g.blocked).map(g => g.blocked))}<div class="sgstat">${active
+        ? `<p><b>${st.paused ? "⏸ Pause, solange jemand schaut" : st.running ? "⏳ Prüfung läuft:" : "⏳ Prüfung startet …"}</b> ${st.running ? esc(st.title || "") : ""} <span class="hint">· ${t.checked} geprüft, ${t.open} offen · ${pct(t.checked, of)}${st.paused ? " · geht danach von selbst weiter" : ""}</span></p><div class="hbt" style="max-width:420px"><i style="width:${of ? t.checked / of * 100 : 0}%"></i></div><p><button id="ldstop">Anhalten</button></p>`
+        : t.open ? `<p>${openText} in ${many(t.open_titles, "Titel", "Titeln")} noch nicht geprüft (${st.held ? "angehalten, läuft" : "läuft"} ${st.held ? "spätestens wieder" : ""} zwischen ${d.night[0]} und ${d.night[1]} Uhr). <button id="ldrun"${blocked ? ' disabled title="Die offenen Dateien liegen auf einer Freigabe, die nicht verbunden ist"' : ""}>Jetzt prüfen</button></p>`
+        : of ? `<p class="ok">✓ Alle Tonspuren sind geprüft.</p>` : `<p class="muted">Noch keine Filme oder Serien in den Mediatheken.</p>`}</div>
+      ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image – nur Untertitel werden erkannt.</p>` : ""}
+      ${of ? `<p><b>${t.checked}</b> von ${of} Spuren geprüft (${pct(t.checked, of)}) · falsch beschriftet <b>${t.wrong}</b> · nicht erkannt <b>${t.unclear}</b> · offen <b>${t.open}</b> <span class="hint">· ${t.titles} Titel</span></p>
+      <details class="sginfo"${infoOpen ? " open" : ""}><summary>ℹ Wie urteilt Laterna?</summary><p class="hint"><b>Spuren mit Sprachangabe:</b> Nennen zwei Ausschnitte die angegebene Sprache, stimmt die Angabe. Überstimmt wird sie nur, wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites, größeres Modell das bestätigt. Im Zweifel bleibt die Angabe der Datei.<br>
+        <b>Spuren ohne Sprachangabe:</b> Geprüft werden Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache: der Ton an 5, bei unklarem Ergebnis an 15 Ausschnitten und mit dem größeren Modell, Text-Untertitel am Text. Sonarr und Radarr sehen weiterhin „unbekannt“.<br>
+        <b>„Nicht erkannt“</b> heißt: geprüft, aber ohne eindeutiges Ergebnis, zum Beispiel bei Musik oder kaum Sprache. Wird eine Datei ersetzt, prüft Laterna die neue.</p></details>
+      ${sec("now", "Gerade geprüft", now.length, cnt(now.length), () => table("now", openHead, now, openRow, "Gerade läuft keine Prüfung – sie startet nach dem Scan für neue Dateien, im Wartungsfenster oder mit „Jetzt prüfen“."))}
+      ${sec("wrong", "Falsch beschriftet", wrong.length, `<span class="hint">${many(wrong.length, "Tonspur", "Tonspuren")}</span>`, () => table("wrong", ["Titel", "Tonspur", "Angabe in der Datei", "Erkannt", "Sicherheit", ""], wrong, r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> ` : ""}${epName(r)}</a></td><td>${r.track}</td><td>${chip(r.tag, 1)}<span class="hint">${esc(r.tag)}</span></td><td>${chip(r.lang, 1)}<span class="hint">${esc(r.lang)}</span></td>
+        <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button class="sgre2" data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button class="sgre2" data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button>`}</td><td>${r.state === "keep" ? "" : again(r.item_id)}</td></tr>`, "Keine falsch beschrifteten Tonspuren gefunden."))}
+      ${sec("unclear", "Nicht erkannt", unclear.length, cnt(unclear.length, ` · ${many(unclear.reduce((n, g) => n + g.unclear, 0), "Spur", "Spuren")}`), () => table("unclear", ["Titel", "Spuren", "Angabe in der Datei", "Grund", "Zuletzt"], unclear, g => `<tr><td>${g.type === "show" ? `<button class="ldexp" data-exp="${g.id}" aria-expanded="${eps.has(g.id)}" title="Folgen ${eps.has(g.id) ? "ausblenden" : "anzeigen"}">${eps.has(g.id) ? "▾" : "▸"}</button> ` : ""}${title(g)}</td><td>${g.unclear}</td><td>${chips(g.tags)}</td><td>${reasons(g.why)}</td><td class="hint">${date(g.at)}</td><td>${again(g.id, g)}</td></tr>${epRows(g)}`, "Keine – bei allen geprüften Spuren war das Ergebnis eindeutig."))}
+      ${sec("open", "Offen", open.length, cnt(open.length, open.length ? ` · ${many(open.reduce((n, g) => n + g.open, 0), "Spur", "Spuren")}` : ""), () => table("open", openHead, open, openRow, "Keine."))}
+      ${sec("done", "Fertig geprüft", fin.length, cnt(fin.length), () => table("done", ["Titel", "Dateien", "Ton", "Untertitel", "Ohne Angabe", "Nicht erkannt", "Sicherheit", "Zuletzt"], fin, g => `<tr><td>${title(g)}</td><td>${g.files}</td><td>${chips(g.audio)}</td><td>${chips(g.subs)}</td><td title="Spuren ohne Sprachangabe in der Datei">${g.untagged || "–"}</td><td>${g.unclear || "–"}</td><td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${date(g.at)}</td><td>${again(g.id, g)}</td></tr>`, "Noch keine."))}` : ""}`;
+      body.querySelectorAll("details.sgsec").forEach(x => x.ontoggle = () => { if (q || opened[x.dataset.k] === x.open) return; opened[x.dataset.k] = x.open; draw(); });
+      const info = $(".sginfo", body); if (info) info.ontoggle = () => infoOpen = info.open;
+    };
+    const load = async () => {
+      clearTimeout(timer);
+      if (!el.isConnected) return;
+      d = await api("/admin/langdetect");
+      for (const [id, x] of eps) { const g = d.titles.find(y => y.id === id); if (!g || !g.unclear) eps.delete(id); else if (x.n !== g.unclear) fetchEps(id, g.unclear); }
+      draw();
+      const st = d.state;
+      clearTimeout(timer);
+      if (st.running || st.paused || st.manual || (st.waiting && !st.held)) timer = setTimeout(() => load().catch(() => { timer = setTimeout(load, 5000); }), 5000);
+    };
+    const fetchEps = async (id, n) => {
+      eps.set(id, {n, rows: (eps.get(id) || {}).rows});
+      try { const rows = await api(`/admin/langdetect/unclear/${id}`); if (eps.has(id)) eps.set(id, {n, rows}); } catch (e) { eps.delete(id); toast(e.message); }
+      if (el.isConnected) draw();
+    };
+    const soon = () => { clearTimeout(timer); timer = setTimeout(load, 2500); };  // the background thread notices a click within two seconds
+    body.onclick = async e => {
+      const b = e.target.closest("button"); if (!b) return;
+      const x = b.dataset;
+      if (x.all) { all[x.all] = true; return draw(); }
+      if (x.exp) { const id = +x.exp; if (eps.has(id)) { eps.delete(id); draw(); } else { const p = fetchEps(id, d.titles.find(g => g.id === id).unclear); draw(); await p; } return; }
+      if (!b.id && !x.id && !x.lk) return;
+      b.disabled = true;
+      try {
+        if (b.id === "ldrun") { await api("/admin/langdetect/run", {method: "POST"}); return load(); }
+        if (b.id === "ldstop") { await api("/admin/langdetect/run", {method: "DELETE"}); b.textContent = "Hält an …"; return soon(); }
+        if (x.id) { b.textContent = "Startet …"; await api(`/items/${x.id}/check-audio-language`, {method: "POST"}); return soon(); }
+        if (x.lk) { await api(`/admin/langdetect/wrong/${x.lk}`, {method: "POST", body: {keep: x.v === "1"}}); return load(); }
+      } catch (err) { await uiAlert(err.message); load(); }
+    };
+    const box = document.createElement("input");
+    Object.assign(box, {type: "search", placeholder: "Titel suchen …", className: "sgsearch"});
+    box.oninput = () => { q = box.value.trim().toLowerCase(); if (d) draw(); };
+    body.before(box);
+    await load();
   };
 
   // Bildschirmschoner (user wish 2026-11-21): lanterns after X minutes without input, on every device of the household

@@ -827,9 +827,7 @@ def _after_scan(lib: dict, started: int, count: int, refresh_metadata: bool = Tr
         from . import segments  # intro/credits of new episodes, in the background
         segments.detect_async(lib["id"])
     if lib["type"] in ("movie", "tv", "mixed", "other"):
-        from . import langdetect  # language of untagged audio/subtitle tracks, in the background
-        langdetect.detect_async()
-        from . import langverify  # tagged audio tracks of new and changed files: is the tag right?
+        from . import langverify  # language of audio/subtitle tracks, in the background: no tag, or is the tag right?
         langverify.kick()
 
 
