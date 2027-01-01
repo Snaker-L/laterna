@@ -768,7 +768,7 @@
 
   // language of the audio tracks: same layout as "Intro & Abspann" (search, status, sums, folded sections)
   SECTIONS.spracherkannt = async el => {
-    el.innerHTML = `<p class="hint">Laterna hört die Tonspuren ab und vergleicht sie mit der Sprachangabe der Datei. Daraus werden Flaggen, Spurnamen und die automatische Sprachwahl auf allen Geräten. Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach im Wartungsfenster oder sofort mit „Jetzt prüfen“, nie während jemand schaut. Die Dateien selbst bleiben unverändert, außer du wählst bei einer falsch beschrifteten Spur „In der Datei korrigieren“.</p>
+    el.innerHTML = `<p class="hint">Laterna hört die Tonspuren ab und vergleicht sie mit der Sprachangabe der Datei. Daraus werden Flaggen, Spurnamen und die automatische Sprachwahl auf allen Geräten. Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach im Wartungsfenster oder sofort mit „Jetzt prüfen“. Die Dateien selbst bleiben unverändert, außer du wählst bei einer falsch beschrifteten Spur „In der Datei korrigieren“.</p>
       <div id="ldbody"></div>`;
     const body = $("#ldbody", el), LIMIT = 200;
     const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
@@ -804,9 +804,10 @@
       const sec = (k, label, n, extra, html) => { const on = opened[k] || (q && n); return `<details class="sgsec" data-k="${k}"${on ? " open" : ""}><summary><b>${label}</b> ${extra}</summary>${on ? html() : ""}</details>`; };
       const cnt = (n, more = "") => `<span class="hint">${many(n, "Titel", "Titel")}${more}</span>`;
       body.innerHTML = `${shareNote(d.titles.filter(g => g.blocked).map(g => g.blocked))}<div class="sgstat">${active
-        ? `<p><b>${st.paused ? "⏸ Pause, solange jemand schaut" : st.running ? "⏳ Prüfung läuft:" : "⏳ Prüfung startet …"}</b> ${st.running ? esc(st.title || "") : ""} <span class="hint">· ${t.checked} geprüft, ${t.open} offen · ${pct(t.checked, of)}${st.paused ? " · geht danach von selbst weiter" : ""}</span></p><div class="hbt" style="max-width:420px"><i style="width:${of ? t.checked / of * 100 : 0}%"></i></div><p><button id="ldstop">Anhalten</button></p>`
+        ? `<p><b>${st.paused ? st.while_watching ? "⏸ Pause, solange ein Video umgerechnet wird" : "⏸ Pause, solange jemand schaut" : st.running ? "⏳ Prüfung läuft:" : "⏳ Prüfung startet …"}</b> ${st.running ? esc(st.title || "") : ""} <span class="hint">· ${t.checked} geprüft, ${t.open} offen · ${pct(t.checked, of)}${st.paused ? " · geht danach von selbst weiter" : st.running && st.watching ? " · gebremst, weil jemand schaut" : ""}</span></p><div class="hbt" style="max-width:420px"><i style="width:${of ? t.checked / of * 100 : 0}%"></i></div><p><button id="ldstop">Anhalten</button></p>`
         : t.open ? `<p>${openText} in ${many(t.open_titles, "Titel", "Titeln")} noch nicht geprüft (${st.held ? "angehalten, läuft" : "läuft"} ${st.held ? "spätestens wieder" : ""} zwischen ${d.night[0]} und ${d.night[1]} Uhr). <button id="ldrun"${blocked ? ' disabled title="Die offenen Dateien liegen auf einer Freigabe, die nicht verbunden ist"' : ""}>Jetzt prüfen</button></p>`
-        : of ? `<p class="ok">✓ Alle Tonspuren sind geprüft.</p>` : `<p class="muted">Noch keine Filme oder Serien in den Mediatheken.</p>`}</div>
+        : of ? `<p class="ok">✓ Alle Tonspuren sind geprüft.</p>` : `<p class="muted">Noch keine Filme oder Serien in den Mediatheken.</p>`}
+        <label class="ldsw"><input type="checkbox" role="switch" id="ldwatch"${st.while_watching ? " checked" : ""}><span><b>Auch prüfen, während jemand schaut</b><br><span class="hint">${st.while_watching ? "Läuft dann gebremst weiter und pausiert nur, solange ein Video umgerechnet wird." : "Aus: Die Prüfung pausiert bei jeder Wiedergabe und geht etwa 2 Minuten danach weiter."}</span></span></label></div>
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image – nur Untertitel werden erkannt.</p>` : ""}
       ${of ? `<p><b>${t.checked}</b> von ${of} Spuren geprüft (${pct(t.checked, of)}) · falsch beschriftet <b>${t.wrong}</b> · nicht erkannt <b>${t.unclear}</b> · offen <b>${t.open}</b> <span class="hint">· ${t.titles} Titel</span></p>
       <details class="sginfo"${infoOpen ? " open" : ""}><summary>ℹ Wie urteilt Laterna?</summary><p class="hint"><b>Spuren mit Sprachangabe:</b> Nennen zwei Ausschnitte die angegebene Sprache, stimmt die Angabe. Überstimmt wird sie nur, wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites, größeres Modell das bestätigt. Im Zweifel bleibt die Angabe der Datei.<br>
@@ -866,6 +867,12 @@
         }
         if (x.lk) { await api(`/admin/langdetect/wrong/${x.lk}`, {method: "POST", body: {keep: x.v === "1"}}); return load(); }
       } catch (err) { await uiAlert(err.message); load(); }
+    };
+    body.onchange = async e => {
+      if (e.target.id !== "ldwatch") return;
+      e.target.disabled = true;
+      try { await api("/admin/langdetect/while-watching", {method: "POST", body: {on: e.target.checked}}); } catch (err) { await uiAlert(err.message); }
+      await load(); soon();
     };
     const box = document.createElement("input");
     Object.assign(box, {type: "search", placeholder: "Titel suchen …", className: "sgsearch"});
@@ -1585,16 +1592,30 @@
   };
 
   SECTIONS.introabspann = async el => {
-    el.innerHTML = `<p class="hint">Laterna erkennt bei Serien Intro, Abspann und Rückblick („Bisher bei …“) selbst: Die Folgen einer Staffel haben dieselbe Musik am Anfang und am Ende, Laterna vergleicht sie. Daraus werden „Intro überspringen“, „Abspann überspringen“ und „Nächste Folge“ auf allen Geräten. Die Erkennung läuft nach jedem Scan für neue Folgen; einzelne Serien lassen sich auf ihrer Seite über „Intro/Abspann neu erkennen“ noch einmal prüfen.</p>
+    el.innerHTML = `<p class="hint">Laterna erkennt bei Serien Intro, Abspann und Rückblick („Bisher bei …“) selbst: Die Folgen einer Staffel haben dieselbe Musik am Anfang und am Ende, Laterna vergleicht sie. Daraus werden „Intro überspringen“, „Abspann überspringen“ und „Nächste Folge“ auf allen Geräten. Die Erkennung läuft nach jedem Scan für neue Folgen; einzelne Serien lassen sich unten in der Liste mit „Neu erkennen“ noch einmal prüfen.</p>
       <div id="sgbody"></div>`;
     const body = $("#sgbody", el);
     const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
     const opened = {now: false, open: false, done: false};  // closed until the user opens one (kept while the page refreshes)
     let d = null, q = "", timer = 0, showPct = 0;
+    const asked = new Set(), said = new Map();  // shows started with "Neu erkennen" here / what came out of it, shown in the row
+    const waits = s => asked.has(s.id) || (((d || {}).state || {}).asked || []).includes(s.id);
+    const outcome = r => r.error ? {bad: true, text: r.error} : {bad: r.unread > 0, text: `${r.unread ? `${r.unread} Datei${r.unread === 1 ? "" : "en"} nicht lesbar` : r.same ? "✓ Geprüft, Ergebnis unverändert" : "✓ Neu erkannt"} · Intro ${r.intro}, Abspann ${r.credits}${r.recap ? `, Rückblick ${r.recap}` : ""}`};
+    const again = async id => {
+      asked.add(id); said.delete(id); draw();
+      try {
+        const {ticket} = await api(`/items/${id}/segments/detect`, {method: "POST"});
+        let r, n = 0;
+        do { await new Promise(z => setTimeout(z, n++ < 10 ? 700 : 3000)); if (!el.isConnected) return; r = await api(`/items/${id}/segments/result?ticket=${ticket}`); if (n % 4 === 1 && !r.done) load(); } while (!r.done);
+        said.set(id, outcome(r));
+      } catch (e) { said.set(id, {bad: true, text: e.message}); }
+      asked.delete(id);
+      await load();
+    };
     const table = (list, st, none = "Keine.") => list.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Serie</th><th>Folgen</th><th>Intro</th><th>Abspann</th><th>Rückblick</th><th>Offen</th><th>Zuletzt</th><th></th></tr>
         ${list.map(s => `<tr${st.running && st.show === s.title ? ' class="sgnow"' : ""}><td><a href="/item/${s.id}">${esc(s.title)}</a>${st.running && st.show === s.title ? ` <span class="ok">· läuft ${showPct} %</span>` : ""}</td><td>${s.episodes}</td>
           <td>${s.intro} <span class="hint">${pct(s.intro, s.episodes)}</span></td><td>${s.credits} <span class="hint">${pct(s.credits, s.episodes)}</span></td><td>${s.recap || ""}</td>
-          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td><td><button class="sgre" data-id="${s.id}"${s.blocked ? ` disabled title="Die Freigabe „${esc(s.blocked)}“ ist nicht verbunden – zuerst beheben"` : st.running ? ' disabled title="Es läuft gerade eine Erkennung – danach wieder möglich"' : ' title="Alle Folgen dieser Serie noch einmal untersuchen (bisherige Ergebnisse werden ersetzt)"'}>Neu erkennen</button></td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
+          <td>${s.open ? `<span class="warn">${s.open}</span>` : "–"}${s.single ? ` <span class="hint" title="Allein in ihrer Staffel – es gibt keine zweite Folge zum Vergleichen">· ${s.single} einzeln</span>` : ""}</td><td class="hint">${s.checked ? new Date(s.checked * 1000).toLocaleDateString("de-AT") : ""}</td><td><button class="sgre" data-id="${s.id}"${s.blocked ? ` disabled title="Die Freigabe „${esc(s.blocked)}“ ist nicht verbunden – zuerst beheben"` : waits(s) ? ' disabled title="Kommt als Nächstes dran"' : ' title="Alle Folgen dieser Serie noch einmal vergleichen (bisherige Ergebnisse werden ersetzt)"'}>${waits(s) ? (st.running && st.show === s.title ? "Läuft …" : "Vorgemerkt") : "Neu erkennen"}</button>${said.has(s.id) ? `<div class="sgsaid ${said.get(s.id).bad ? "warn" : "ok"}">${esc(said.get(s.id).text)}</div>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="hint">${q ? "Keine Serie mit diesem Namen." : none}</p>`;
     const draw = () => {
       const st = d.state || {}, t = d.totals, done = t.episodes - t.open - (t.single || 0);
       const inShow = st.steps ? Math.min(0.99, (st.step || 0) / st.steps) : 0;  // share of the current show already listened to
@@ -1619,11 +1640,7 @@
       ${sec("open", "Offen", open, open.length ? ` <span class="hint">· ${open.reduce((n, s) => n + s.open, 0)} Folgen</span>` : "")}
       ${sec("done", "Fertig untersucht", fin)}` : ""}`;
       body.querySelectorAll("details.sgsec").forEach(x => x.ontoggle = () => { if (!q) opened[x.dataset.k] = x.open; });
-      body.querySelectorAll(".sgre").forEach(x => x.onclick = async () => {
-        x.disabled = true; x.textContent = "Startet …";
-        try { await api(`/items/${x.dataset.id}/segments/detect`, {method: "POST"}); } catch (e) { await uiAlert(e.message); }
-        clearTimeout(timer); timer = setTimeout(load, 1500);
-      });
+      body.querySelectorAll(".sgre").forEach(x => x.onclick = () => again(+x.dataset.id));
       const b = $("#sgrun", body);
       if (b) b.onclick = async () => { b.disabled = true; await api("/admin/segments/run", {method: "POST"}); clearTimeout(timer); timer = setTimeout(load, 1500); };
     };
@@ -1631,6 +1648,7 @@
       if (!el.isConnected) return;
       d = await api("/admin/segments");
       draw();
+      clearTimeout(timer);
       if ((d.state || {}).running) timer = setTimeout(load, 5000);
     };
     const box = document.createElement("input");

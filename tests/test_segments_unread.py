@@ -81,3 +81,43 @@ def test_fertige_erkennung_hinterlaesst_nichts(monkeypatch):
     monkeypatch.setattr(segments.threading, "Thread", lambda target, **k: type("T", (), {"start": lambda self: target()})())
     segments.detect_async(show_id=sh, force=True)
     assert not db.get_setting(segments.RESUME_KEY)
+
+
+def _wait(show, ticket):
+    end = time.time() + 5
+    while time.time() < end:
+        r = segments.result(show, ticket)
+        if r:
+            return r
+        time.sleep(0.01)
+    raise AssertionError("kein Ergebnis")
+
+
+def test_neu_erkennen_meldet_ergebnis_und_geht_nicht_verloren(monkeypatch):
+    """"Neu erkennen" says what came out, and a click while another detection runs is done too (it was dropped)."""
+    import threading
+    a, eps = _show([2])
+    b, _ = _show([2])
+    hold, started, seen = threading.Event(), threading.Event(), []
+
+    def detect(show, force=False):
+        seen.append((show, force))
+        if not force:                                        # the run after a scan, still busy
+            started.set()
+            hold.wait(5)
+        elif show == a:
+            segments._save(eps[0], "intro", 10.0, 40.0)
+        return {"episodes": 2, "unread": 0}
+    monkeypatch.setattr(segments, "detect_show", detect)
+    segments.detect_async(show_ids=[b])
+    assert started.wait(5)
+    t = segments.ask(a)
+    assert segments.ask(a) == t and segments.overview()["state"]["asked"] == [a] and segments.result(a, t) is None
+    hold.set()
+    r = _wait(a, t)
+    assert r["intro"] == 1 and not r["same"] and not r["error"] and seen == [(b, False), (a, True)]
+    t2 = segments.ask(a)
+    r = _wait(a, t2)
+    assert t2 > t and r["same"] and r["intro"] == 1          # same result: the page says "unverändert"
+    monkeypatch.setattr(segments, "detect_show", lambda *x: 1 / 0)
+    assert _wait(a, segments.ask(a))["error"]

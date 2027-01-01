@@ -16,7 +16,8 @@ state "fixed", the track then says itself what was heard).
 Untagged tracks, new/changed files and those an admin asked for are checked at any time, the existing collection inside
 the maintenance window - or at once after "Jetzt prüfen" (start_all, goes on after a restart). "Anhalten" (stop_all)
 stops everything until the next start by hand or the next maintenance window. One track after the other, never while somebody is watching (a running check is stopped at once and
-done again later)."""
+done again later). With the switch "Auch prüfen, während jemand schaut" (PLAY_KEY) it goes on gently - one core, a break after
+every track - and only pauses while a video is being converted."""
 import json
 import logging
 import os
@@ -44,7 +45,8 @@ MIN_DURATION = 240      # shorter: the 15 excerpts would be the same seconds aga
 IDLE_AFTER = 120        # nobody watching since this many seconds
 JOB_LIMIT = 2400        # whole subtitles of a large file take a while
 RETRY_AFTER = 6 * 3600  # file not readable right now
-RUN_KEY, HOLD_KEY = "lang_verify_run", "lang_verify_hold"
+RUN_KEY, HOLD_KEY, PLAY_KEY = "lang_verify_run", "lang_verify_hold", "lang_verify_while_watching"
+BREAK = 5               # seconds between two tracks while somebody watches
 state = {"running": False, "paused": False, "title": None, "key": None}
 _todo: list[dict] | None = None  # the queue as the thread has it, None = not built yet
 _retry = threading.Event()
@@ -231,6 +233,7 @@ def overview() -> dict:
     tot = {k: sum(g[k] for g in titles) for k in ("checked", "open", "open_subs", "wrong", "unclear")}
     return {"available": langdetect.available(),
             "state": {**state, "manual": bool(db.get_setting(RUN_KEY)) and bool(todo), "held": bool(db.get_setting(HOLD_KEY)),
+                      "while_watching": bool(db.get_setting(PLAY_KEY)), "watching": watching(),
                       "waiting": sum(j["forced"] for j in todo)},
             "night": [serverconf.get("maint_start"), serverconf.get("maint_end")],
             "totals": {**tot, "titles": len(titles), "open_titles": sum(1 for g in titles if g["open"])}, "titles": titles, "wrong": mislabelled()}
@@ -340,6 +343,22 @@ def watching() -> bool:
         or bool(db.q1("SELECT 1 FROM progress WHERE updated_at > ? LIMIT 1", (int(now) - IDLE_AFTER,)))
 
 
+def converting() -> bool:
+    """A video is being converted for a viewer (not only repackaged): that needs the processor itself."""
+    from . import streaming  # noqa: PLC0415
+    now = time.time()
+    return any(s["method"] == "transcode" and s["hw"] != "copy" and (s["active"] or now - s["last_seen"] < IDLE_AFTER) for s in streaming.active_sessions())
+
+
+def must_pause() -> bool:
+    return watching() and (not db.get_setting(PLAY_KEY) or converting())
+
+
+def set_while_watching(on: bool) -> None:
+    db.set_setting(PLAY_KEY, "1" if on else None)
+    _retry.set()  # wakes the thread
+
+
 def night() -> bool:
     h, s, e = time.localtime().tm_hour, serverconf.get("maint_start"), serverconf.get("maint_end")
     return s <= h < e if s < e else (h >= s or h < e)
@@ -351,13 +370,16 @@ class _Worker:
     """The listening process (low priority, own process group): gets one job per line, can be stopped at any moment."""
 
     def __init__(self):
-        self.proc = None
+        self.proc, self.gentle = None, False
 
-    def run(self, job: dict, stop) -> dict | None:
-        """The result; None = stopped: somebody started watching, "Anhalten" or the server stops."""
+    def run(self, job: dict, stop, gentle: bool = False) -> dict | None:
+        """The result; None = stopped: somebody started watching, "Anhalten" or the server stops. gentle: with one core only."""
+        if gentle != self.gentle:
+            self.close()
+            self.gentle = gentle
         if not self.proc or self.proc.poll() is not None:
             self.proc = subprocess.Popen(["nice", "-n", "15", sys.executable, "-m", "app.langverify"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, start_new_session=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+                                         stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "LATERNA_LISTEN_THREADS": "1" if gentle else "2"}, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         self.proc.stdin.write((json.dumps(job) + "\n").encode())
         self.proc.stdin.flush()
         end = time.time() + JOB_LIMIT
@@ -370,7 +392,7 @@ class _Worker:
                     return json.loads(line)
                 except ValueError:
                     continue
-            if stop.is_set() or watching() or db.get_setting(HOLD_KEY):
+            if stop.is_set() or must_pause() or db.get_setting(HOLD_KEY):
                 self.close()
                 return None
         self.close()
@@ -434,7 +456,7 @@ def loop(stop: threading.Event) -> None:
                                           and not shares.blocked_by(j["path"], bad)), None)
             if run and job is None and not bad:  # all done (or not readable now): the next night goes on with the rest
                 db.set_setting(RUN_KEY, None)
-            busy = job is not None and watching()
+            busy = job is not None and must_pause()
             if flags_due and (job is None or busy or now > flags_due):
                 refresh_flags()
                 flags_due = 0.0
@@ -453,7 +475,10 @@ def loop(stop: threading.Event) -> None:
                 _dirty.set()
                 continue
             state.update(running=True, paused=False, title=job["title"], key=job["key"])
-            res = worker.run(job, stop)
+            gentle = watching()
+            res = worker.run(job, stop, gentle)
+            if gentle and res is not None:
+                stop.wait(BREAK)
             if res is None:
                 continue
             if "error" in (res.get("state"), res.get("method")):  # NAS gone, file just being replaced …: later again
@@ -529,7 +554,7 @@ def _worker() -> None:
     def get(path: str):
         if path not in loaded:
             from faster_whisper import WhisperModel  # noqa: PLC0415
-            loaded[path] = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=2)
+            loaded[path] = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=int(os.environ.get("LATERNA_LISTEN_THREADS") or 2))
         return loaded[path]
     ident: list = []
 

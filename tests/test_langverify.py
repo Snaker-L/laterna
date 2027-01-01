@@ -24,6 +24,7 @@ def _clean():
     langverify._todo = None
     langverify.stop_all()
     db.set_setting(langverify.HOLD_KEY, None)
+    db.set_setting(langverify.PLAY_KEY, None)
     for t in ("lang_verify", "lang_queue", "progress", "items"):
         db.ex(f"DELETE FROM {t}")
 
@@ -252,7 +253,7 @@ def test_jetzt_pruefen_anhalten_weiter(tmp_path, monkeypatch):
         _file(tmp_path, "ger")
     done, look = [], {"on": False}
 
-    def run(self, job, stop):
+    def run(self, job, stop, gentle=False):
         if db.get_setting(langverify.HOLD_KEY):
             return None
         done.append(job["item"])
@@ -280,7 +281,7 @@ def test_anhalten_gilt_bis_zur_naechsten_nacht(tmp_path, monkeypatch):
     _file(tmp_path, "ger")
     dark, done = {"on": True}, []
     monkeypatch.setattr(langverify, "night", lambda: dark["on"])
-    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop: done.append(1) or dict(OK))
+    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop, gentle=False: done.append(1) or dict(OK))
     langverify.stop_all()
     stop_at = time.time() + 0.3
     _run_loop(lambda: time.time() > stop_at, monkeypatch)
@@ -326,8 +327,41 @@ def test_neu_pruefen_liest_geaenderte_datei(tmp_path, monkeypatch):
         "duration": 1300, "container": "matroska", "video_codec": "h264", "audio_codec": "aac", "width": 1, "height": 1, "bitrate": 1, "chapters": [],
         "streams": [{"index": 0, "type": "video"}, {"index": 1, "type": "audio", "language": "eng", "codec": "aac"}]})
     tags = []
-    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop: tags.append(job["tag"]) or dict(OK))
+    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop, gentle=False: tags.append(job["tag"]) or dict(OK))
     langverify.request(item)
     _run_loop(lambda: bool(tags) and not db.q("SELECT 1 FROM lang_queue"), monkeypatch)
     o = langverify.overview()
     assert tags == ["eng"] and _audio(item) == [("eng", None)] and o["wrong"] == [] and o["totals"]["open"] == 0
+
+
+def test_schalter_pruefen_waehrend_jemand_schaut(tmp_path, monkeypatch):
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    monkeypatch.setattr(langverify, "night", lambda: False)
+    db.set_setting("lang_verify_since", str(int(time.time()) + 100))
+    _file(tmp_path, "ger")
+    done = []
+    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop, gentle=False: done.append(gentle) or dict(OK))
+    s = streaming.Session(id="w", user_id=1, username="x", item_id=1, title="x", method="directplay", quality="original", hw="none")
+    streaming.SESSIONS["w"] = s
+    c = TestClient(app)
+    assert c.post("/api/admin/langdetect/while-watching", json={"on": True}).status_code == 401
+    app.dependency_overrides[auth.admin_user] = lambda: {"id": 1, "is_admin": 1}
+    try:
+        langverify.start_all()
+        _run_loop(lambda: langverify.state["paused"], monkeypatch)
+        assert not done                                      # switch off: pause as before
+        assert c.post("/api/admin/langdetect/while-watching", json={"on": True}).status_code == 200
+        s.method, s.hw = "transcode", "software"             # a video is being converted: pause all the same
+        langverify.state["paused"] = False
+        _run_loop(lambda: langverify.state["paused"], monkeypatch)
+        assert not done
+        s.hw = "copy"                                        # only repackaged
+        assert not langverify.must_pause()
+        s.method, s.hw = "directplay", "none"
+        _run_loop(lambda: bool(done), monkeypatch)
+        assert done == [True]                                # goes on, gently
+        st = c.get("/api/admin/langdetect").json()["state"]
+        assert st["while_watching"] and st["watching"]
+    finally:
+        streaming.SESSIONS.pop("w")
+        app.dependency_overrides.clear()

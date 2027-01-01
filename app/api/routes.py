@@ -2186,7 +2186,16 @@ def api_detect_segments(item_id: int, force: bool = True, user: dict = Depends(a
     name = segments.blocked(show)
     if name:
         raise HTTPException(409, shares.blocked_message(name))
-    return {"started": segments.detect_async(show_id=show, force=force), **segments.state}
+    if force:
+        return {"started": True, "show_id": show, "ticket": segments.ask(show), **segments.state}
+    return {"started": segments.detect_async(show_id=show), **segments.state}
+
+
+@router.get("/items/{show_id}/segments/result")
+def api_segments_result(show_id: int, ticket: int, user: dict = Depends(auth.admin_user)):
+    """Outcome of "Neu erkennen"."""
+    r = segments.result(show_id, ticket)
+    return {"done": r is not None, **(r or {})}
 
 
 @router.get("/segments/status")
@@ -3946,7 +3955,18 @@ def api_check_audio_language(item_id: int, user: dict = Depends(auth.admin_user)
     name = shares.blocked_by(sample["p"])
     if name:
         raise HTTPException(409, shares.blocked_message(name))
-    return {"files": langverify.request(item), "paused": langverify.watching()}
+    return {"files": langverify.request(item), "paused": langverify.must_pause()}
+
+
+class LangWatchIn(BaseModel):
+    on: bool
+
+
+@router.post("/admin/langdetect/while-watching")
+def api_admin_lang_while_watching(body: LangWatchIn, user: dict = Depends(auth.admin_user)):
+    """Switch "Auch prüfen, während jemand schaut"."""
+    langverify.set_while_watching(body.on)
+    return {"ok": True}
 
 
 @router.post("/admin/langdetect/run")

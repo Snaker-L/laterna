@@ -23,6 +23,10 @@ INTRO_MIN, INTRO_MAX = 15.0, 200.0  # plausible intro length
 CREDITS_MIN = 20.0
 _lock = threading.Lock()
 state = {"running": False, "show": None, "done": 0, "total": 0}
+_asked: list[tuple[int, int]] = []  # "Neu erkennen": (ticket, show id), done before everything else
+_asked_lock = threading.Lock()
+_results: dict[int, dict] = {}  # show id -> outcome of the last "Neu erkennen", for the page
+_ticket = 0
 
 
 def _window(duration: float, want: float) -> float:
@@ -180,7 +184,7 @@ def detect_season(season_id: int, force: bool = False) -> dict:
         done = {r["item_id"] for r in db.q(f"SELECT item_id FROM segments WHERE item_id IN ({','.join('?' * len(eps))})", [e["id"] for e in eps])}
         if all(e["id"] in done for e in eps):
             return {"episodes": len(eps), "skipped": True}
-    found = {"intro": 0, "credits": 0}
+    found = {"intro": 0, "credits": 0, "unread": 0}
     # compare the SAME audio language in every episode: a season assembled from different releases often has another
     # default track per file (Czech first in one, German in the next) and the fingerprints would never match
     def norm(lang):
@@ -201,6 +205,7 @@ def detect_season(season_id: int, force: bool = False) -> dict:
         # a file that could not be read (share not mounted, file renamed) has no fingerprint: nothing may be marked
         # "analysed, nothing found" then - its neighbours lack a partner too - so the season is tried again next time
         unread = [e for e in eps if not fps[e["id"]][1]]
+        found["unread"] = max(found["unread"], len(unread))
         if unread:
             log.warning("Intro/Abspann: %d Datei(en) nicht lesbar, Staffel bleibt offen (z. B. %s)", len(unread), unread[0]["path"])
         results: dict[int, tuple[float, float]] = {}
@@ -330,7 +335,7 @@ def detect_recaps(eps: list[dict], lang: str | None, amap: dict, force: bool = F
 
 
 def detect_show(show_id: int, force: bool = False) -> dict:
-    total = {"seasons": 0, "intro": 0, "credits": 0, "recap": 0}
+    total = {"seasons": 0, "intro": 0, "credits": 0, "recap": 0, "episodes": 0, "unread": 0}
     # steps for the progress: start and end of every episode in seasons with something to compare
     n = db.q1("""SELECT COALESCE(SUM(c), 0) AS n FROM (SELECT COUNT(*) AS c FROM items e JOIN items s ON s.id = e.parent_id
                  WHERE s.parent_id = ? AND s.type = 'season' AND e.type = 'episode' AND e.missing = 0 AND e.path IS NOT NULL
@@ -339,6 +344,7 @@ def detect_show(show_id: int, force: bool = False) -> dict:
     for s in db.q("SELECT id FROM items WHERE parent_id = ? AND type = 'season' ORDER BY season_number", (show_id,)):
         r = detect_season(s["id"], force)
         total["seasons"] += 1; total["intro"] += r.get("intro", 0); total["credits"] += r.get("credits", 0); total["recap"] += r.get("recap", 0)
+        total["episodes"] += r["episodes"]; total["unread"] += r.get("unread", 0)
     return total
 
 
@@ -372,7 +378,7 @@ def overview() -> dict:
     for r in rows:  # on a share that is not connected: nothing can be analysed now
         r["blocked"] = shares.blocked_by(r.pop("sample"), bad)
     tot = {k: sum(r[k] or 0 for r in rows) for k in ("episodes", "intro", "credits", "recap", "open", "single")}
-    return {"state": state, "totals": {**tot, "shows": len(rows), "open_shows": sum(1 for r in rows if r["open"])}, "shows": rows}
+    return {"state": {**state, "asked": [s for _, s in list(_asked)]}, "totals": {**tot, "shows": len(rows), "open_shows": sum(1 for r in rows if r["open"])}, "shows": rows}
 
 
 def _sample_path(show_id: int) -> str | None:
@@ -405,6 +411,66 @@ def resume() -> None:
         db.set_setting(RESUME_KEY, None)
 
 
+def _marks(show_id: int) -> set:
+    return {(r["item_id"], r["kind"], r["start"], r["end"]) for r in db.q(
+        """SELECT g.item_id, g.kind, g.start, g.end FROM segments g JOIN items e ON e.id = g.item_id JOIN items s ON s.id = e.parent_id
+           WHERE s.parent_id = ? AND g.kind IN ('intro', 'credits', 'recap')""", (show_id,))}
+
+
+def ask(show_id: int) -> int:
+    """"Neu erkennen" for one show: next in line, also while a detection is running. The ticket finds the result in result()."""
+    global _ticket
+    with _asked_lock:
+        _ticket += 1
+        ticket = _ticket
+        if all(s != show_id for _, s in _asked):
+            _asked.append((ticket, show_id))
+        else:
+            ticket = next(t for t, s in _asked if s == show_id)
+    detect_async(show_ids=[])
+    return ticket
+
+
+def _do_asked() -> None:
+    """All shows asked for by hand."""
+    while True:
+        with _asked_lock:
+            if not _asked:
+                return
+            ticket, show_id = _asked[0]
+        sh = db.q1("SELECT id, title FROM items WHERE id = ?", (show_id,))
+        res = {"ticket": ticket, "title": sh["title"] if sh else "", "error": None}
+        before = {k: state.get(k) for k in ("running", "show", "step", "steps")}
+        try:
+            old = _marks(show_id)
+            state.update({"running": True, "show": res["title"]})
+            t0 = time.time()
+            r = detect_show(show_id, True)
+            log.info("Intro/Abspann für %s neu erkannt: %s (%.0f s)", res["title"], r, time.time() - t0)
+            new = _marks(show_id)
+            count = {k: sum(1 for m in new if m[1] == k) for k in ("intro", "credits", "recap")}
+            res.update(count, same=old == new, unread=r["unread"], episodes=r["episodes"])
+        except Exception as e:  # noqa: BLE001
+            log.exception("Intro-Erkennung fehlgeschlagen")
+            res["error"] = str(e) or type(e).__name__
+        finally:
+            with _asked_lock:
+                _results[show_id] = res
+                _asked.pop(0)
+            state.update(before)
+
+
+def result(show_id: int, ticket: int) -> dict | None:
+    """Outcome of ask(), None = not finished yet."""
+    with _asked_lock:
+        r = _results.get(show_id)
+        if r and r["ticket"] >= ticket:
+            return r
+        if any(s == show_id for _, s in _asked):
+            return None
+    return {"ticket": ticket, "error": "Der Server wurde inzwischen neu gestartet – bitte noch einmal starten."}
+
+
 def reopen_unread() -> int:
     """"Nothing found" without a fingerprint means the file could not be read back then (share missing): such episodes
     are open again, so the next run looks at them."""
@@ -428,6 +494,9 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
         if not _lock.acquire(blocking=False):
             return
         try:
+            _do_asked()
+            if show_ids == []:  # only what was asked for by hand
+                return
             reopen_unread()
             ids = show_ids or ([show_id] if show_id else None)
             shows = (db.q(f"SELECT id, title FROM items WHERE id IN ({','.join('?' * len(ids))})", ids) if ids
@@ -438,6 +507,7 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
                 shows = [sh for sh in shows if not shares.blocked_by(_sample_path(sh["id"]), bad)]
             state.update({"running": True, "done": 0, "total": len(shows)})
             for i, sh in enumerate(shows):
+                _do_asked()  # by hand goes first
                 db.set_setting(RESUME_KEY, json.dumps({"ids": [x["id"] for x in shows[i:]], "force": force}))
                 state["show"] = sh["title"]
                 t0 = time.time()
@@ -447,8 +517,11 @@ def detect_async(library_id: int | None = None, show_id: int | None = None, forc
         except Exception:  # noqa: BLE001
             log.exception("Intro-Erkennung fehlgeschlagen")
         finally:
-            db.set_setting(RESUME_KEY, None)  # finished (a restart never gets here: then resume() continues)
+            if show_ids != []:
+                db.set_setting(RESUME_KEY, None)  # finished (a restart never gets here: then resume() continues)
             state.update({"running": False, "show": None})
             _lock.release()
+            if _asked:  # asked for in the last moment, when this thread no longer looked
+                detect_async(show_ids=[])
     threading.Thread(target=run, daemon=True, name="laterna-segments").start()
     return True
