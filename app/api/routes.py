@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, langdetect, langverify, lidarr, mail, metadata, names, oauth, replacements, scanner, segments, serverconf, shares, streaming, upload
+from .. import arr, auth, completeness, services, config, db, events, ffmpeg, hls, langdetect, langfix, langverify, lidarr, mail, metadata, names, oauth, replacements, scanner, segments, serverconf, shares, streaming, upload
 
 router = APIRouter(prefix="/api", tags=["api"])
 log = logging.getLogger("laterna.api")
@@ -3906,6 +3906,30 @@ def api_admin_lang_keep(row_id: int, body: LangKeepIn, user: dict = Depends(auth
     if not langverify.set_keep(row_id, body.keep):
         raise HTTPException(404, "Nicht gefunden")
     return {"ok": True}
+
+
+@router.get("/admin/langdetect/fix/{row_id}")
+def api_admin_lang_fix_plan(row_id: int, undo: bool = False, user: dict = Depends(auth.admin_user)):
+    """"In der Datei korrigieren" / "Rückgängig": what would be written, for the question before."""
+    try:
+        p = langfix.plan(row_id, undo)
+    except langfix.Refused as e:
+        raise HTTPException(409, str(e)) from e
+    return {k: p[k] for k in ("track", "now", "want", "links")}
+
+
+class LangFixIn(BaseModel):
+    undo: bool = False
+    links: bool = False  # the admin has seen that the file has more hard links
+
+
+@router.post("/admin/langdetect/fix/{row_id}")
+def api_admin_lang_fix(row_id: int, body: LangFixIn, user: dict = Depends(auth.admin_user)):
+    """Write the heard language into the MKV file, or the old values again."""
+    try:
+        return langfix.write(row_id, body.undo, body.links)
+    except langfix.Refused as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @router.post("/items/{item_id}/check-audio-language")

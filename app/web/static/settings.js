@@ -69,7 +69,7 @@
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"], ["anfragen", "Anfragen", "search"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"], ["wechselbilder", "Wechselnde Bilder", "palette"]]},
+      ["sprachen", "Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"], ["wechselbilder", "Wechselnde Bilder", "palette"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["sicherung", "Sicherung", "lock"], ["email", "E-Mail", "mail"],
@@ -768,11 +768,11 @@
 
   // language of the audio tracks: same layout as "Intro & Abspann" (search, status, sums, folded sections)
   SECTIONS.spracherkannt = async el => {
-    el.innerHTML = `<p class="hint">Laterna hört die Tonspuren ab und vergleicht sie mit der Sprachangabe der Datei. Daraus werden Flaggen, Spurnamen und die automatische Sprachwahl auf allen Geräten. Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach im Wartungsfenster oder sofort mit „Jetzt prüfen“, nie während jemand schaut. Die Dateien selbst bleiben unverändert.</p>
+    el.innerHTML = `<p class="hint">Laterna hört die Tonspuren ab und vergleicht sie mit der Sprachangabe der Datei. Daraus werden Flaggen, Spurnamen und die automatische Sprachwahl auf allen Geräten. Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach im Wartungsfenster oder sofort mit „Jetzt prüfen“, nie während jemand schaut. Die Dateien selbst bleiben unverändert, außer du wählst bei einer falsch beschrifteten Spur „In der Datei korrigieren“.</p>
       <div id="ldbody"></div>`;
     const body = $("#ldbody", el), LIMIT = 200;
     const pct = (n, of) => of ? Math.round(n / of * 100) + " %" : "–";
-    const opened = {now: false, wrong: false, unclear: false, open: false, done: false}, all = {};  // closed until the user opens one (kept while the page refreshes)
+    const opened = {now: false, wrong: false, fixed: false, unclear: false, open: false, done: false}, all = {};  // closed until the user opens one (kept while the page refreshes)
     const eps = new Map();  // shows opened under "Nicht erkannt": id -> {n, rows}
     let d = null, q = "", timer = 0, infoOpen = false;
     const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
@@ -796,7 +796,7 @@
       const active = st.running || st.paused || st.manual || (st.waiting && !st.held);
       const list = d.titles.filter(g => hit(g.title));
       const now = list.filter(g => st.running && g.id === st.key), rest = list.filter(g => !now.includes(g));
-      const wrong = d.wrong.filter(r => hit(`${r.show_title || ""} ${r.title}`)), unclear = list.filter(g => g.unclear);
+      const tagged = d.wrong.filter(r => hit(`${r.show_title || ""} ${r.title}`)), wrong = tagged.filter(r => r.state !== "fixed"), fixed = tagged.filter(r => r.state === "fixed"), unclear = list.filter(g => g.unclear);
       const open = rest.filter(g => g.open), fin = rest.filter(g => !g.open);
       const openAll = d.titles.filter(g => g.open), blocked = openAll.length && openAll.every(g => g.blocked);
       const openText = [t.open - t.open_subs ? many(t.open - t.open_subs, "Tonspur", "Tonspuren") : "", t.open_subs ? many(t.open_subs, "Untertitel", "Untertitel") : ""].filter(Boolean).join(" und ");
@@ -810,11 +810,14 @@
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image – nur Untertitel werden erkannt.</p>` : ""}
       ${of ? `<p><b>${t.checked}</b> von ${of} Spuren geprüft (${pct(t.checked, of)}) · falsch beschriftet <b>${t.wrong}</b> · nicht erkannt <b>${t.unclear}</b> · offen <b>${t.open}</b> <span class="hint">· ${t.titles} Titel</span></p>
       <details class="sginfo"${infoOpen ? " open" : ""}><summary>ℹ Wie urteilt Laterna?</summary><p class="hint"><b>Spuren mit Sprachangabe:</b> Nennen zwei Ausschnitte die angegebene Sprache, stimmt die Angabe. Überstimmt wird sie nur, wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites, größeres Modell das bestätigt. Im Zweifel bleibt die Angabe der Datei.<br>
+        <b>„In der Datei korrigieren“</b> schreibt die erkannte Sprache in die MKV-Datei, damit auch andere Programme sie richtig anzeigen. Bild und Ton bleiben gleich, „Rückgängig“ stellt die alte Angabe wieder her.<br>
         <b>Spuren ohne Sprachangabe:</b> Geprüft werden Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache: der Ton an 5, bei unklarem Ergebnis an 15 Ausschnitten und mit dem größeren Modell, Text-Untertitel am Text. Sonarr und Radarr sehen weiterhin „unbekannt“.<br>
         <b>„Nicht erkannt“</b> heißt: geprüft, aber ohne eindeutiges Ergebnis, zum Beispiel bei Musik oder kaum Sprache. Wird eine Datei ersetzt, prüft Laterna die neue.</p></details>
       ${sec("now", "Gerade geprüft", now.length, cnt(now.length), () => table("now", openHead, now, openRow, "Gerade läuft keine Prüfung – sie startet nach dem Scan für neue Dateien, im Wartungsfenster oder mit „Jetzt prüfen“."))}
       ${sec("wrong", "Falsch beschriftet", wrong.length, `<span class="hint">${many(wrong.length, "Tonspur", "Tonspuren")}</span>`, () => table("wrong", ["Titel", "Tonspur", "Angabe in der Datei", "Erkannt", "Sicherheit", ""], wrong, r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> ` : ""}${epName(r)}</a></td><td>${r.track}</td><td>${chip(r.tag, 1)}<span class="hint">${esc(r.tag)}</span></td><td>${chip(r.lang, 1)}<span class="hint">${esc(r.lang)}</span></td>
-        <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button class="sgre2" data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button class="sgre2" data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button>`}</td><td>${r.state === "keep" ? "" : again(r.item_id)}</td></tr>`, "Keine falsch beschrifteten Tonspuren gefunden."))}
+        <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button class="sgre2" data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button class="sgre2" data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button> <button class="sgre2" data-fix="${r.id}"${r.mkv ? ` title="${esc(lname(r.lang))} in die Datei schreiben, damit auch andere Programme es richtig anzeigen"` : ' disabled title="Das geht nur bei MKV-Dateien"'}>In der Datei korrigieren</button>`}</td><td>${r.state === "wrong" ? again(r.item_id) : ""}</td></tr>`, "Keine falsch beschrifteten Tonspuren gefunden."))}
+      ${d.wrong.some(r => r.state === "fixed") ? sec("fixed", "In der Datei korrigiert", fixed.length, `<span class="hint">${many(fixed.length, "Tonspur", "Tonspuren")}</span>`, () => table("fixed", ["Titel", "Tonspur", "Vorher", "Jetzt in der Datei", "Sicherheit"], fixed, r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> ` : ""}${epName(r)}</a></td><td>${r.track}</td><td>${chip(r.tag, 1)}<span class="hint">${esc(r.tag)}</span></td><td>${chip(r.lang, 1)}<span class="hint">${esc(r.lang)}</span></td>
+        <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td><button class="sgre2" data-fix="${r.id}" data-undo="1" title="Die alte Angabe wieder in die Datei schreiben">Rückgängig</button></td></tr>`, "")) : ""}
       ${sec("unclear", "Nicht erkannt", unclear.length, cnt(unclear.length, ` · ${many(unclear.reduce((n, g) => n + g.unclear, 0), "Spur", "Spuren")}`), () => table("unclear", ["Titel", "Spuren", "Angabe in der Datei", "Grund", "Zuletzt"], unclear, g => `<tr><td>${g.type === "show" ? `<button class="ldexp" data-exp="${g.id}" aria-expanded="${eps.has(g.id)}" title="Folgen ${eps.has(g.id) ? "ausblenden" : "anzeigen"}">${eps.has(g.id) ? "▾" : "▸"}</button> ` : ""}${title(g)}</td><td>${g.unclear}</td><td>${chips(g.tags)}</td><td>${reasons(g.why)}</td><td class="hint">${date(g.at)}</td><td>${again(g.id, g)}</td></tr>${epRows(g)}`, "Keine – bei allen geprüften Spuren war das Ergebnis eindeutig."))}
       ${sec("open", "Offen", open.length, cnt(open.length, open.length ? ` · ${many(open.reduce((n, g) => n + g.open, 0), "Spur", "Spuren")}` : ""), () => table("open", openHead, open, openRow, "Keine."))}
       ${sec("done", "Fertig geprüft", fin.length, cnt(fin.length), () => table("done", ["Titel", "Dateien", "Ton", "Untertitel", "Ohne Angabe", "Nicht erkannt", "Sicherheit", "Zuletzt"], fin, g => `<tr><td>${title(g)}</td><td>${g.files}</td><td>${chips(g.audio)}</td><td>${chips(g.subs)}</td><td title="Spuren ohne Sprachangabe in der Datei">${g.untagged || "–"}</td><td>${g.unclear || "–"}</td><td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${date(g.at)}</td><td>${again(g.id, g)}</td></tr>`, "Noch keine."))}` : ""}`;
@@ -842,12 +845,25 @@
       const x = b.dataset;
       if (x.all) { all[x.all] = true; return draw(); }
       if (x.exp) { const id = +x.exp; if (eps.has(id)) { eps.delete(id); draw(); } else { const p = fetchEps(id, d.titles.find(g => g.id === id).unclear); draw(); await p; } return; }
-      if (!b.id && !x.id && !x.lk) return;
+      if (!b.id && !x.id && !x.lk && !x.fix) return;
       b.disabled = true;
       try {
         if (b.id === "ldrun") { await api("/admin/langdetect/run", {method: "POST"}); return load(); }
         if (b.id === "ldstop") { await api("/admin/langdetect/run", {method: "DELETE"}); b.textContent = "Hält an …"; return soon(); }
         if (x.id) { b.textContent = "Startet …"; await api(`/items/${x.id}/check-audio-language`, {method: "POST"}); return soon(); }
+        if (x.fix) {
+          const undo = !!x.undo, p = await api(`/admin/langdetect/fix/${x.fix}${undo ? "?undo=true" : ""}`), tags = v => `${lname(v.language)} (${v.language})`;
+          const ok = await uiConfirm(`${undo ? "Alte Sprachangabe wiederherstellen?" : "Sprachangabe in der Datei korrigieren?"}\n\nTonspur ${p.track}: ${tags(p.now)} → ${tags(p.want)}${
+            (p.now.name || "") !== (p.want.name || "") ? `\nName der Spur: „${p.now.name || ""}“ → „${p.want.name || ""}“` : ""}\n\nLaterna ändert dafür die Videodatei. Bild und Ton bleiben gleich.${undo ? "" : " Mit „Rückgängig“ stellst du die alte Angabe wieder her."}${
+            p.links > 1 ? "\n\nAchtung: Die Datei ist auch an anderer Stelle verlinkt (Hardlink), zum Beispiel im Download-Ordner. Sie ändert sich dort mit; ein Torrent lässt sich dann nicht mehr fehlerfrei weiterverteilen." : ""}`,
+            {ok: undo ? "Wiederherstellen" : "Korrigieren"});
+          if (!ok) { b.disabled = false; return; }
+          b.textContent = "Schreibt …";
+          await api(`/admin/langdetect/fix/${x.fix}`, {method: "POST", body: {undo, links: p.links > 1}});
+          opened[undo ? "wrong" : "fixed"] = true;  // show where the track went
+          toast(undo ? "Alte Sprachangabe steht wieder in der Datei" : "Sprachangabe in der Datei korrigiert");
+          return load();
+        }
         if (x.lk) { await api(`/admin/langdetect/wrong/${x.lk}`, {method: "POST", body: {keep: x.v === "1"}}); return load(); }
       } catch (err) { await uiAlert(err.message); load(); }
     };

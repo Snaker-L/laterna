@@ -309,3 +309,25 @@ def test_uebersicht_zeigt_neu_pruefen_sofort(tmp_path, monkeypatch):
     monkeypatch.setattr(langverify, "jobs", jobs)
     _run_loop(lambda: len(seen) > 1, monkeypatch)
     assert seen[1] == 1
+
+
+def test_neu_pruefen_liest_geaenderte_datei(tmp_path, monkeypatch):
+    """The tag was corrected in the file by another program/server: "Neu prüfen" must see it without a library scan."""
+    monkeypatch.setattr(langdetect, "available", lambda: True)
+    monkeypatch.setattr(langverify, "night", lambda: False)
+    monkeypatch.setattr(langverify, "watching", lambda: False)
+    db.set_setting("lang_verify_since", str(int(time.time()) + 100))
+    item, _ = _file(tmp_path, "ger")
+    langverify.store(_jobs(item)[0], WRONG)
+    assert _audio(item) == [("eng", "ger")]
+    db.ex("UPDATE lang_verify SET at = at - 100")
+    os.utime(item["path"], (time.time() - 9000,) * 2)
+    monkeypatch.setattr(scanner.ffmpeg, "probe", lambda path: {
+        "duration": 1300, "container": "matroska", "video_codec": "h264", "audio_codec": "aac", "width": 1, "height": 1, "bitrate": 1, "chapters": [],
+        "streams": [{"index": 0, "type": "video"}, {"index": 1, "type": "audio", "language": "eng", "codec": "aac"}]})
+    tags = []
+    monkeypatch.setattr(langverify._Worker, "run", lambda self, job, stop: tags.append(job["tag"]) or dict(OK))
+    langverify.request(item)
+    _run_loop(lambda: bool(tags) and not db.q("SELECT 1 FROM lang_queue"), monkeypatch)
+    o = langverify.overview()
+    assert tags == ["eng"] and _audio(item) == [("eng", None)] and o["wrong"] == [] and o["totals"]["open"] == 0

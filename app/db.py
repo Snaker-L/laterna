@@ -322,6 +322,7 @@ def init() -> None:
 
 
 MIGRATIONS = {  # table -> {column: definition}; added when missing (older databases)
+    "lang_verify": {"orig": "TEXT"},  # state "fixed": what the file said before (app/langfix.py)
     "playcheck": {"ignored": "INTEGER NOT NULL DEFAULT 0"},
     "media_requests": {"via": "TEXT"},  # "seerr": after approval to Seerr, else Radarr/Sonarr/Lidarr
     "users": {"email": "TEXT", "must_change_password": "INTEGER NOT NULL DEFAULT 0", "prefs": "TEXT", "full_name": "TEXT",

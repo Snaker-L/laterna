@@ -8,11 +8,12 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 # ffmpeg + VA-API drivers (Intel iHD/i965, AMD mesa). Intel drivers only exist on amd64. rclone: Sicherungen nach OneDrive, Google Drive, Dropbox …
+# mkvtoolnix: falsche Sprachangabe in der Datei korrigieren (app/langfix.py)
 RUN set -eux; \
     sed -i 's/ main$/ main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
     apt-get install -y --no-install-recommends ffmpeg libva2 libva-drm2 mesa-va-drivers tzdata ca-certificates curl \
-        cifs-utils nfs-common smbclient sudo openssl rclone; \
+        cifs-utils nfs-common smbclient sudo openssl rclone mkvtoolnix; \
     if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
         apt-get install -y --no-install-recommends intel-media-va-driver-non-free i965-va-driver-shaders; \
     fi; \

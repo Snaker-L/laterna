@@ -298,6 +298,13 @@ def _upsert_file_item(library_id: int, item_type: str, parent_id: int | None, ti
     return db.ex(f"INSERT INTO items({cols}) VALUES({', '.join('?' * len(fields))})", tuple(fields.values()))
 
 
+def reread(item_id: int) -> None:
+    """Read one known file again after it changed in place (e.g. its language tag was corrected by another program)."""
+    i = db.q1("SELECT * FROM items WHERE id = ?", (item_id,))
+    if i and i["path"]:
+        _upsert_file_item(i["library_id"], i["type"], i["parent_id"], i["title"], i["year"], Path(i["path"]), i["season_number"], i["episode_number"])
+
+
 def _upsert_container_item(library_id: int, item_type: str, parent_id: int | None, title: str, year: int | None,
                            season: int | None = None, path: str | None = None, folder: str | None = None,
                            old_title: str | None = None, force_year: bool = False) -> int:

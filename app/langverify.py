@@ -11,7 +11,8 @@ Tracks tagged German come first, then the others. Judged far more strictly than 
 - music, hardly any speech, two languages, easily confused languages (Norwegian/Danish …): the file's tag stays.
 Results are kept in lang_verify by size + modification time + stream, so they survive rescans, renames and a rebuilt
 entry; every file is checked once. The stream entry in items.media_info gets the heard language as "language" and the
-file's own tag as "lang_tag"; the video file is never touched.
+file's own tag as "lang_tag"; the video file is never touched here (only app/langfix.py does, when an admin asks for it:
+state "fixed", the track then says itself what was heard).
 Untagged tracks, new/changed files and those an admin asked for are checked at any time, the existing collection inside
 the maintenance window - or at once after "Jetzt prüfen" (start_all, goes on after a restart). "Anhalten" (stop_all)
 stops everything until the next start by hand or the next maintenance window. One track after the other, never while somebody is watching (a running check is stopped at once and
@@ -128,7 +129,7 @@ def store(job: dict, res: dict) -> bool:
     """Save a result. True if an entry of the library changed (flags have to be computed again)."""
     db.ex("""INSERT INTO lang_verify(size, mtime, idx, path, tag, lang, state, p, n, heard, why, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(size, mtime, idx) DO UPDATE SET path = excluded.path, tag = excluded.tag, lang = excluded.lang, state = excluded.state,
-             p = excluded.p, n = excluded.n, heard = excluded.heard, why = excluded.why, at = excluded.at WHERE lang_verify.state != 'keep'""",
+             p = excluded.p, n = excluded.n, heard = excluded.heard, why = excluded.why, at = excluded.at WHERE lang_verify.state NOT IN ('keep', 'fixed')""",
           (job["size"], job["mtime"], job["index"], job["path"], job["tag"], res.get("lang"), res["state"], res.get("p"), res.get("n"),
            json.dumps(res.get("heard") or {}), res.get("why"), int(time.time())))
     return _update_items(job["size"], job["mtime"])
@@ -159,10 +160,10 @@ _EPISODE = """i.id AS item_id, i.type, i.title, i.year, i.season_number, i.episo
 
 
 def mislabelled() -> list[dict]:
-    return _track_numbers(db.q(f"""SELECT v.id, v.idx, v.tag, v.lang, v.p, v.n, v.state, v.at, {_EPISODE}, COALESCE(sh.id, i.id) AS key, sh.title AS show_title
+    return _track_numbers(db.q(f"""SELECT v.id, v.idx, v.tag, v.lang, v.p, v.n, v.state, v.at, lower(i.path) LIKE '%.mkv' AS mkv, {_EPISODE}, COALESCE(sh.id, i.id) AS key, sh.title AS show_title
                    FROM lang_verify v JOIN items i ON i.size = v.size AND i.mtime = v.mtime AND i.missing = 0 AND i.type IN ('movie','episode','video')
                    LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
-                   WHERE v.state IN ('wrong', 'keep') AND v.lang IS NOT NULL
+                   WHERE v.state IN ('wrong', 'keep', 'fixed') AND v.lang IS NOT NULL
                    ORDER BY COALESCE(sh.title, i.title) COLLATE NOCASE, i.season_number, i.episode_number, v.idx"""))
 
 
@@ -211,7 +212,7 @@ def overview() -> dict:
             continue
         g = group(r["id"])
         sample.setdefault(g["id"], r["path"])
-        result(g, "audio", r["lang"] if r["state"] == "wrong" else r["tag"], r["tag"], (r["why"] or "unsicher") if r["state"] == "unsure" else None, r["p"], r["at"])
+        result(g, "audio", r["lang"] if r["state"] in ("wrong", "fixed") else r["tag"], r["tag"], (r["why"] or "unsicher") if r["state"] == "unsure" else None, r["p"], r["at"])
         g["wrong"] += r["state"] == "wrong"
     for r in db.q("""SELECT id, path, media_info FROM items WHERE type IN ('movie','episode','video') AND missing = 0
                      AND media_info LIKE '%"lang_check"%'"""):
@@ -315,7 +316,7 @@ def jobs() -> list[dict]:
                 continue
             tag = s.get("lang_tag") or s.get("language")
             key = (r["size"], r["mtime"] or 0, s.get("index"))
-            forced = r["id"] in asked and known.get(key) != "keep" and done_at.get(key, 0) < asked[r["id"]]
+            forced = r["id"] in asked and known.get(key) not in ("keep", "fixed") and done_at.get(key, 0) < asked[r["id"]]
             if not code(tag) or key in seen or (key in known and not forced):
                 continue
             seen.add(key)
@@ -394,6 +395,16 @@ def _nap(stop: threading.Event, seconds: int) -> None:
         pass
 
 
+def _changed(job: dict) -> bool:
+    """The file is not the one in the library any more: the tag to compare with has to be read again first."""
+    it = db.q1("SELECT size, mtime FROM items WHERE id = ?", (job["item"],))
+    try:
+        st = os.stat(job["path"])
+    except OSError:
+        return False  # the check itself finds out and tries again later
+    return bool(it) and (st.st_size, int(st.st_mtime)) != (it["size"], it["mtime"] or 0)
+
+
 def _idle(worker: _Worker, paused: bool = False) -> None:
     worker.close()
     state.update(running=False, paused=paused, title=None, key=None)
@@ -403,6 +414,7 @@ def loop(stop: threading.Event) -> None:
     global _todo
     stop.wait(60)  # shares connect first
     worker, failed, errors, flags_due, was_night = _Worker(), {}, 0, 0.0, night()
+    reread: dict[int, float] = {}
     while not stop.is_set():
         try:
             if _dirty.is_set() or _todo is None:
@@ -429,6 +441,16 @@ def loop(stop: threading.Event) -> None:
             if job is None or busy:
                 _idle(worker, paused=busy)
                 _nap(stop, 10 if busy else 30)
+                continue
+            if _changed(job):
+                if time.time() - reread.get(job["item"], 0) < 600:  # still being written
+                    failed[(job["path"], job["index"])] = time.time()
+                    continue
+                reread[job["item"]] = time.time()
+                from . import scanner  # noqa: PLC0415
+                scanner.reread(job["item"])
+                refresh_flags()
+                _dirty.set()
                 continue
             state.update(running=True, paused=False, title=job["title"], key=job["key"])
             res = worker.run(job, stop)
