@@ -68,7 +68,7 @@
     s.episode_count = eps.length;
     s.unwatched_count = eps.filter(function (e) { return !(e.progress && e.progress.watched); }).length;
     var nx = eps.filter(function (e) { return !(e.progress && e.progress.watched); })[0] || eps[0];
-    s.up_next = nx ? {id: nx.id, title: nx.title, season_number: nx.season_number, episode_number: nx.episode_number, position: nx.progress ? nx.progress.position : 0} : null;
+    s.up_next = nx ? {id: nx.id, title: nx.title, season_number: nx.season_number, episode_number: nx.episode_number, episode_end: nx.episode_end, position: nx.progress ? nx.progress.position : 0} : null;
     s.incomplete = null; s.incomplete_detail = null; s.in_watchlist = false;
     return s;
   }

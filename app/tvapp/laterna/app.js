@@ -663,6 +663,8 @@
   function bg(u) { return u ? "background-image:url('" + img(u).replace(/'/g, "%27") + "')" : ""; }
   function fsk(cr) { return String(cr == null ? "" : cr).replace(/^(\d+(?:–\d+)?)(?: \((?:DE|AT)\))?$/, "FSK $1"); }  // "16", "16 (DE)", "12–16" -> "FSK …"; "TV-14 (US)" stays
   function fskOf(it) { return it.rating_range || it.content_rating; }  // shows: the span of their seasons, if they differ
+  // "53–54" for a file holding two episodes, else the plain number
+  function epNum(e) { var end = Number(e.episode_end); return end > e.episode_number ? e.episode_number + "–" + end : e.episode_number; }
   function dur(sec) { if (!sec) return ""; var m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + " Std. " + (m % 60) + " Min." : m + " Min."; }
   function clock(sec) { sec = Math.max(0, Math.floor(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s; }
   var toastTimer;
@@ -971,7 +973,7 @@
   function card(it, wide, noSeen) {
     var p = it.progress, pct = p && !p.watched && it.duration ? Math.min(100, p.position / it.duration * 100) : 0;
     var image = wide ? (it.backdrop_url || it.thumb_url) : (it.poster_url || it.thumb_url);
-    var sub = it.type === "episode" ? (it.show ? it.show.title + " · " : "") + "S" + it.season_number + " F" + it.episode_number
+    var sub = it.type === "episode" ? (it.show ? it.show.title + " · " : "") + "S" + it.season_number + " F" + epNum(it)
       : it.type === "show" ? (it.season_count ? it.season_count + " Staffel" + (it.season_count > 1 ? "n" : "") : "Serie") : (it.year || "");
     return '<div class="card f' + (wide ? " wide" : "") + '" data-id="i' + it.id + '" data-item="' + it.id + '" data-type="' + it.type + '">' +
       '<div class="img" style="' + bg(image) + '">' + (image ? "" : '<div class="ph"><span>' + esc(it.title) + "</span></div>") +
@@ -1816,7 +1818,7 @@
         btns += '<span class="btn primary f" data-id="b-play" data-act="play" data-t="' + Math.floor(pos) + '">▶ ' + (pos ? "Fortsetzen (" + clock(pos) + ")" : "Abspielen") + "</span>";
         if (pos) btns += '<span class="btn f" data-id="b-start" data-act="play" data-t="0">Von vorne</span>';
       } else if (next) {
-        btns += '<span class="btn primary f" data-id="b-next" data-act="playid" data-play="' + next.id + '" data-t="' + Math.floor(next.position > 30 ? next.position : 0) + '">▶ ' + (next.position > 30 ? "Fortsetzen" : "Abspielen") + " S" + next.season_number + " F" + next.episode_number + "</span>";
+        btns += '<span class="btn primary f" data-id="b-next" data-act="playid" data-play="' + next.id + '" data-t="' + Math.floor(next.position > 30 ? next.position : 0) + '">▶ ' + (next.position > 30 ? "Fortsetzen" : "Abspielen") + " S" + next.season_number + " F" + epNum(next) + "</span>";
       }
       if (it.type === "movie" || it.type === "show" || it.type === "video") btns += '<span class="btn f" data-id="b-wl" data-act="wl">' + (it.in_watchlist ? "✓ Gemerkt" : "＋ Merken") + "</span>";
       if (it.type === "movie" || it.type === "show") btns += '<span class="btn f" data-id="b-trailer" data-act="trailer">' + TRAILER_ICON + "Trailer</span>";
@@ -1824,7 +1826,7 @@
       var h = '<div class="backdrop" style="' + bg(it.backdrop_url || it.thumb_url) + '"></div><div class="detail"><div class="dtop">' +
         '<div class="dposter" style="' + bg(it.poster_url || it.thumb_url) + '"></div><div class="dmeta">' +
         (it.show ? '<div class="muted big">' + esc(it.show.title) + "</div>" : "") +
-        "<h1>" + (it.type === "episode" ? "S" + it.season_number + " F" + it.episode_number + " · " : "") + esc(it.title) + replacementBadge(it) + "</h1>" + replacementNote(it) + '<div class="facts">' + f.join("") + "</div>" + (it.audio_langs ? '<div class="dlangs">' + langsLine(String(it.audio_langs).split(",").slice(0, 5).join(",")) + (String(it.audio_langs).split(",").length > 5 ? '<span class="lang more">+' + (String(it.audio_langs).split(",").length - 5) + " weitere</span>" : "") + "</div>" : "") + missingLine(it.incomplete_detail) +
+        "<h1>" + (it.type === "episode" ? "S" + it.season_number + " F" + epNum(it) + " · " : "") + esc(it.title) + replacementBadge(it) + "</h1>" + replacementNote(it) + '<div class="facts">' + f.join("") + "</div>" + (it.audio_langs ? '<div class="dlangs">' + langsLine(String(it.audio_langs).split(",").slice(0, 5).join(",")) + (String(it.audio_langs).split(",").length > 5 ? '<span class="lang more">+' + (String(it.audio_langs).split(",").length - 5) + " weitere</span>" : "") + "</div>" : "") + wrongTagLine(it.streams) + missingLine(it.incomplete_detail) +
         '<div class="ov">' + esc(it.overview || "") + "</div>" + btns + "</div></div><div id='more'></div></div>";
       var page = screen.querySelector(".page"); page.innerHTML = h; page.style.top = "0px";
       handlers.detailItem = it;
@@ -1977,7 +1979,7 @@
       var h = "";
       for (var i = 0; i < eps.length; i++) {
         var e = eps[i], p = e.progress, pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
-        var end = Number(e.episode_end), episodeNumber = end > e.episode_number ? e.episode_number + "–" + end : e.episode_number;
+        var episodeNumber = epNum(e);
         h += '<div class="eprow"><div class="ep f" data-id="e' + e.id + '" data-play="' + e.id + '" data-t="' + (p && !p.watched && p.position > 30 ? Math.floor(p.position) : 0) + '"><div class="th" style="' + bg(e.backdrop_url || e.thumb_url) + '">' + flagsHtml(e.audio_langs) +
           (p && p.watched ? '<div class="watched">✓</div>' : "") + (pct ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : "") + '</div><div class="tx"><b>' + episodeNumber + ". " + esc(e.title) + replacementBadge(e) + '</b> <span class="muted" style="font-size:22px">' + dur(e.duration) +
           "</span><p>" + esc(e.overview || "") + "</p></div></div>" + epWatchBtn(e.id, !!(p && p.watched)) + "</div>";
@@ -2069,9 +2071,9 @@
       if (args.t == null && pr && !pr.watched && pr.position > 10 && (!it.duration || pr.position < it.duration - 30)) P.pos = pr.position;
       var show = it.type === "episode" && it.show ? it.show.title : it.title;
       $("ptshow").textContent = show;
-      $("ptep").textContent = it.type === "episode" ? "St. " + it.season_number + ": Flg. " + it.episode_number + " „" + it.title + "“" : (it.year || "");
+      $("ptep").textContent = it.type === "episode" ? "St. " + it.season_number + ": Flg. " + epNum(it) + " „" + it.title + "“" : (it.year || "");
       $("pbig").textContent = show;
-      $("pover").textContent = (it.overview || "").length > 240 ? it.overview.slice(0, 237) + "…" : (it.overview || "");
+      $("pover").textContent = (it.overview || "").length > (it.episode_end ? 420 : 240) ? it.overview.slice(0, it.episode_end ? 417 : 237) + "…" : (it.overview || "");
       showPos(P.pos);
       if (it.type === "episode") {
         api("GET", "/items/" + it.id + "/next", null, function (e2, n) { if (n) { P.next = n; chips(); } });
@@ -2123,6 +2125,13 @@
     chi: "Chinesisch", zho: "Chinesisch", ara: "Arabisch", hin: "Hindi", ukr: "Ukrainisch", hrv: "Kroatisch", srp: "Serbisch", slo: "Slowakisch", slk: "Slowakisch", slv: "Slowenisch", und: ""};
   function langName(code) { var c = String(code || "").toLowerCase(); return LANG_NAMES[c] || (c ? c.toUpperCase() : ""); }
   function trackName(a, i) { return (langName(a.language) || ("Spur " + (i + 1))) + (a.channels > 2 ? " " + a.channels + ".1" : a.channels === 2 ? " Stereo" : ""); }
+  // tag in the file is wrong, Laterna listened to the track: "(in der Datei als Deutsch beschriftet)"
+  function tagNote(a) { return a.lang_tag ? " (in der Datei als " + langName(a.lang_tag) + " beschriftet)" : ""; }
+  function wrongTagLine(streams) {
+    var h = [], n = 0;
+    for (var i = 0; i < (streams || []).length; i++) if (streams[i].type === "audio") { n++; if (streams[i].lang_tag) h.push("Tonspur " + n + ": " + langName(streams[i].language) + tagNote(streams[i])); }
+    return h.length ? '<div class="muted" style="font-size:22px">' + esc(h.join(" · ")) + "</div>" : "";
+  }
   function subName(st, i) { return (langName(st.language) || ("Spur " + (i + 1))) + (st.forced ? " (nur fremdsprachige Stellen)" : ""); }
   // bar below the timeline: restart, "Ton: …" and "Untertitel: …" open a drop-down menu (openMenu), previous/next episode
   function chips() {
@@ -2145,7 +2154,7 @@
     if (kind === "sub") h += '<div class="opt f' + (P.sub == null ? " cur" : "") + '" data-id="mo-off" data-c="sub:off">Aus</div>';
     for (i = 0; i < list.length; i++) {
       a = list[i]; on = kind === "audio" ? a.index === P.audioSel : a.index === P.sub;
-      h += '<div class="opt f' + (on ? " cur" : "") + '" data-id="mo-' + kind + a.index + '" data-c="' + (kind === "audio" ? "audio:" : "sub:") + a.index + '">' + esc(kind === "audio" ? trackName(a, i) : subName(a, i)) + "</div>";
+      h += '<div class="opt f' + (on ? " cur" : "") + '" data-id="mo-' + kind + a.index + '" data-c="' + (kind === "audio" ? "audio:" : "sub:") + a.index + '">' + esc(kind === "audio" ? trackName(a, i) + tagNote(a) : subName(a, i)) + "</div>";
     }
     m.innerHTML = h + "</div>"; m.className = "menu open"; P.menu = kind;
     clearTimeout(P.hideTimer); P.osd = true; setMode();
@@ -2213,12 +2222,14 @@
   }
   function applyTracks(why) {
     if (!av || !P) return;
-    var a = -1, t = -1, j, lang, seen = [];
+    var a = -1, t = -1, j, lang, seen = [], wantA = P.wantAudioLang;
+    // the TV reads the file's own tags: look for the tag of the chosen track, even where Laterna knows it is wrong
+    var al = (P.info && P.info.audio) || []; for (j = 0; j < al.length; j++) if (al[j].index === P.audioSel && al[j].lang_tag) wantA = al[j].lang_tag;
     if (!P.tracks || !P.tracks.length) { try { P.tracks = av.getTotalTrackInfo() || []; } catch (e) { P.tracks = []; } }
     for (j = 0; j < P.tracks.length; j++) {
       lang = trackLang(P.tracks[j]);
       seen.push(P.tracks[j].type + ":" + P.tracks[j].index + ":" + lang);
-      if (P.tracks[j].type === "AUDIO" && a < 0 && P.wantAudioLang && langIs(lang, P.wantAudioLang)) a = P.tracks[j].index;
+      if (P.tracks[j].type === "AUDIO" && a < 0 && wantA && langIs(lang, wantA)) a = P.tracks[j].index;
       if (P.tracks[j].type === "TEXT" && t < 0 && P.wantSubLang && langIs(lang, P.wantSubLang)) t = P.tracks[j].index;
     }
     // this TV reports no languages at all (Samsung 2015/2016: extra_info without language) - but its track indexes are the
@@ -2450,7 +2461,7 @@
     return left + '<div class="nchead"><span class="nclabel">' + (head || 'ALS N\u00c4CHSTES IN <b id="nccount"></b>') + '</span><span class="ncclose f" data-id="c-ncclose" data-c="nextclose">\u00d7 Schlie\u00dfen</span></div>' +
       '<div class="ncbox f" data-id="c-nextnow" data-c="nextnow"><div class="ncthumb" style="' + bg(pic) + '"><i>' + NEXT_ICON + '</i>' +
       (head ? "" : '<svg class="ncring" viewBox="0 0 92 92"><circle cx="46" cy="46" r="42"></circle><circle id="ncarc" class="ncarc" cx="46" cy="46" r="42" stroke-dasharray="' + r + '" stroke-dashoffset="' + r + '" transform="rotate(-90 46 46)"></circle></svg>') +
-      '</div><div class="nctext"><small>' + esc(P.item && P.item.show ? P.item.show.title : "") + "</small><b>S" + n.season_number + ":F" + n.episode_number + " " + esc(n.title) +
+      '</div><div class="nctext"><small>' + esc(P.item && P.item.show ? P.item.show.title : "") + "</small><b>S" + n.season_number + ":F" + epNum(n) + " " + esc(n.title) +
       "</b><span>" + (n.content_rating ? '<em class="fsk">' + esc(fsk(n.content_rating)) + "</em>" : "") + (n.duration ? Math.round(n.duration / 60) + " Min." : "") + "</span></div></div>";
   }
   // start the next episode: from the card / OK at once, from the countdown or the end of the file automatically
@@ -2470,7 +2481,7 @@
     var n = P.next, show = P.item && P.item.show ? P.item.show.title : "";
     var box = document.createElement("div"); box.id = "pstill"; box.className = "stillask";
     box.innerHTML = '<div class="sabox"><h2>Schaust du noch?</h2><div class="sapic" style="' + bg(n.backdrop_url || n.thumb_url) + '"></div>' +
-      "<p>Als Nächstes: " + (show ? esc(show) + " · " : "") + "S" + n.season_number + ":F" + n.episode_number + " " + esc(n.title || "") + "</p>" +
+      "<p>Als Nächstes: " + (show ? esc(show) + " · " : "") + "S" + n.season_number + ":F" + epNum(n) + " " + esc(n.title || "") + "</p>" +
       '<span class="btn primary f" data-id="c-stillgo" data-c="stillgo">Weiterschauen</span><span class="btn f" data-id="c-stillno" data-c="stillno">Abbrechen</span></div>';
     pl.appendChild(box);
     P.osd = false; setMode(); setFocus(box.querySelector('[data-c="stillgo"]'));

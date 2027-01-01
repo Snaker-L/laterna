@@ -294,3 +294,23 @@ def test_scanner_drops_tba_and_running_number():
     from app.scanner import parse_episode
     assert parse_episode("Show - S07E04 - TBA WEBDL-1080p.mkv") == (7, 4, "Episode 4")
     assert parse_episode("Show - S04E02 - Quiz (#97) WEBDL-1080p.mkv") == (4, 2, "Quiz")
+# ---------------------------------------------------------------- release counts stories like TheTVDB
+
+def test_release_with_double_episodes_trusts_sonarr_titles(monkeypatch):
+    """The release names hold E01E02 themselves; TMDB has the stories in another order, lacks one: title and text of both."""
+    from app import tvdbweb
+    files = ["Ritterin - S01E01-E02 - The Concert + The Game WEBDL-1080p.mkv", "Ritterin - S01E03-E04 - Sleepy Dragons + Hide Well WEBDL-1080p.mkv",
+             "Ritterin - S01E05-E06 - Lost Story + Another Lost One WEBDL-1080p.mkv"]
+    originals = {f.lower(): f"Ritterin.S01E{n:02d}E{n + 1:02d}.GERMAN.DL.1080p.WEB.H264-GRP" for f, n in zip(files, (1, 3, 5))}
+    en = {1: "Sleepy Dragons", 2: "Hide Well", 3: "The Concert", 4: "The Game"}
+    titles = {1: "The Concert", 2: "The Game", 3: "Sleepy Dragons", 4: "Hide Well", 5: "Lost Story", 6: "Another Lost One"}
+    sonarr = {k: {**v, "overview": f"Text {k[1]}"} for k, v in _sonarr(titles).items()}
+    monkeypatch.setattr(tvdbweb, "episode", lambda *a, **k: None)
+    got, plan = _setup_show(monkeypatch, "Ritterin", files, [1360] * 3, {n: f"Folge {n}" for n in en}, en, None, sonarr_eps=sonarr, originals=originals)
+    assert plan["claimed"] == 0
+    assert got == {1: (3, "The Concert / The Game"), 3: (1, "Sleepy Dragons / Hide Well"), 5: ("sonarr:5", "Lost Story / Another Lost One")}
+    assert {ep["episode_number"]: e["overview"] for ep, e, _ in plan["episodes"]} == {1: "Text 1 / Text 2", 3: "Text 3 / Text 4", 5: "Text 5 / Text 6"}
+
+
+def test_join_texts():
+    assert metadata._join_texts(["A", "B"]) == "A / B" and metadata._join_texts(["A", "A", None]) == "A" and metadata._join_texts([None, ""]) is None

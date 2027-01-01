@@ -273,6 +273,8 @@ def _upsert_file_item(library_id: int, item_type: str, parent_id: int | None, ti
         "missing": 0, "updated_at": now,
     }
     if probe:
+        from . import langverify  # noqa: PLC0415
+        langverify.apply_to(probe, st.st_size, int(st.st_mtime))  # wrong language tags found earlier in this very file
         fields.update({
             "duration": probe["duration"], "container": probe["container"], "video_codec": probe["video_codec"],
             "audio_codec": probe["audio_codec"], "width": probe["width"], "height": probe["height"],
@@ -827,6 +829,8 @@ def _after_scan(lib: dict, started: int, count: int, refresh_metadata: bool = Tr
     if lib["type"] in ("movie", "tv", "mixed", "other"):
         from . import langdetect  # language of untagged audio/subtitle tracks, in the background
         langdetect.detect_async()
+        from . import langverify  # tagged audio tracks of new and changed files: is the tag right?
+        langverify.kick()
 
 
 def scan_all(refresh_metadata: bool = True, scheduled: bool = False) -> list[dict]:

@@ -89,13 +89,14 @@ def clean_cache() -> int:
 
 
 def analyze(limit_seconds: int = 3600) -> int:
-    from . import ffmpeg
+    from . import ffmpeg, langverify
     start, n = time.time(), 0
-    for r in db.q("SELECT id, path FROM items WHERE path IS NOT NULL AND type IN ('movie','episode','video','track') AND missing = 0 AND (media_info IS NULL OR media_info = '{}') LIMIT 500"):
+    for r in db.q("SELECT id, path, size, mtime FROM items WHERE path IS NOT NULL AND type IN ('movie','episode','video','track') AND missing = 0 AND (media_info IS NULL OR media_info = '{}') LIMIT 500"):
         if time.time() - start > limit_seconds or _past_window():
             break
         probe = ffmpeg.probe(r["path"])
         if probe:
+            langverify.apply_to(probe, r["size"], r["mtime"])
             db.ex("UPDATE items SET duration = ?, container = ?, video_codec = ?, audio_codec = ?, width = ?, height = ?, bitrate = ?, media_info = ? WHERE id = ?",
                   (probe["duration"], probe["container"], probe["video_codec"], probe["audio_codec"], probe["width"], probe["height"],
                    probe["bitrate"], json.dumps({"streams": probe["streams"], "chapters": probe["chapters"], "tags": probe.get("tags", {})}), r["id"]))

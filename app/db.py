@@ -258,6 +258,29 @@ CREATE TABLE IF NOT EXISTS households (
     name TEXT NOT NULL
 );
 
+-- audio tracks with a language tag that were listened to (app/langverify.py); the file is known by size + mtime, so a
+-- result survives rescans and renames. state: ok | wrong (lang = what is spoken) | unsure | keep (admin: the tag stays)
+CREATE TABLE IF NOT EXISTS lang_verify (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    size INTEGER NOT NULL,
+    mtime INTEGER NOT NULL,
+    idx INTEGER NOT NULL,
+    path TEXT,
+    tag TEXT,
+    lang TEXT,
+    state TEXT NOT NULL,
+    p REAL,
+    n INTEGER,
+    heard TEXT,
+    why TEXT,
+    at INTEGER NOT NULL,
+    UNIQUE(size, mtime, idx)
+);
+CREATE TABLE IF NOT EXISTS lang_queue (   -- "Tonsprache prüfen" of an admin, not done yet
+    item_id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS shares (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,

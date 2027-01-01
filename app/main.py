@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, auth, config, db, ffmpeg, metadata, names, oauth, scanner, serverconf, shares, streaming
+from . import __version__, auth, config, db, ffmpeg, langverify, metadata, names, oauth, scanner, serverconf, shares, streaming
 from .api.routes import router as api_router
 from .api.me import router as me_router
 from .api.dlna import router as dlna_router
@@ -117,6 +117,7 @@ async def lifespan(app: FastAPI):
     shares.mount_all()  # before the first scan, so share-based libraries are reachable
     threading.Thread(target=shares.watch_loop, args=(_stop,), daemon=True, name="laterna-share-watch").start()
     from . import health  # TMDB, Sonarr, Radarr ... with a wrong key or gone: notice for the admins
+    threading.Thread(target=langverify.loop, args=(_stop,), daemon=True, name="laterna-langverify").start()
     threading.Thread(target=health.loop, args=(_stop,), daemon=True, name="laterna-health").start()
     from . import discover  # Seerr: Auto-Approve only for the Hauptadmins
     threading.Thread(target=discover.seerr_loop, args=(_stop,), daemon=True, name="laterna-seerr-perms").start()

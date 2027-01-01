@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Iterator
 
 from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from . import config, db, ffmpeg
 
@@ -566,3 +566,17 @@ def external_subtitle_vtt(path: str) -> bytes:
     if out.returncode != 0:
         raise HTTPException(500, "Untertitel-Konvertierung fehlgeschlagen")
     return _clean_vtt(out.stdout)
+
+
+class CountedFile(FileResponse):
+    """A file sent without a Session (DLNA): counted while it runs, so background work can tell that somebody is watching."""
+    running = 0
+    last = 0.0
+
+    async def __call__(self, scope, receive, send) -> None:
+        CountedFile.running += 1
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            CountedFile.running -= 1
+            CountedFile.last = time.time()

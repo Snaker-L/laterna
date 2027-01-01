@@ -1224,7 +1224,8 @@ def api_item(item_id: int, user: dict = Depends(auth.current_user)):
     mine = db.q1("SELECT stars, review FROM ratings WHERE item_id = ? AND user_id = ?", (item_id, user["id"]))
     item["user_rating"] = {"avg": round(r["avg"], 1) if r["avg"] else None, "count": r["n"], "mine": mine}
     if item["type"] == "show":  # "Aktuell": next episode to watch (first unwatched, or in progress)
-        item["up_next"] = db.q1("""SELECT e.id, e.title, e.season_number, e.episode_number, p.position FROM items e JOIN items s ON s.id = e.parent_id
+        item["up_next"] = db.q1("""SELECT e.id, e.title, e.season_number, e.episode_number, p.position,
+                                   CASE WHEN json_valid(e.extra) THEN json_extract(e.extra, '$.episode_end') END AS episode_end FROM items e JOIN items s ON s.id = e.parent_id
                                    LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
                                    WHERE s.parent_id = ? AND e.missing = 0 AND IFNULL(p.watched, 0) = 0
                                    ORDER BY s.season_number, e.episode_number LIMIT 1""", (user["id"], item_id))
@@ -3887,7 +3888,7 @@ def api_health(response: Response):
 def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
     """Films/shows whose flags come from Laterna's own detection (app/langdetect.py), not from the files - candidates for
     a better release. Grouped by show; a replaced file is probed again and drops out of this list."""
-    from .. import langdetect
+    from .. import langdetect, langverify
     groups: dict = {}
     for r in db.q("""SELECT i.id, i.type, i.title, i.year, i.media_info, sh.id AS show_id, sh.title AS show_title, sh.year AS show_year
                      FROM items i LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode' LEFT JOIN items sh ON sh.id = se.parent_id
@@ -3896,7 +3897,7 @@ def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
             streams = json.loads(r["media_info"]).get("streams") or []
         except (ValueError, TypeError):
             continue
-        hits = [s for s in streams if s.get("lang_check")]
+        hits = [s for s in streams if s.get("lang_check") and not s.get("lang_tag")]  # with lang_tag: list "wrong" below
         if not hits:
             continue
         key = r["show_id"] or r["id"]
@@ -3917,7 +3918,36 @@ def api_admin_langdetect(user: dict = Depends(auth.admin_user)):
                 g["why_" + kind][why] = g["why_" + kind].get(why, 0) + 1
     pending = len(langdetect._jobs()) if not langdetect.state["running"] else None
     return {"available": langdetect.available(), "state": langdetect.state, "pending": pending,
+            "verify": {**langverify.state, "night": [serverconf.get("maint_start"), serverconf.get("maint_end")],
+                       "checked": db.q1("SELECT COUNT(*) AS n FROM lang_verify")["n"]},
+            "wrong": langverify.mislabelled(),
             "groups": sorted(groups.values(), key=lambda g: (-g["files"], g["title"].lower()))}
+
+
+class LangKeepIn(BaseModel):
+    keep: bool
+
+
+@router.post("/admin/langdetect/wrong/{row_id}")
+def api_admin_lang_keep(row_id: int, body: LangKeepIn, user: dict = Depends(auth.admin_user)):
+    """"Angabe der Datei behalten" (never overruled again) / use the heard language after all."""
+    from .. import langverify
+    if not langverify.set_keep(row_id, body.keep):
+        raise HTTPException(404, "Nicht gefunden")
+    return {"ok": True}
+
+
+@router.post("/items/{item_id}/check-audio-language")
+def api_check_audio_language(item_id: int, user: dict = Depends(auth.admin_user)):
+    """Listen to the audio tracks of this film/episode/season/show now and compare with the tags of the files."""
+    from .. import langdetect, langverify
+    item = db.q1(f"SELECT {ITEM_COLS} FROM items WHERE id = ?", (item_id,))
+    if not item or item["type"] not in ("movie", "episode", "video", "season", "show"):
+        raise HTTPException(404, "Nicht gefunden")
+    _check_access(user, item)
+    if not langdetect.available():
+        raise HTTPException(400, "Das Sprachmodell fehlt in diesem Image")
+    return {"files": langverify.request(item), "paused": langverify.watching()}
 
 
 @router.post("/admin/langdetect/run")

@@ -1070,6 +1070,32 @@ def _sonarr_claimed(original: str | None) -> bool:
     return bool(original) and not _release_title(original)
 
 
+def _release_counts_stories(rows: list[dict], original) -> bool:
+    """True when at least half of a season's files are double episodes already in their release names
+    ("Show.S01E01E02.GERMAN…"): the release then counts every story like TheTVDB, and the
+    titles Sonarr wrote into the file names by number are right - while TMDB may have the stories in another order
+    (its E01/E02 are TheTVDB's E05/E06). T.O.T.S. is the opposite: one number per half hour, Sonarr's titles wrong."""
+    from .scanner import parse_episode, parse_episode_end  # noqa: PLC0415
+    n = 0
+    for r in rows:
+        end, orig = _episode_end(r), os.path.basename((original(r) or "").replace("\\", "/")) if _episode_end(r) else ""
+        if not VIDEO_EXT_RE.search(orig):
+            orig += ".mkv"
+        if end and parse_episode_end(orig) == end and parse_episode(orig)[1] == r["episode_number"]:
+            n += 1
+    return bool(n) and n * 2 >= len(rows)
+
+
+def _join_texts(texts: list[str | None]) -> str | None:
+    """Overview of a file that holds several stories: every text once, "A / B" like the titles."""
+    out: list[str] = []
+    for t in texts:
+        t = (t or "").strip()
+        if t and t not in out:
+            out.append(t)
+    return " / ".join(out) or None
+
+
 def _join_names(items: list[tuple[str | None, dict | None]]) -> str:
     """Display name of a file that holds several TMDB episodes: (name, TMDB episode) each, joined as "A / B".
     TMDB sometimes has both stories already in the first episode's name ("Ein anhängliches Kätzchen / Ein Wal hebt ab"
@@ -1251,6 +1277,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
         log.exception("Sonarr-Folgen für %s nicht abrufbar", show.get("title"))
         tvdb = {}
     tvdb_id: int | None = None
+    stories: dict[int, list] = {}  # item id -> the episode of every story in a double file, where found by title
 
     def tvdb_local(season: int, number: int, translate: bool = True) -> dict | None:
         """The episode from TheTVDB's web site in the library's language (no key needed), or None."""
@@ -1279,13 +1306,21 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 originals = {}
         return originals.get(os.path.basename(row.get("path") or "").lower())
 
+    def story_title(num: int, k: int) -> str | None:
+        """Title of one number at TheTVDB: in the library's language, else Sonarr's English one; None if it has neither."""
+        return _no_title_left(tvdb_local(num, k), None, (tvdb.get((num, k)) or {}).get("title")) or None
+
     def from_sonarr(ep: dict, e: dict | None, num: int, sv: dict) -> tuple[dict, str]:
         """TMDB has no such episode (other cut, other order, missing): TheTVDB's data via Sonarr - it belongs to this
         file. Sonarr has the texts only in English: TheTVDB's site has them in the library's language."""
         if not e or e.get("id") != sv["id"]:
             ep["_remap"] = True
         local = tvdb_local(num, ep["episode_number"])
-        title = _no_title_left(local, ep.get("path"), sv.get("title"), number=ep["episode_number"])
+        more = range(ep["episode_number"] + 1, (_episode_end(ep) or 0) + 1)
+        # of a double file the name holds both titles ("A + B"): not the title of its first story
+        title = _no_title_left(local, None if more else ep.get("path"), sv.get("title"), number=ep["episode_number"])
+        if more:
+            title = _join_names([(title, None), *((story_title(num, k), None) for k in more)])
         out["sonarr"] += 1
         out["ok"] += 1
         return {"id": sv["id"], "name": title, "overview": (local or {}).get("overview") or sv.get("overview"),
@@ -1305,6 +1340,9 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
         # a title Sonarr put into the name when renaming (the release had none) is only its guess: no evidence for
         # mapping by title - neither the file name's nor TheTVDB's title of that number (both come from the same guess)
         claimed = {r["id"] for r in rows if (titles[r["id"]] or parts_of[r["id"]]) and _sonarr_claimed(original_of(r))}
+        if claimed and _release_counts_stories(rows, original_of):
+            log.info("%s S%02d: Release zählt jede Geschichte wie TheTVDB - Titel von Sonarr gelten", show.get("title"), num or 0)
+            claimed = set()
         for rid in claimed:
             titles[rid], parts_of[rid] = "", []
         if claimed:
@@ -1350,6 +1388,7 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 end = ends.get(ep["episode_number"])
                 if end:  # "S09E23-E24": title of both parts, "A / B"
                     eps_in = [episodes.get(k + off) for k in range(ep["episode_number"], end + 1)]
+                    stories[ep["id"]] = eps_in
                     name = _join_names([(readable(x), x) for x in eps_in if x]) or name
             t = titles.get(ep["id"])
             parts = parts_of.get(ep["id"]) or []
@@ -1357,6 +1396,14 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
                 # double-episode file "A + B" (Baby Shark, Dino-Zug): every story found by its own title, named "A / B",
                 # picture and text of the first story
                 found = [get_index().find(k, num, ep["episode_number"] + i) for i, k in enumerate(parts)]
+                if len(parts) == (_episode_end(ep) or 0) - ep["episode_number"] + 1:
+                    # a story TMDB has under another title or not at all: TheTVDB's data of its number
+                    for i, f in enumerate(found):
+                        k, v = ep["episode_number"] + i, tvdb.get((num, ep["episode_number"] + i))
+                        if not f and v and story_title(num, k):
+                            found[i] = ({**v, "name": story_title(num, k), "vote_average": None}, story_title(num, k))
+                            out["sonarr"] += 1
+                stories[ep["id"]] = [f[0] if f else None for f in found]
                 if found[0]:
                     e0 = found[0][0]
                     names = [readable(f[0], f[1]) if f else None for f in found]
@@ -1417,20 +1464,34 @@ def _episode_plan(client: httpx.Client, show: dict, d: dict, lib_seasons: list, 
     # TMDB lacks the German text of many old episodes (ThunderCats S02E11-S04: only titles): TheTVDB's in the library's
     # language from its web site, else TMDB's English text, else TheTVDB's via Sonarr (TheTVDB's are keyed by the file's
     # own numbers, so they always belong to this file) - better than none
-    for i, (ep, e, name, sv) in enumerate(out["episodes"]):
-        if e.get("overview"):
-            continue
+    def text_of(e: dict | None, num: int, k: int, sv: dict | None) -> tuple[str | None, str | None]:
+        """Overview of one story and where it came from (None = the episode's own)."""
+        if (e or {}).get("overview"):
+            return e["overview"], None
         if sv:  # Sonarr knows the episode: TheTVDB has it under the file's numbers
-            ov = (tvdb_local(ep["season_number"], ep["episode_number"], translate=False) or {}).get("overview")
+            ov = (tvdb_local(num, k, translate=False) or {}).get("overview")
             if ov:
-                out["episodes"][i] = (ep, {**e, "overview": ov}, name, sv)
-                out["tvdb_text"] += 1
-                continue
-        ov = None if str(e.get("id", "")).startswith("sonarr:") else get_index().en_overview.get(e.get("id"))
+                return ov, "tvdb_text"
+        ov = None if not e or str(e.get("id", "")).startswith("sonarr:") else get_index().en_overview.get(e.get("id"))
         ov = ov or (sv or {}).get("overview")
-        if ov:
+        return (ov, "en_text") if ov else (None, None)
+    for i, (ep, e, name, sv) in enumerate(out["episodes"]):
+        num, first = ep["season_number"], ep["episode_number"]
+        ov, src = text_of(e, num, first, sv)
+        end = _episode_end(ep)
+        if end and end > first:  # two stories in one file: the text of both
+            eps_in = stories.get(ep["id"]) or []
+            texts = [ov]
+            for j, k in enumerate(range(first + 1, end + 1), 1):
+                other = eps_in[j] if j < len(eps_in) else None
+                if other and other.get("id") == e.get("id"):
+                    continue  # one TMDB episode for both
+                texts.append(text_of(other, num, k, tvdb.get((num, k)))[0])
+            ov = _join_texts(texts)
+        if ov and ov != e.get("overview"):
             out["episodes"][i] = (ep, {**e, "overview": ov}, name, sv)
-            out["en_text"] += 1
+        if src:
+            out[src] += 1
     out["episodes"] = _split_shared_parts(out["episodes"])
     return out
 

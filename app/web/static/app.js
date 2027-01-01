@@ -141,6 +141,12 @@ function audioLine(streams) {
     return '<span class="audiofmt"><b>' + esc(g.f) + "</b>" + (fl ? '<span class="fl">' + fl + "</span>" : "") + "</span>";
   }).join("") + "</span>";
 }
+// file info: tracks whose language tag in the file is wrong (Laterna listened to them)
+function wrongTagLine(streams) {
+  const name = c => LANG_NAMES[lang2(c)] || String(c || "").toUpperCase();
+  const l = (streams || []).filter(s => s.type === "audio").map((s, i) => s.lang_tag ? `Tonspur ${i + 1}: ${name(s.language)}${langTagNote(s, name)}` : "").filter(Boolean);
+  return l.length ? `<div class="hint">${l.map(esc).join("<br>")}</div>` : "";
+}
 // shows/seasons: formats over all episodes, counted in episodes ("Dolby Digital 5.1 · 236 Folgen")
 // shows/seasons: resolutions over all episodes, most common first ("4K / 1080p (hevc)")
 // resolution class by width first: widescreen films are stored without black bars (3840x1600 is 4K, 1920x800 is 1080p)
@@ -226,7 +232,7 @@ function card(item, opts = {}) {
   const p = item.progress;
   const pct = p && !p.watched && item.duration ? Math.min(100, p.position / item.duration * 100) : 0;
   const sub = item.type === "episode"
-    ? `${item.show ? esc(item.show.title) + " · " : ""}S${item.season_number} E${item.episode_number}`
+    ? `${item.show ? esc(item.show.title) + " · " : ""}S${item.season_number} E${epNum(item)}`
     : item.type === "album" ? [item.artist ? esc(item.artist.title) : null, item.year].filter(Boolean).join(" · ")
     : item.type === "artist" ? "Künstler" : item.type === "folder" ? "Ordner" : item.type === "track" ? "Titel" : item.type === "photo" ? ""
     : item.csub_override ? esc(item.csub_override)
@@ -870,10 +876,6 @@ function replacementNote(e) {
   return r ? `<p class="repnote">${r[1]}</p>` : "";
 }
 
-function episodeNumberLabel(episode) {
-  const end = Number(episode.episode_end);
-  return end > episode.episode_number ? `${episode.episode_number}–${end}` : episode.episode_number;
-}
 
 // round tick on the right of every episode: mark it as watched / not watched without leaving the list (user wish 2026-11-20)
 function epWatchBtn(id, on) {
@@ -932,7 +934,7 @@ function episodeList(eps) {
     const p = e.progress; const pct = p && !p.watched && e.duration ? Math.min(100, p.position / e.duration * 100) : 0;
     return `<a class="ep" href="/play/${e.id}${p && !p.watched && p.position > 30 ? "?t=" + Math.floor(p.position) : ""}">
       <div class="thumb">${artwork(e, true)}${LATERNA.user && LATERNA.user.is_admin ? `<span class="epbadimg" role="button" tabindex="0" data-id="${e.id}" title="Bild dieser Folge ändern oder sperren">🖼 Bild</span>` : ""}${flagsHtml(e.audio_langs)}${p && p.watched ? "<div class='watched'>✓</div>" : ""}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="body"><div><span class="num">${episodeNumberLabel(e)}</span>${esc(e.title)}${replacementBadge(e)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div>
+      <div class="body"><div><span class="num">${epNum(e)}</span>${esc(e.title)}${replacementBadge(e)} <span class="muted">${fmtDur(e.duration)}</span></div><p>${esc(e.overview || "")}</p></div>
       ${LATERNA.user ? epWatchBtn(e.id, !!(p && p.watched)) : ""}</a>`;
   }).join("")}</div>`;
 }
@@ -2254,7 +2256,7 @@ function initLiveSearch() {
     if (note) { note.hidden = !q; note.textContent = shown ? `${shown} Treffer auf dieser Seite für „${q}“` : `Auf dieser Seite nichts zu „${q}“. Treffer aus allen Mediatheken stehen oben in der Liste.`; }
     return cards.length;
   };
-  const sub = i => i.type === "episode" ? `${i.show ? i.show.title + " · " : ""}S${i.season_number} E${i.episode_number}`
+  const sub = i => i.type === "episode" ? `${i.show ? i.show.title + " · " : ""}S${i.season_number} E${epNum(i)}`
     : [{movie: "Film", show: "Serie", artist: "Künstler", album: "Album", track: "Titel", video: "Video"}[i.type], i.year].filter(Boolean).join(" · ");
   const linkOf = i => i.type === "track" ? `/item/${i.parent_id}` : ["episode", "video"].includes(i.type) ? `/play/${i.id}` : `/item/${i.id}`;
   const render = (items, q) => {
@@ -2443,10 +2445,10 @@ async function detailPage(app, it) {
       ${crumbs.length ? `<div class="dcrumbs">${crumbs.join(" › ")}</div>` : ""}
       <div class="dtop">
         <div class="dposter"><div class="dposterimg">${artwork(it, it.type === "episode")}${it.unwatched_count ? `<i class="ubadge">${it.unwatched_count}</i>` : ""}${watched ? `<i class="wbadge">✓</i>` : ""}</div>
-          ${it.up_next ? `<a class="upnext" href="${playTarget}">Aktuell — S${it.up_next.season_number} · F${it.up_next.episode_number}</a>` : ""}</div>
+          ${it.up_next ? `<a class="upnext" href="${playTarget}">Aktuell — S${it.up_next.season_number} · F${epNum(it.up_next)}</a>` : ""}</div>
         <div class="dmeta">
           ${it.title_logo_url ? `<img class="dlogo" src="${it.title_logo_url}" alt="${esc(it.type === "episode" && it.show ? it.show.title : it.title)}" onerror="this.remove()">` : ""}
-          <h1 class="${it.title_logo_url ? "haslogo" : ""}">${it.type === "episode" ? `<span class="muted">S${it.season_number} · F${it.episode_number}</span> ` : ""}${esc(it.title)}${replacementBadge(it)}</h1>${replacementNote(it)}
+          <h1 class="${it.title_logo_url ? "haslogo" : ""}">${it.type === "episode" ? `<span class="muted">S${it.season_number} · F${epNum(it)}</span> ` : ""}${esc(it.title)}${replacementBadge(it)}</h1>${replacementNote(it)}
           ${ex.tagline ? `<p class="tagline">${esc(ex.tagline)}</p>` : ""}
           <div class="dfacts">${fskOf(it) ? `<span class="crbadge" title="${it.rating_range ? "Freigaben der Staffeln" : "Altersfreigabe"}">${esc(fskLabel(fskOf(it)))}</span>` : ""}${[it.year, runtime, genres.slice(0, 3).join(", ") + (genres.length > 3 ? ", und mehr" : ""),
             it.type === "show" && it.season_count ? `${it.season_count} Staffel${it.season_count === 1 ? "" : "n"}` : null].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join("")}</div>
@@ -2470,7 +2472,7 @@ async function detailPage(app, it) {
             ${!playable && it.episode_video && it.episode_video.length ? `<div><span class="muted">Video</span> ${episodeVideo(it.episode_video)}</div>` : ""}
             ${playable && it.width ? `<div><span class="muted">Video</span> <span title="${esc(it.video_codec || "")}">${resLabel(it.width, it.height)}</span></div>` : ""}
             ${it.audio_langs ? `<div class="dlangs"><span class="muted">Sprachen</span> ${langsBlock(it.audio_langs)}</div>` : ""}
-            ${playable && (it.streams || []).some(s => s.type === "audio") ? `<div class="dlangs"><span class="muted">Audio</span> ${audioLine(it.streams)}</div>` : ""}
+            ${playable && (it.streams || []).some(s => s.type === "audio") ? `<div class="dlangs"><span class="muted">Audio</span> ${audioLine(it.streams)}</div>${wrongTagLine(it.streams)}` : ""}
             ${!playable && it.episode_audio && it.episode_audio.length ? `<div class="dlangs"><span class="muted">Audio</span> ${audioLineEpisodes(it.episode_audio)}</div>` : ""}
             ${!playable && it.episode_subs && it.episode_subs.length ? `<div class="dlangs"><span class="muted">Untertitel</span> ${subsLine(it.episode_subs.map(l => ({type: "subtitle", language: l})))}</div>` : ""}
             ${playable && (it.streams || []).some(s => s.type === "subtitle") ? `<div class="dlangs"><span class="muted">Untertitel</span> ${subsLine(it.streams)}</div>` : ""}
@@ -2674,6 +2676,7 @@ function moreMenu(anchor, it, pos) {
     admin && ["episode", "video"].includes(it.type) ? ["epimage", "Bild ändern…"] : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["optimize", "Optimieren…"] : null,
     admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["offprep", "Offline bereitstellen…"] : null,
+    admin && ["movie", "episode", "video", "show", "season"].includes(it.type) ? ["audiolang", "Tonsprache prüfen"] : null,
     admin && playable ? ["delete", "Datei löschen…"] : null,
   ].filter(Boolean);
   const m = document.createElement("div"); m.id = "moremenu"; m.className = "usermenu small";
@@ -2693,6 +2696,12 @@ function moreMenu(anchor, it, pos) {
     if (k === "report") reportDialog(it);
     if (k === "optimize") optimizeDialog(it);
     if (k === "offprep") offlineDialog(it, true);
+    if (k === "audiolang") {
+      try {
+        const r = await api(`/items/${it.id}/check-audio-language`, {method: "POST"});
+        toast(!r.files ? "Keine Dateien zum Prüfen" : `${r.files === 1 ? "Datei wird" : r.files + " Dateien werden"} geprüft${r.paused ? ", sobald niemand mehr schaut" : ""}. Ergebnis: Einstellungen › Erkannte Sprachen`);
+      } catch (err) { await uiAlert(err.message); }
+    }
     if (k === "delete") {
       if (!await uiConfirm(`Datei wirklich vom Datenträger löschen?\n${it.filename || it.title}\nDas lässt sich nicht rückgängig machen.`)) return;
       try { await api(`/items/${it.id}/delete-file`, {method: "POST", body: {confirm: true}}); location.href = it.library ? `/library/${it.library.id}` : "/"; } catch (err) { await uiAlert(err.message); }
@@ -2724,7 +2733,7 @@ async function artworkDialog(it) {
     if (!sid) { g.innerHTML = `<p class="muted">Keine Folgen.</p>`; return; }
     g.innerHTML = `<p class="muted">Lade Folgen…</p>`;
     const eps = await api(`/items?parent_id=${sid}&sort=episode`);
-    g.innerHTML = eps.map(e => `<button class="artpick" data-ep="${e.id}" title="Bild dieser Folge ändern"><img src="${e.backdrop_url || `/api/items/${e.id}/image/thumb`}" alt="" loading="lazy"><i>${e.episode_number || ""} ${esc(e.title)}</i></button>`).join("") || `<p class="muted">Keine Folgen.</p>`;
+    g.innerHTML = eps.map(e => `<button class="artpick" data-ep="${e.id}" title="Bild dieser Folge ändern"><img src="${e.backdrop_url || `/api/items/${e.id}/image/thumb`}" alt="" loading="lazy"><i>${epNum(e) || ""} ${esc(e.title)}</i></button>`).join("") || `<p class="muted">Keine Folgen.</p>`;
   };
   // tab "Staffeln" (show): every season with its poster (or the frame grab shown instead), a click opens the picture
   // dialog of that season - the show page has no own season page any more, so this is the way to a season's pictures
@@ -2944,7 +2953,7 @@ async function offlineDialog(it, prepare = false) {
     const box = $("#oeps", m); box.innerHTML = `<p class="hint">Folgen werden geladen …</p>`;
     let eps = [];
     try { eps = await api(`/items?parent_id=${sid}&sort=episode`); eps = Array.isArray(eps) ? eps : (eps.items || []); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
-    box.innerHTML = eps.filter(e => e.type === "episode").map(e => `<label class="frow-check"><input type="checkbox" data-ep="${e.id}" ${picked.has(e.id) ? "checked" : ""}> <b>${e.episode_number != null ? "F" + e.episode_number : ""}</b> ${esc(e.title)}</label>`).join("") || `<p class="hint">Keine Folgen.</p>`;
+    box.innerHTML = eps.filter(e => e.type === "episode").map(e => `<label class="frow-check"><input type="checkbox" data-ep="${e.id}" ${picked.has(e.id) ? "checked" : ""}> <b>${e.episode_number != null ? "F" + epNum(e) : ""}</b> ${esc(e.title)}</label>`).join("") || `<p class="hint">Keine Folgen.</p>`;
     box.querySelectorAll("[data-ep]").forEach(c => c.onchange = () => { c.checked ? picked.add(+c.dataset.ep) : picked.delete(+c.dataset.ep); count(); });
   };
   const ow = $("#ow", m);

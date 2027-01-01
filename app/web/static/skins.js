@@ -2,6 +2,10 @@
    built after the arrangement of the big streaming services (Netflix, Disney+, Prime Video, Joyn) - with Laterna's own
    content and without their logos. Loaded before app.js; the functions use app.js helpers (api, esc, artwork, …) only
    when they run. app.js asks SKIN.page(name) for a replacement page and calls SKIN.init() before the page renders. */
+// "53–54" for a file holding two episodes, else the plain number - used by every page and the player
+window.epNum = e => Number(e.episode_end) > e.episode_number ? `${e.episode_number}–${Number(e.episode_end)}` : e.episode_number;
+// audio track whose tag in the file is wrong (app/langverify.py): "(in der Datei als Deutsch beschriftet)"
+window.langTagNote = (s, name) => s.lang_tag ? ` (in der Datei als ${name(s.lang_tag)} beschriftet)` : "";
 (function () {
   "use strict";
   const KIND = document.body.dataset.skin || "laterna";
@@ -146,7 +150,7 @@
     const img = wide ? imgWide(it) : imgTall(it);
     const p = pct(it);
     const title = it.type === "episode" ? `${it.show ? it.show.title : ""}` : it.title;
-    const sub = it.type === "episode" ? `S${it.season_number}:F${it.episode_number} ${it.title || ""}` : [it.year, it.type === "show" ? "Serie" : it.type === "movie" ? "Film" : ""].filter(Boolean).join(" · ");
+    const sub = it.type === "episode" ? `S${it.season_number}:F${epNum(it)} ${it.title || ""}` : [it.year, it.type === "show" ? "Serie" : it.type === "movie" ? "Film" : ""].filter(Boolean).join(" · ");
     const caption = KIND === "joyn" || opts.caption ? `<div class="sktcap"><b>${h(title)}</b><small>${h(sub)}</small></div>` : "";
     const isNew = fresh(it) && it.type !== "episode" && !opts.play;
     return `<a class="sktile ${wide ? "wide" : "tall"} ${isNew ? "isnew" : ""} ${p ? "hasbar" : ""}" href="${opts.play ? playLink(it) : link(it)}" data-id="${it.id}">

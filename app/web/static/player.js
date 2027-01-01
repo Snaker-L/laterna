@@ -134,7 +134,7 @@
     [info, item] = await Promise.all([api(`/items/${itemId}/playback-info`), api(`/items/${itemId}`)]);
     duration = info.duration || 0;
     updDur(cur());
-    $("#ptitle").textContent = item.type === "episode" ? `${item.show ? item.show.title + " · " : ""}S${item.season_number} E${item.episode_number} · ${item.title}` : item.title;
+    $("#ptitle").textContent = item.type === "episode" ? `${item.show ? item.show.title + " · " : ""}S${item.season_number} E${epNum(item)} · ${item.title}` : item.title;
     $("#back").href = item.type === "episode" && item.parent ? `/item/${item.parent.id}` : `/item/${itemId}`;
     if (embedded) window.parent.postMessage({laterna: "back", href: toOrigin() ? null : new URL($("#back").href).pathname}, location.origin);  // for the browser/phone back key
     document.title = item.title + " – Laterna";
@@ -145,7 +145,7 @@
     if (info.can_direct_play) qopts.push({value: "original", label: "Original (Direct)"});
     if (!qopts.some(o => o.value === quality)) quality = "auto";
     fillSelect($("#selquality"), qopts, quality);
-    const audioLabel = (a, i) => { const n = langName(a.language) || a.title || ("Tonspur " + (i + 1)); const ch = a.channels > 2 ? ` ${a.channels - 1}.1` : a.channels === 1 ? " Mono" : ""; return `${n} · ${codecName(a.codec)}${ch}`; };
+    const audioLabel = (a, i) => { const n = langName(a.language) || a.title || ("Tonspur " + (i + 1)); const ch = a.channels > 2 ? ` ${a.channels - 1}.1` : a.channels === 1 ? " Mono" : ""; return `${n}${langTagNote(a, langName)} · ${codecName(a.codec)}${ch}`; };
     fillSelect($("#selaudio"), info.audio.map((a, i) => ({value: a.index, label: audioLabel(a, i)})), defaultAudio());
     audio = info.audio.length ? +$("#selaudio").value : null;
     const subs = [{value: "", label: "Keine Untertitel"},
@@ -316,7 +316,7 @@
     // above the card (user request 2026-11-17): how many episodes of this season are still to come
     nextCard.innerHTML = `${n.season_left && n.season_left <= 2 ? `<div class="ncleft">${n.season_left === 1 ? "Letzte Folge" : `Noch ${n.season_left} Folgen`}</div>` : ""}<div class="nchead"><span class="nclabel">Als Nächstes in <b id="nccount"></b></span><button type="button" class="ncclose">✕ Schließen</button></div>
       <div class="ncbox"><div class="ncthumb" style="${pic ? `background-image:url('${pic}')` : ""}"><i>⏭</i><svg class="ncring" viewBox="0 0 84 84"><circle cx="42" cy="42" r="38"/><circle class="ncarc" cx="42" cy="42" r="38" stroke-dasharray="${RING.toFixed(1)}" stroke-dashoffset="${RING.toFixed(1)}" transform="rotate(-90 42 42)"/></svg></div>
-      <div class="nctext"><small>${esc(item.show ? item.show.title : "")}</small><b>S${n.season_number}:F${n.episode_number} ${esc(n.title)}</b><span>${n.content_rating ? `<em class="fsk">${esc(String(n.content_rating).replace(/^(\d+)(?: \((?:DE|AT)\))?$/, "FSK $1"))}</em>` : ""}${n.duration ? Math.round(n.duration / 60) + " Min." : ""}</span></div></div>`;
+      <div class="nctext"><small>${esc(item.show ? item.show.title : "")}</small><b>S${n.season_number}:F${epNum(n)} ${esc(n.title)}</b><span>${n.content_rating ? `<em class="fsk">${esc(String(n.content_rating).replace(/^(\d+)(?: \((?:DE|AT)\))?$/, "FSK $1"))}</em>` : ""}${n.duration ? Math.round(n.duration / 60) + " Min." : ""}</span></div></div>`;
     nextCard.querySelector(".ncclose").onclick = e => { e.stopPropagation(); cardClosed = true; nextCard.hidden = true; };
   }
   async function goNext() {

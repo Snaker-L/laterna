@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
-from .. import __version__, db, dlna, serverconf
+from .. import __version__, db, dlna, serverconf, streaming
 
 router = APIRouter(prefix="/dlna", include_in_schema=False)
 XML = "text/xml; charset=\"utf-8\""
@@ -226,7 +226,8 @@ def media(name: str, request: Request):
             db.ex("INSERT INTO plays(user_id, item_id, method, started_at) VALUES(NULL, ?, 'dlna', ?)", (it["id"], db.now()))
             from .. import events
             events.record("play", f"DLNA-Gerät {key[0]} spielt {it['title']}")
-    return FileResponse(it["path"], media_type=dlna.mime_of(it["path"]), headers=headers)
+    kind = streaming.CountedFile if request.method == "GET" and it["type"] in ("movie", "episode", "video") else FileResponse
+    return kind(it["path"], media_type=dlna.mime_of(it["path"]), headers=headers)
 
 
 @router.get("/thumb/{name}")

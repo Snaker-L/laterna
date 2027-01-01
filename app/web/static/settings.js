@@ -774,7 +774,17 @@
     const chips = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(c, n)).join("");
     const st = d.state || {};
     const files = d.groups.reduce((n, g) => n + g.files, 0);
-    el.innerHTML = `<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Ist das Ergebnis unklar, prüft Laterna weiter: 15 Ausschnitte, dann ein größeres Modell bzw. der ganze Untertitel. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
+    const v = d.verify || {}, wrong = d.wrong || [], lname = c => LANG_NAMES[lang2(c)] || String(c || "").toUpperCase();
+    const wrongHtml = `<h3>Falsch beschriftet</h3>
+      <p class="hint">Laterna hört auch Tonspuren <b>mit</b> Sprachangabe ab und vergleicht. Nur wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites Modell das bestätigt, gilt die gehörte Sprache – für Flaggen, Spurnamen und automatische Sprachwahl. Im Zweifel bleibt die Angabe der Datei. Die Datei selbst bleibt unverändert.
+        Neue Dateien prüft Laterna nach dem Scan, die vorhandene Sammlung nach und nach zwischen ${(v.night || [])[0]} und ${(v.night || [])[1]} Uhr (Wartungsfenster), nie während jemand schaut.</p>
+      <p>${v.running ? `⏳ Wird geprüft: ${esc(v.title || "")}. ` : v.paused ? "⏸ Pause, weil gerade jemand schaut oder eine andere Erkennung läuft. " : ""}${v.checked || 0} Tonspuren geprüft${v.pending ? `, ${v.pending} offen` : v.pending === 0 ? ", keine offen" : ""}.</p>
+      ${wrong.length ? `<div class="tblwrap"><table class="ldtbl"><tr><th>Titel</th><th>Tonspur</th><th>Angabe in der Datei</th><th>Erkannt</th><th>Sicherheit</th><th></th></tr>
+        ${wrong.map(r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> S${r.season_number} E${epNum(r)} · ` : ""}${esc(r.title)}</a></td><td>${r.idx}</td><td>${chip(r.tag, 1)}</td><td>${chip(r.lang, 1)}</td>
+          <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button>`}</td></tr>`).join("")}</table></div>`
+        : `<p class="muted">Bisher keine falsch beschrifteten Tonspuren gefunden.</p>`}
+      <h3>Ohne Sprachangabe</h3>`;
+    el.innerHTML = `${wrongHtml}<p class="hint">Diese Titel haben in der Datei <b>keine Sprachangabe</b>. Laterna hat die Sprache selbst erkannt: beim Ton durch Anhören von fünf Ausschnitten (Whisper), bei Text-Untertiteln am Text. Ist das Ergebnis unklar, prüft Laterna weiter: 15 Ausschnitte, dann ein größeres Modell bzw. der ganze Untertitel. Die Dateien selbst bleiben unverändert, Sonarr und Radarr sehen weiterhin „unbekannt“.
       Geprüft werden nur Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache. Wird eine Datei durch eine neue Version ersetzt, gelten deren Angaben und der Titel verschwindet hier.</p>
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image - nur Untertitel werden erkannt.</p>` : ""}
       <p>${st.running ? `⏳ Erkennung läuft: ${st.done} von ${st.total} Spuren, ${st.found} erkannt.` : d.pending ? `${d.pending} Spuren warten auf die Erkennung (läuft nach jedem Scan).` : "Alle Spuren ohne Sprachangabe sind geprüft."}
@@ -784,9 +794,14 @@
           <td>${g.files}</td><td>${chips(g.audio)}${g.unclear_audio ? `<span class="hint ldwhy" title="${esc(whyT(g.why_audio))}"> ${g.unclear_audio}× unklar</span>` : ""}</td>
           <td>${chips(g.subs)}${g.unclear_subs ? `<span class="hint ldwhy" title="${esc(whyT(g.why_subs))}"> ${g.unclear_subs}× unklar</span>` : ""}</td>
           <td>${g.min_p != null ? `ab ${Math.round(g.min_p * 100)} %` : "–"}</td><td class="hint">${g.checked ? new Date(g.checked * 1000).toLocaleDateString("de-AT") : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted">Noch keine erkannten Sprachen.</p>`}`;
+    el.querySelectorAll("[data-lk]").forEach(x => x.onclick = async () => {
+      x.disabled = true;
+      try { await api(`/admin/langdetect/wrong/${x.dataset.lk}`, {method: "POST", body: {keep: x.dataset.v === "1"}}); } catch (e) { await uiAlert(e.message); }
+      SECTIONS.spracherkannt(el);
+    });
     const b = el.querySelector("#ldrun");
     if (b) b.onclick = async () => { b.disabled = true; await api("/admin/langdetect/run", {method: "POST"}); setTimeout(() => SECTIONS.spracherkannt(el), 1500); };
-    if (st.running) setTimeout(() => { if (el.isConnected) SECTIONS.spracherkannt(el); }, 10000);
+    if (st.running || v.running || v.waiting) setTimeout(() => { if (el.isConnected) SECTIONS.spracherkannt(el); }, 10000);
   };
 
   // Bildschirmschoner (user wish 2026-11-21): lanterns after X minutes without input, on every device of the household
