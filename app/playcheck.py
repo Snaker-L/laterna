@@ -2,8 +2,8 @@
 
 Schnell (sofort, aus den Daten des Scanners): Disc-Abbilder (ISO/IMG), Dateien, die ffprobe nicht lesen konnte, ohne
 Bild- oder Tonspur, leer oder ohne Laufzeit.
-Gründlich (im Hintergrund, eine Datei nach der anderen): ffmpeg dekodiert Anfang und Ende jeder Datei - so fallen
-abgebrochene Downloads und beschädigte Dateien auf, deren Kopf noch in Ordnung ist. Ergebnisse in der Tabelle
+Gründlich (im Hintergrund, eine Datei nach der anderen): ffmpeg dekodiert Anfang und Ende jeder Datei und misst, wo Bild und
+Ton wirklich enden - so fallen abgebrochene Downloads und beschädigte Dateien auf, deren Kopf noch in Ordnung ist. Ergebnisse in der Tabelle
 playcheck; eine Datei wird erst wieder geprüft, wenn sie sich geändert hat (Größe/Änderungszeit)."""
 import json
 import logging
@@ -26,6 +26,7 @@ REASONS = {
     "empty": ("Leer oder winzig", "Die Datei ist (fast) leer – vermutlich ein abgebrochener Download."),
     "noduration": ("Keine Laufzeit", "Die Laufzeit ist unbekannt oder unter 30 Sekunden – oft ein abgebrochener Download."),
     "damaged": ("Beschädigt", "Beim Anspielen meldet ffmpeg Fehler – die Datei bricht beim Abspielen ab oder zeigt Bildfehler."),
+    "tail": ("Ende ohne Bild", "Nur ganz am Schluss fehlt das Bild, der Ton läuft weiter – meist im Abspann."),
     "unchecked": ("Nicht prüfbar", "Die Prüfung selbst ist gescheitert (Server ausgelastet, NAS zu langsam) – das sagt nichts über die Datei."),
 }
 # Was der Admin tun kann, je Problem (in der Tabelle sichtbar, nicht nur als Tooltip)
@@ -37,6 +38,7 @@ TODO = {
     "empty": "Abgebrochener Download – über Radarr/Sonarr neu laden.",
     "noduration": "Erst kurz abspielen. Bricht sie ab, über Radarr/Sonarr neu laden.",
     "damaged": "Mit dem Knopf an der gemeldeten Stelle abspielen. Laufen Bild und Ton dort sauber, „✓ In Ordnung“ drücken – sonst über Radarr/Sonarr neu laden.",
+    "tail": "Meist harmlos. Das Ende kurz ansehen: Fehlt nichts Wichtiges, „✓ In Ordnung“ drücken – sonst über Radarr/Sonarr neu laden.",
     "unchecked": "„Erneut prüfen“ – meist war der Server gerade ausgelastet oder das NAS langsam. Die nächste gründliche Prüfung versucht es auch von selbst wieder.",
 }
 # Meldungen, die keinen Defekt bedeuten: der Null-Ausgang der Prüfung beschwert sich über Zeitstempel, die ein Player
@@ -48,6 +50,7 @@ _HARMLESS = re.compile(r"^\[null @|non monoton|Timestamps are unset|Past duratio
 # Die Prüfung selbst ist gescheitert (Zeitüberschreitung, ffmpeg von außen beendet, Datei weg) - kein Befund über die Datei
 _UNCHECKED = re.compile(r"^(\[skip\] |Zeitüberschreitung|ffmpeg rc=-\d|ffmpeg nicht startbar|Datei nicht gefunden)")
 _NOMEM = re.compile(r"Cannot allocate memory|Out of memory|ENOMEM", re.I)
+RETRY_MISSING = (2, 5)   # Sekunden Wartezeit, bevor eine Datei als nicht gefunden gilt
 MEM_LIMIT = 3 * 2 ** 30  # Obergrenze je Prüf-ffmpeg: lieber „nicht prüfbar“ als den ganzen Server in den Speichermangel treiben
 
 
@@ -84,6 +87,8 @@ _EXPLAIN_SKIP = [
 
 def explain(kind: str | None, msg: str) -> str:
     """Verständlicher Satz für den Admin; die Originalmeldung bleibt als „technische Meldung“ daneben."""
+    if kind == "tail" or (msg or "").startswith(("Das Bild endet bei", "Bild und Ton enden bei")):
+        return msg  # selbst gemessen und schon verständlich
     for pat, text in (_EXPLAIN_SKIP if kind == "unchecked" else _EXPLAIN):
         if re.search(pat, msg or "", re.I):
             return text
@@ -97,9 +102,9 @@ def classify(problem: str | None) -> tuple[str | None, int | None, str]:
         return None, None, ""
     if _UNCHECKED.match(problem):
         return "unchecked", None, problem.removeprefix("[skip] ")
-    m = re.match(r"^\[at=(\d+)\] (.*)$", problem, re.S)
+    m = re.match(r"^\[(err |bad |tail )?at=(\d+)\] (.*)$", problem, re.S)  # ohne Art: von der alten Prüfung (bis 1.4.48)
     if m:
-        return ("damaged", int(m.group(1)), m.group(2)) if not harmless(m.group(2)) else (None, None, "")
+        return ("tail" if m.group(1) == "tail " else "damaged", int(m.group(2)), m.group(3)) if not harmless(m.group(3)) else (None, None, "")
     return "damaged", None, problem
 _state = {"running": False, "total": 0, "done": 0, "skipped": 0, "current": "", "started_at": 0, "finished_at": 0, "stop": False}
 _lock = threading.Lock()
@@ -141,34 +146,134 @@ def _videos():
                    WHERE i.type IN ('movie','episode','video') AND i.missing = 0 AND i.path IS NOT NULL""")
 
 
-def deep_check(path: str, duration: float | None) -> str | None:
-    """Anfang und Ende dekodieren (je ~15 s). Gibt die erste Fehlermeldung zurück, None = in Ordnung."""
-    if not os.path.exists(path):
-        return "[skip] Datei nicht gefunden"
-    parts = [[]]  # Anfang
-    if duration and duration > 60:
-        parts.append(["-ss", str(max(0, int(duration) - 20))])  # Ende: hier fallen abgebrochene Downloads auf
-    for seek in parts:
-        # Speicher: ffmpeg hält entpackte Bilder fest, bis der Ton aufholt (Ton beginnt später / Zeitstempel springen) - bei 4K
-        # ~12 MB je Bild, gemessen 4,4 GB für 15 s. Auf 320 px verkleinert bleiben ~150 MB; Fehler beim Entpacken fallen
-        # trotzdem auf, weil vor dem Verkleinern jedes Bild ganz dekodiert wird.
-        # -v repeat: gleiche Meldungen nicht zu "Last message repeated N times" zusammenfassen - jede Zeile wird einzeln bewertet
-        cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-v", "repeat+error", "-threads", "2", *seek, "-i", path, "-t", "15",
-               "-map", "0:v:0?", "-map", "0:a:0?", "-vf", "scale=320:-2", "-f", "null", "-"]
+MISSING = 10      # so viele Sekunden am Ende dürfen fehlen, bevor es gemeldet wird
+LONG_GAP = 60     # so lange ohne Bild ist ein Defekt, darunter nur ein Hinweis ("tail")
+SETTLE = 10       # nach dem Springen: Meldungen der ersten Sekunden sind fehlende Bezugsbilder, kein Defekt
+
+
+def clock(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def _span(s: float) -> str:
+    s = int(round(s))
+    return f"{s} Sekunden" if s < 90 else f"{s // 60}:{s % 60:02d} Minuten"
+
+
+def _last_packets(path: str, duration: float) -> dict[str, float]:
+    """Wo Bild und Ton wirklich enden: Zeit des letzten Pakets je Art. Gelesen wird vom letzten Schlüsselbild vor dem Ende an,
+    endet das Bild früher, also schon von dort."""
+    cmd = [config.FFPROBE_PATH, "-v", "error", "-read_intervals", f"{max(0, int(duration) - 30)}%",
+           "-show_entries", "packet=codec_type,pts_time", "-of", "csv=p=0", path]
+    # viel Zeit: fehlt das Inhaltsverzeichnis (abgebrochener Download), liest ffprobe die Datei am Stück
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+    last: dict[str, float] = {}
+    for line in r.stdout.splitlines():
+        kind, _, t = line.strip().strip(",").partition(",")
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, preexec_fn=_limit_memory if os.name == "posix" else None)
-        except subprocess.TimeoutExpired:
-            return "[skip] Zeitüberschreitung beim Lesen (Datei/NAS zu langsam oder hängt)"
-        except OSError as e:
-            return f"[skip] ffmpeg nicht startbar: {e}"
-        err = [x.strip() for x in (r.stderr or "").splitlines() if x.strip() and not harmless(x.strip())]
-        if r.returncode < 0:  # von außen beendet (z. B. zu wenig Arbeitsspeicher) - kein Befund über die Datei
-            return f"[skip] Prüfung abgebrochen (Signal {-r.returncode}, z. B. zu wenig Arbeitsspeicher)"
-        if _NOMEM.search(r.stderr or ""):
-            return "[skip] Prüfung abgebrochen: zu wenig Arbeitsspeicher (mehr als 3 GB nötig)"
-        if r.returncode != 0 or len(err) >= 10:  # einzelne Meldungen (z. B. nach dem Springen bis zum nächsten Schlüsselbild) sind kein Defekt
-            return f"[at={int(seek[1]) if seek else 0}] " + (err[0] if err else f"ffmpeg rc={r.returncode}")[:300]
+            last[kind] = max(last.get(kind, 0.0), float(t))
+        except ValueError:
+            continue
+    return last
+
+
+def _ending(last: dict[str, float], duration: float) -> str | None:
+    """Vergleicht das Ende von Bild und Ton miteinander und mit der angegebenen Laufzeit."""
+    v, a = last.get("video"), last.get("audio")
+    if v is None:
+        return None
+    if a is not None and a - v > MISSING:
+        if a - v > LONG_GAP:
+            return f"[bad at={max(0, int(v) - 10)}] Das Bild endet bei {clock(v)}, der Ton läuft bis {clock(a)} weiter – es fehlen {_span(a - v)} Bild."
+        return f"[tail at={max(0, int(v) - 10)}] Die letzten {_span(a - v)} haben kein Bild, der Ton läuft weiter. Der Rest der Datei ist davon nicht betroffen."
+    end = max(v, a or 0)
+    if duration - end > LONG_GAP:
+        return f"[bad at={max(0, int(end) - 10)}] Bild und Ton enden bei {clock(end)}, laut Datei dauert sie {clock(duration)} – es fehlen {_span(duration - end)}."
     return None
+
+
+def _decode(path: str, start: int, length: int, after: float = 0, seen: list | None = None) -> tuple[str | None, list[str], int]:
+    """Ein Stück dekodieren: (Abbruchgrund der Prüfung, Fehlermeldungen, Rückgabewert). after: Meldungen zählen erst, wenn so
+    viele Sekunden Bild gezeigt wurden; in seen landen dann die Zeiten aller Bilder, die sich dekodieren ließen."""
+    # Speicher: ffmpeg hält entpackte Bilder fest, bis der Ton aufholt (Ton beginnt später / Zeitstempel springen) - bei 4K
+    # ~12 MB je Bild, gemessen 4,4 GB für 15 s. Auf 320 px verkleinert bleiben ~150 MB; Fehler beim Entpacken fallen
+    # trotzdem auf, weil vor dem Verkleinern jedes Bild ganz dekodiert wird.
+    # -v repeat: gleiche Meldungen nicht zu "Last message repeated N times" zusammenfassen - jede Zeile wird einzeln bewertet
+    cmd = [config.FFMPEG_PATH, "-hide_banner", "-nostdin", "-nostats", "-v", "repeat+level+info" if after else "repeat+error", "-threads", "2",
+           *(["-ss", str(start)] if start else []), "-i", path, "-t", str(length),
+           "-map", "0:v:0?", "-map", "0:a:0?", "-vf", "scale=320:-2" + (",showinfo=checksum=0" if after else ""), "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300, preexec_fn=_limit_memory if os.name == "posix" else None)
+    except subprocess.TimeoutExpired:
+        return "[skip] Zeitüberschreitung beim Lesen (Datei/NAS zu langsam oder hängt)", [], 0
+    except OSError as e:
+        return f"[skip] ffmpeg nicht startbar: {e}", [], 0
+    if r.returncode < 0:  # von außen beendet (z. B. zu wenig Arbeitsspeicher) - kein Befund über die Datei
+        return f"[skip] Prüfung abgebrochen (Signal {-r.returncode}, z. B. zu wenig Arbeitsspeicher)", [], 0
+    if _NOMEM.search(r.stderr or ""):
+        return "[skip] Prüfung abgebrochen: zu wenig Arbeitsspeicher (mehr als 3 GB nötig)", [], 0
+    err, shown, first = [], 0.0, None
+    for x in (r.stderr or "").splitlines():
+        x = x.strip()
+        if after:
+            m = re.search(r"Parsed_showinfo.* pts_time:\s*(-?[\d.]+)", x)
+            if m:
+                first = float(m.group(1)) if first is None else first
+                shown = float(m.group(1)) - first
+                if seen is not None:
+                    seen.append(start + float(m.group(1)))
+                continue
+            if not re.search(r"\[(error|fatal|panic)\]", x) or shown < after:
+                continue
+            x = re.sub(r"\[(error|fatal|panic)\] ?", "", x)
+        if x and not harmless(x):
+            err.append(x)
+    return None, err, r.returncode
+
+
+def deep_check(path: str, duration: float | None) -> str | None:
+    """Anfang und Ende dekodieren (je ~15 s) und messen, wo Bild und Ton enden. Gibt den Befund zurück, None = in Ordnung."""
+    for wait in (0, *RETRY_MISSING):  # beim Ersetzen durch Sonarr/Radarr oder wenn das NAS aufwacht, ist sie kurz nicht da
+        time.sleep(wait)
+        if os.path.exists(path):
+            break
+    else:
+        return "[skip] Datei nicht gefunden"
+    skip, err, rc = _decode(path, 0, 15)
+    if skip:
+        return skip
+    if rc != 0 or len(err) >= 10:  # einzelne Meldungen sind kein Defekt
+        return "[err at=0] " + (err[0] if err else f"ffmpeg rc={rc}")[:300]
+    if not duration or duration <= 60:
+        return None
+    try:
+        last = _last_packets(path, duration)
+    except subprocess.TimeoutExpired:
+        return "[skip] Zeitüberschreitung beim Lesen (Datei/NAS zu langsam oder hängt)"
+    except OSError as e:
+        return f"[skip] ffmpeg nicht startbar: {e}"
+    found = _ending(last, duration)
+    if found and found.startswith("[bad"):
+        return found
+    # das Ende des Bildes, nicht der Datei: hinter dem letzten Bild gibt es nichts zu dekodieren, ffmpeg meldet dort Fehler
+    at = max(0, int(min(duration, last.get("video", duration))) - 20)
+    skip, err, rc = _decode(path, at, 15)
+    if skip:
+        return skip
+    if rc != 0 or len(err) >= 10:
+        # Springt man mitten hinein, fehlen dem Dekoder manchmal Bezugsbilder: noch einmal mit Anlauf, und gleich bis zum Ende
+        run, seen = min(at, LONG_GAP + 10), []
+        skip, err, rc = _decode(path, at - run, run + 60, after=min(SETTLE, run), seen=seen)
+        if skip:
+            return skip
+        if rc != 0 or len(err) >= 10:
+            # Sind die Bilddaten nur am Schluss unlesbar, zählt das letzte Bild, das sich noch dekodieren ließ
+            end = max(last.values(), default=duration)
+            if seen and max(seen) - min(seen) >= SETTLE and end - max(seen) > MISSING:
+                return _ending({"video": max(seen), "audio": end}, duration)
+            return f"[err at={at}] " + (err[0] if err else f"ffmpeg rc={rc}")[:300]
+    return found
 
 
 def report() -> dict:
@@ -183,19 +288,20 @@ def report() -> dict:
         fresh = d and d["size"] == r["size"] and d["mtime"] == r["mtime"]
         kind, at, msg = classify(d["problem"]) if fresh else (None, None, "")
         if fresh and kind and not any(p["kind"] in ("disc", "unreadable", "empty") for p in probs):
-            probs.append({"kind": kind, "detail": msg, "at": at, "text": explain(kind, msg)})
+            text = explain(kind, msg)
+            probs.append({"kind": kind, "detail": msg if msg != text else "", "at": at, "text": text})
         if fresh and (not kind or d["ignored"]):
             ok_deep += 1
         if probs:
             out.append({"id": r["id"], "type": r["type"], "title": r["title"], "show_title": r["show_title"], "season_number": r["season_number"],
                         "episode_number": r["episode_number"], "library": r["library_name"], "path": r["path"], "size": r["size"],
-                        "ignored": bool(fresh and d["ignored"]), "arr": "Radarr" if r["type"] == "movie" and arr["movie"] else
+                        "ignored": bool(fresh and d["ignored"]), "checked_at": d["checked_at"] if fresh else None, "arr": "Radarr" if r["type"] == "movie" and arr["movie"] else
                         "Sonarr" if r["type"] == "episode" and arr["episode"] else None,
                         "problems": [{**p, "label": REASONS[p["kind"]][0], "hint": REASONS[p["kind"]][1], "todo": TODO[p["kind"]]} for p in probs]})
     out.sort(key=lambda x: ((x["show_title"] or x["title"] or "").lower(), x["season_number"] or 0, x["episode_number"] or 0))
     return {"items": out, "total": len(rows), "deep_checked": sum(1 for r in rows if r["id"] in deep and deep[r["id"]]["size"] == r["size"]
                                                                   and deep[r["id"]]["mtime"] == r["mtime"]),
-            "deep_ok": ok_deep, "reasons": {k: v[0] for k, v in REASONS.items()}, "deep": status()}
+            "deep_ok": ok_deep, "reasons": {k: v[0] for k, v in REASONS.items()}, "deep": status(), "rechecks": rechecks()}
 
 
 def status() -> dict:
@@ -240,7 +346,9 @@ def _run_deep(only_new: bool) -> None:
             if _state["stop"]:
                 break
             _state["current"] = r["show_title"] and f"{r['show_title']} – {r['title']}" or r["title"]
-            _save(r, deep_check(r["path"], r["duration"]))
+            problem = deep_check(r["path"], r["duration"])
+            if not (problem == "[skip] Datei nicht gefunden" and not os.path.isdir(os.path.dirname(r["path"]))):
+                _save(r, problem)  # ist der ganze Ordner weg, fehlt die Freigabe: kein Ergebnis, bleibt ungeprüft
             _state["done"] += 1
     except Exception:  # noqa: BLE001
         log.exception("Abspiel-Check fehlgeschlagen")
@@ -254,7 +362,7 @@ def _run_deep(only_new: bool) -> None:
 def _stale_harmless() -> set[int]:
     """Neu zu prüfen: früher fälschlich als beschädigt gemeldet, oder die Prüfung selbst war gescheitert."""
     return {r["item_id"] for r in db.q("SELECT item_id, problem FROM playcheck WHERE problem IS NOT NULL AND ignored = 0")
-            if classify(r["problem"])[0] != "damaged"}
+            if classify(r["problem"])[0] not in ("damaged", "tail") or not r["problem"].startswith(("[err ", "[bad ", "[tail "))}  # alte Prüfung: viele Fehlalarme
 
 
 def _save(r, problem: str | None) -> None:
@@ -275,13 +383,65 @@ def _video(item_id: int):
 def recheck(item_id: int) -> dict:
     """Eine Datei sofort noch einmal gründlich prüfen (z. B. nachdem sie ersetzt wurde)."""
     r = _video(item_id)
+    old = db.q1("SELECT problem FROM playcheck WHERE item_id = ?", (item_id,))
+    try:
+        st = os.stat(r["path"])
+        if (st.st_size, int(st.st_mtime)) != (r["size"], int(r["mtime"] or 0)):  # ersetzt, aber noch nicht gescannt: Laufzeit und Spuren neu lesen
+            from . import scanner
+            scanner.reread(item_id)
+            r = _video(item_id)
+    except OSError:
+        pass  # deep_check sagt, was los ist
     problem = None if quick_problems(r) and quick_problems(r) != ["noaudio"] else deep_check(r["path"], r["duration"])
     _save(r, problem)
     kind, _at, msg = classify(problem)
     left = quick_problems(r) + ([kind] if kind else [])
-    return {"ok": not left, "problem": problem,
+    return {"ok": not left, "problem": problem, "same": bool(old) and classify(old["problem"])[0] == kind,
             "message": "In Ordnung – die Datei lässt sich abspielen" if not left else
             "Noch immer: " + ", ".join(REASONS[k][0] for k in left) + (f" ({msg[:120]})" if msg else "")}
+
+
+_rechecks: dict[int, dict] = {}  # „Erneut prüfen“: wartet / läuft / Ergebnis, für die Seite (bis zum Neustart)
+_re_lock = threading.Lock()
+_re_busy = [False]
+
+
+def recheck_async(item_id: int) -> dict:
+    """„Erneut prüfen“ im Hintergrund, eine Datei nach der anderen - auf einem langsamen NAS dauert das Minuten."""
+    r = _video(item_id)
+    name = f"{r['show_title']} S{r['season_number'] or 0:02d}E{r['episode_number'] or 0:02d}" if r["show_title"] else r["title"]
+    with _re_lock:
+        if (_rechecks.get(item_id) or {}).get("state") not in ("waiting", "running"):
+            _rechecks.pop(item_id, None)
+            _rechecks[item_id] = {"state": "waiting", "name": name, "since": time.time(), "ok": None, "same": False, "message": ""}
+        start, _re_busy[0] = not _re_busy[0], True
+    if start:
+        threading.Thread(target=_run_rechecks, daemon=True, name="laterna-recheck").start()
+    return {"message": f"{name} wird geprüft …"}
+
+
+def _run_rechecks() -> None:
+    while True:
+        with _re_lock:
+            item_id = next((k for k, v in _rechecks.items() if v["state"] == "waiting"), None)
+            if item_id is None:
+                _re_busy[0] = False
+                return
+            _rechecks[item_id].update(state="running", since=time.time())
+        try:
+            res = recheck(item_id)
+        except LookupError as e:
+            res = {"ok": False, "message": str(e)}
+        except Exception as e:  # noqa: BLE001
+            log.exception("Erneut prüfen fehlgeschlagen")
+            res = {"ok": False, "message": f"Die Prüfung ist gescheitert: {e}"}
+        with _re_lock:
+            _rechecks[item_id].update(state="done", since=time.time(), ok=res["ok"], same=res.get("same", False), message=res["message"])
+
+
+def rechecks() -> dict[int, dict]:
+    with _re_lock:
+        return {k: {**v, "seconds": int(time.time() - v["since"])} for k, v in _rechecks.items() if v["state"] != "done" or time.time() - v["since"] < 3600}
 
 
 def set_ignored(item_id: int, ignored: bool) -> None:

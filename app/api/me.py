@@ -1537,7 +1537,7 @@ def api_playcheck_action(item_id: int, body: PlaycheckAction, user: dict = Depen
     from .. import playcheck
     try:
         if body.action == "recheck":
-            return playcheck.recheck(item_id)
+            return playcheck.recheck_async(item_id)
         if body.action in ("ignore", "unignore"):
             playcheck.set_ignored(item_id, body.action == "ignore")
             return {"message": "Als in Ordnung gemerkt – wird erst wieder geprüft, wenn sich die Datei ändert" if body.action == "ignore" else "Wieder als Problem in der Liste"}

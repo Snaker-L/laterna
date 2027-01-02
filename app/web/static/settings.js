@@ -69,7 +69,7 @@
     {id: "playback", title: "Wiedergabe in diesem Browser", items: [["web-allgemein", "Allgemein", "sliders"], ["web-qualitaet", "Qualität", "gauge"], ["web-wiedergabe", "Ton, Untertitel & Trailer", "tv"], ["web-debug", "Fehlersuche", "bug"]]},
     {id: "overview", title: "Übersicht", server: true, items: [["dashboard", "Dashboard", "chart"], ["benachrichtigungen", "Ereignisse", "bell"], ["konvertierungen", "Konvertierungen", "convert"], ["probleme", "Gemeldete Probleme", "flag"], ["anfragen", "Anfragen", "search"]]},
     {id: "media", title: "Medien", server: true, items: [["mediatheken", "Mediatheken", "library"], ["mediathek", "Scannen & Aktualisieren", "scan"], ["agenten", "Metadaten & Dienste", "tag"],
-      ["sprachen", "Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["optimiert", "Offline & Downloads", "zap"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"], ["wechselbilder", "Wechselnde Bilder", "palette"]]},
+      ["sprachen", "Sprachen", "lang"], ["saisongenres", "Saison-Genres", "tag"], ["extras", "Trailer & Vorspann", "film"], ["wechselbilder", "Wechselnde Bilder", "palette"], ["optimiert", "Offline & Downloads", "zap"], ["spracherkannt", "Erkannte Sprachen", "lang"], ["introabspann", "Intro & Abspann", "film"], ["abspielcheck", "Abspiel-Check", "wrench"]]},
     {id: "access", title: "Zugriff & Geräte", server: true, items: [["benutzer", "Benutzer", "users"], ["allegeraete", "Geräte aller Benutzer", "devices"], ["downloads", "Downloads auf Geräten", "phone"], ["profilbilder", "Profilbilder", "user"], ...((LATERNA.providers || {}).google || (LATERNA.providers || {}).apple ? [["anmeldung", "Google & Apple", "key"]] : []), ["fernzugriff", "Fernzugriff", "globe"],
       ["netzwerk", "Netzwerk & Freigaben", "network"], ["dlna", "DLNA", "cast"]]},
     {id: "system", title: "System", server: true, items: [["allgemein", "Allgemein", "cog"], ["transcoder", "Transcoder", "cpu"], ["aufgaben", "Geplante Aufgaben", "clock"], ["sicherung", "Sicherung", "lock"], ["email", "E-Mail", "mail"],
@@ -810,10 +810,11 @@
         <label class="ldsw"><input type="checkbox" role="switch" id="ldwatch"${st.while_watching ? " checked" : ""}><span><b>Auch prüfen, während jemand schaut</b><br><span class="hint">${st.while_watching ? "Läuft dann gebremst weiter und pausiert nur, solange ein Video umgerechnet wird." : "Aus: Die Prüfung pausiert bei jeder Wiedergabe und geht etwa 2 Minuten danach weiter."}</span></span></label></div>
       ${!d.available ? `<p class="warn">Das Sprachmodell fehlt in diesem Image – nur Untertitel werden erkannt.</p>` : ""}
       ${of ? `<p><b>${t.checked}</b> von ${of} Spuren geprüft (${pct(t.checked, of)}) · falsch beschriftet <b>${t.wrong}</b> · nicht erkannt <b>${t.unclear}</b> · offen <b>${t.open}</b> <span class="hint">· ${t.titles} Titel</span></p>
-      <details class="sginfo"${infoOpen ? " open" : ""}><summary>ℹ Wie urteilt Laterna?</summary><p class="hint"><b>Spuren mit Sprachangabe:</b> Nennen zwei Ausschnitte die angegebene Sprache, stimmt die Angabe. Überstimmt wird sie nur, wenn fast alle von 15 Ausschnitten klar eine andere Sprache nennen und ein zweites, größeres Modell das bestätigt. Im Zweifel bleibt die Angabe der Datei.<br>
-        <b>„In der Datei korrigieren“</b> schreibt die erkannte Sprache in die MKV-Datei, damit auch andere Programme sie richtig anzeigen. Bild und Ton bleiben gleich, „Rückgängig“ stellt die alte Angabe wieder her.<br>
-        <b>Spuren ohne Sprachangabe:</b> Geprüft werden Dateien ganz ohne Flagge bzw. ganz ohne Untertitelsprache: der Ton an 5, bei unklarem Ergebnis an 15 Ausschnitten und mit dem größeren Modell, Text-Untertitel am Text. Sonarr und Radarr sehen weiterhin „unbekannt“.<br>
-        <b>„Nicht erkannt“</b> heißt: geprüft, aber ohne eindeutiges Ergebnis, zum Beispiel bei Musik oder kaum Sprache. Wird eine Datei ersetzt, prüft Laterna die neue.</p></details>
+      <details class="sginfo"${infoOpen ? " open" : ""}><summary>ℹ Wie urteilt Laterna?</summary><div class="sgcards">
+        <section class="ok"><h4>Spur mit Sprachangabe</h4><ul><li>Nennen <b>2 Ausschnitte</b> dieselbe Sprache wie die Datei, stimmt die Angabe.</li><li>Als falsch gilt sie nur, wenn <b>fast alle von 15 Ausschnitten</b> klar eine andere Sprache nennen und ein zweites, größeres Modell das bestätigt.</li><li>Im Zweifel bleibt die Angabe der Datei.</li></ul></section>
+        <section class=""><h4>Spur ohne Sprachangabe</h4><ul><li><b>Ton:</b> Laterna hört 5 Ausschnitte an, bei unklarem Ergebnis 15 und mit dem größeren Modell.</li><li><b>Untertitel:</b> Die Sprache wird am Text erkannt.</li><li>Geprüft werden nur Dateien, bei denen die Sprache ganz fehlt.</li><li>Sonarr und Radarr zeigen weiterhin „unbekannt“.</li></ul></section>
+        <section class="warn"><h4>„Nicht erkannt“</h4><ul><li>Geprüft, aber ohne eindeutiges Ergebnis, zum Beispiel bei Musik oder kaum Sprache.</li><li>Wird die Datei ersetzt, prüft Laterna die neue.</li></ul></section>
+        <section class="fix"><h4>„In der Datei korrigieren“</h4><ul><li>Schreibt die erkannte Sprache in die MKV-Datei, damit auch andere Programme sie richtig anzeigen.</li><li>Bild und Ton bleiben gleich.</li><li>„Rückgängig“ stellt die alte Angabe wieder her.</li></ul></section></div></details>
       ${sec("now", "Gerade geprüft", now.length, cnt(now.length), () => table("now", openHead, now, openRow, "Gerade läuft keine Prüfung – sie startet nach dem Scan für neue Dateien, im Wartungsfenster oder mit „Jetzt prüfen“."))}
       ${sec("wrong", "Falsch beschriftet", wrong.length, `<span class="hint">${many(wrong.length, "Tonspur", "Tonspuren")}</span>`, () => table("wrong", ["Titel", "Tonspur", "Angabe in der Datei", "Erkannt", "Sicherheit", ""], wrong, r => `<tr><td><a href="/item/${r.item_id}">${r.show_title ? `<b>${esc(r.show_title)}</b> ` : ""}${epName(r)}</a></td><td>${r.track}</td><td>${chip(r.tag, 1)}<span class="hint">${esc(r.tag)}</span></td><td>${chip(r.lang, 1)}<span class="hint">${esc(r.lang)}</span></td>
         <td title="${r.n} Ausschnitte angehört">${Math.round((r.p || 0) * 100)} %</td><td>${r.state === "keep" ? `<span class="hint">Angabe der Datei gilt</span> <button class="sgre2" data-lk="${r.id}" data-v="0">Doch ${esc(lname(r.lang))}</button>` : `<button class="sgre2" data-lk="${r.id}" data-v="1">Angabe der Datei behalten</button> <button class="sgre2" data-fix="${r.id}"${r.mkv ? ` title="${esc(lname(r.lang))} in die Datei schreiben, damit auch andere Programme es richtig anzeigen"` : ' disabled title="Das geht nur bei MKV-Dateien"'}>In der Datei korrigieren</button>`}</td><td>${r.state === "wrong" ? again(r.item_id) : ""}</td></tr>`, "Keine falsch beschrifteten Tonspuren gefunden."))}
@@ -1632,9 +1633,11 @@
         : t.open ? `<p>${t.open} Folge${t.open === 1 ? "" : "n"} in ${t.open_shows} Serie${t.open_shows === 1 ? "" : "n"} noch nicht untersucht (läuft nach dem nächsten Scan). <button id="sgrun"${openBlocked ? ' disabled title="Die offenen Folgen liegen auf einer Freigabe, die nicht verbunden ist"' : ""}>Jetzt erkennen</button></p>`
         : t.episodes ? `<p class="ok">✓ Alle Folgen sind untersucht.</p>` : `<p class="muted">Noch keine Serien in den Mediatheken.</p>`}</div>
       ${t.episodes ? `<p><b>${done}</b> von ${t.episodes} Folgen untersucht (${pct(done, t.episodes)}) · Intro bei <b>${t.intro}</b> · Abspann bei <b>${t.credits}</b> · Rückblick bei <b>${t.recap}</b> <span class="hint">· ${t.shows} Serien</span></p>
-      <details class="sginfo"><summary>ℹ Was bedeuten die Prozentzahlen?</summary><p class="hint"><b>„Fertig untersucht“</b> heißt: jede Folge wurde einmal geprüft. Die <b>Prozentzahl</b> sagt, bei wie vielen Folgen dabei wirklich ein Intro bzw. Abspann <b>gefunden</b> wurde. Unter 100 % ist oft richtig so, zum Beispiel wenn
-        die Serie gar kein Intro mit Musik hat (nur eine kurze Titeleinblendung) · der Abspann jedes Mal andere Musik hat oder nur Schrift ist · einzelne Folgen abweichen (Pilotfolge, Doppelfolge, Special, Finale ohne Intro) · das Intro erst nach einer langen Szene kommt (gesucht wird in den ersten 8 Minuten) · die Folgen einer Staffel aus verschiedenen Quellen stammen und die Musik dadurch nicht genau übereinstimmt.<br>
-        Wenn du weißt, dass eine Serie ein Intro hat und trotzdem wenig gefunden wurde, prüf sie mit <b>„Neu erkennen“</b> noch einmal.</p></details>
+      <details class="sginfo"><summary>ℹ Was bedeuten die Prozentzahlen?</summary><div class="sgcards">
+        <section class="ok"><h4>Was die Zahlen sagen</h4><ul><li><b>„Fertig untersucht“:</b> Jede Folge wurde einmal geprüft.</li><li><b>Prozentzahl:</b> Bei so vielen Folgen wurde wirklich ein Intro bzw. Abspann gefunden.</li><li>Unter 100 % ist oft richtig so.</li></ul></section>
+        <section class=""><h4>Warum ein Intro fehlen kann</h4><ul><li>Die Serie hat kein Intro mit Musik, nur eine kurze Titeleinblendung.</li><li>Es kommt erst nach einer langen Szene. Gesucht wird in den ersten 8 Minuten.</li><li>Einzelne Folgen weichen ab: Pilotfolge, Doppelfolge, Special oder Finale.</li></ul></section>
+        <section class="warn"><h4>Warum ein Abspann fehlen kann</h4><ul><li>Er hat jedes Mal andere Musik oder ist nur Schrift.</li><li>Die Folgen stammen aus verschiedenen Quellen, und die Musik stimmt nicht genau überein. Das kann auch beim Intro passieren.</li></ul></section>
+        <section class="fix"><h4>Zu wenig gefunden?</h4><ul><li>Weißt du, dass die Serie ein Intro hat, prüf sie mit <b>„Neu erkennen“</b> noch einmal.</li></ul></section></div></details>
       ${t.single ? `<p class="hint">${t.single} Folge${t.single === 1 ? " ist" : "n sind"} allein in ihrer Staffel: Laterna erkennt Intro und Abspann durch den Vergleich mit den anderen Folgen der Staffel, hier gibt es keine. Kommt eine zweite Folge dazu, wird die Staffel automatisch untersucht.</p>` : ""}
       ${sec("now", "Gerade untersucht", now, now.length ? ` <span class="hint">· ${now.reduce((n, s) => n + s.episodes, 0)} Folgen${now.reduce((n, s) => n + s.open, 0) ? `, davon ${now.reduce((n, s) => n + s.open, 0)} offen` : ""}</span>` : "", "Gerade läuft keine Erkennung – sie startet nach jedem Scan für neue Folgen oder mit „Jetzt erkennen“.")}
       ${sec("open", "Offen", open, open.length ? ` <span class="hint">· ${open.reduce((n, s) => n + s.open, 0)} Folgen</span>` : "")}
@@ -1660,7 +1663,8 @@
 
   SECTIONS.abspielcheck = async el => {
     let filter = "all", timer = 0;
-    el.innerHTML = `<p class="hint">Findet Dateien, die sich nicht oder nicht richtig abspielen lassen: Disc-Abbilder (ISO), beschädigte und abgebrochene Downloads, Dateien ohne Bild oder Ton. Die schnelle Prüfung nutzt die Daten des letzten Scans. Die gründliche spielt jede Datei am Anfang und am Ende kurz an – das findet auch Dateien, die mitten im Film abbrechen, dauert bei großen Mediatheken aber Stunden (läuft im Hintergrund, schon geprüfte Dateien werden übersprungen, solange sie sich nicht ändern).</p><div id="pcbody"><div class="empty">Prüfe …</div></div>`;
+    const mine = new Set();  // „Erneut prüfen“ hier gedrückt: das Ergebnis wird gemeldet
+    el.innerHTML = `<p class="hint">Findet Dateien, die sich nicht oder nicht richtig abspielen lassen: Disc-Abbilder (ISO), beschädigte und abgebrochene Downloads, Dateien ohne Bild oder Ton. Die schnelle Prüfung nutzt die Daten des letzten Scans. Die gründliche spielt jede Datei am Anfang und am Ende kurz an und misst, wo Bild und Ton wirklich aufhören – das findet auch Dateien, die mitten im Film abbrechen, dauert bei großen Mediatheken aber Stunden (läuft im Hintergrund, schon geprüfte Dateien werden übersprungen, solange sie sich nicht ändern).</p><div id="pcbody"><div class="empty">Prüfe …</div></div>`;
     const body = $("#pcbody", el);
     const name = r => r.type === "episode" ? `<b>${esc(r.show_title || "")}</b> <span class="hint">S${String(r.season_number || 0).padStart(2, "0")}E${String(r.episode_number || 0).padStart(2, "0")} · ${esc(r.title)}</span>` : `<b>${esc(r.title)}</b>`;
     const render = async () => {
@@ -1678,30 +1682,46 @@
       const chips = d.items.length ? `<div class="segtabs offtabs"><button class="${filter === "all" ? "primary" : ""}" data-pcf="all">Alle <span class="hint">${open.length}</span></button>${Object.keys(counts).map(k => `<button class="${filter === k ? "primary" : ""}" data-pcf="${k}">${esc(d.reasons[k])} <span class="hint">${counts[k]}</span></button>`).join("")}${hidden ? `<button class="${filter === "ignored" ? "primary" : ""}" data-pcf="ignored">✓ Als in Ordnung markiert <span class="hint">${hidden}</span></button>` : ""}</div>` : "";
       const clock = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
       const atOf = r => (r.problems.find(p => p.at != null) || {}).at;
-      const where = p => p.at == null ? "" : `<div class="pcwhere">Stelle: ${p.at ? `kurz vor dem Ende, ab ${clock(p.at)}` : "gleich am Anfang (0:00:00–0:00:15)"}</div>`;
+      const where = p => p.at == null ? "" : `<div class="pcwhere">Stelle: ${p.at ? `ab ${clock(p.at)}` : "gleich am Anfang (0:00:00–0:00:15)"}</div>`;
+      const re = d.rechecks || {}, busy = Object.values(re).some(x => x.state !== "done");
+      const ago = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+      const reState = r => { const x = re[r.id];
+        return !x ? (r.checked_at ? `<div class="pcre hint">Zuletzt geprüft: ${new Date(r.checked_at * 1000).toLocaleString("de-AT", {dateStyle: "short", timeStyle: "short"})}</div>` : "")
+          : x.state === "waiting" ? `<div class="pcre">⏳ Wartet – vorher wird noch eine andere Datei geprüft</div>`
+          : x.state === "running" ? `<div class="pcre">⏳ Wird gerade geprüft … seit ${ago(x.seconds)} <span class="hint">(kann auf einem langsamen NAS einige Minuten dauern)</span></div>`
+          : `<div class="pcre warn">${esc(x.message.startsWith("Noch immer") ? x.same ? "Gerade neu geprüft: Ergebnis unverändert." : "Gerade neu geprüft: neues Ergebnis, siehe oben." : x.message)}</div>`; };
+      const gone = Object.entries(re).filter(([id, x]) => x.state === "done" && x.ok && !open.some(r => r.id === +id));
+      for (const id of [...mine]) { const x = re[id]; if (x && x.state === "done") { mine.delete(id); toast(`${x.name}: ${x.message}`); } }
       const acts = r => `<a href="/play/${r.id}${atOf(r) != null ? `?t=${atOf(r)}` : ""}" target="_blank" rel="noopener"><button title="In einem neuen Tab abspielen${atOf(r) != null ? " – direkt an der gemeldeten Stelle" : ""}">▶ ${atOf(r) ? `Ab ${clock(atOf(r))} abspielen` : atOf(r) === 0 ? "Von Anfang abspielen" : "Abspielen"}</button></a>
-        <button data-pcact="recheck" data-id="${r.id}" title="Diese Datei jetzt noch einmal gründlich prüfen, z. B. nachdem du sie ersetzt hast">Erneut prüfen</button>
+        <button data-pcact="recheck" data-id="${r.id}" title="Diese Datei jetzt noch einmal gründlich prüfen, z. B. nachdem du sie ersetzt hast"${re[r.id] && re[r.id].state !== "done" ? " disabled" : ""}>${re[r.id] && re[r.id].state !== "done" ? "Prüfe …" : "Erneut prüfen"}</button>
         ${r.arr ? `<button class="danger" data-pcact="redownload" data-id="${r.id}" data-arr="${esc(r.arr)}" title="${esc(r.arr)} löscht diese Datei und sucht sofort einen neuen Download">Neu laden über ${esc(r.arr)}</button>` : ""}
         <button class="${r.ignored ? "" : "pcok"}" data-pcact="${r.ignored ? "unignore" : "ignore"}" data-id="${r.id}" title="${r.ignored ? "Wieder als Problem in die Liste nehmen" : "Die Datei läuft – als geprüft und in Ordnung merken. Sie verschwindet aus der Liste; ändert sich die Datei, wird sie wieder geprüft."}">${r.ignored ? "Doch nicht in Ordnung" : "✓ In Ordnung"}</button>`;
-      body.innerHTML = `${run}${d.items.length ? `<p class="hint">${open.length} von ${d.total} Dateien mit Problemen${hidden ? ` · ${hidden} von dir als in Ordnung markiert` : ""}</p>${chips}
+      body.innerHTML = `${run}${gone.map(([, x]) => `<p class="ok">✓ ${esc(x.name)}: neu geprüft, in Ordnung – nicht mehr in der Liste.</p>`).join("")}${filter === "tail" && rows.length > 1 ? `<p><button class="pcokall" data-pctails="1">✓ Alle ${rows.length} mit „Ende ohne Bild“ als in Ordnung markieren</button></p>` : ""}${d.items.length ? `<p class="hint">${open.length} von ${d.total} Dateien mit Problemen${hidden ? ` · ${hidden} von dir als in Ordnung markiert` : ""}</p>${chips}
         ${rows.length ? `<div class="tblwrap"><table class="tvtable offtable pctable"><tr><th>Titel</th><th>Problem und was du tun kannst</th></tr>
         ${rows.map(r => `<tr><td><a href="/item/${r.id}">${name(r)}</a><div class="hint">${esc(r.library)} · ${fmtBytes(r.size)}</div>
           <div class="pcfile"><code class="pcpath" title="${esc(r.path)}">${esc(r.path.split("/").pop())}</code> <button class="pccopy" data-pccopy="${esc(r.path)}" title="Vollständigen Pfad kopieren">Pfad</button></div></td>
-          <td>${r.problems.map(p => `<div class="pcprob"><span class="${p.kind === "unchecked" ? "muted" : "bad"}" title="${esc(p.hint)}">${esc(p.label)}</span>${p.text ? `<div class="pctext">${esc(p.text)}</div>` : ` <span class="hint">– ${esc(p.hint)}</span>`}${where(p)}<div class="pctodo">${esc(p.todo || p.hint)}</div>${p.detail ? `<details class="pctech"><summary>Technische Meldung</summary><code>${esc(p.detail)}</code></details>` : ""}</div>`).join("")}
-          <div class="pcacts">${acts(r)}</div></td></tr>`).join("")}</table></div>` : ""}
+          <td>${r.problems.map(p => `<div class="pcprob"><span class="${p.kind === "unchecked" ? "muted" : p.kind === "tail" ? "warn" : "bad"}" title="${esc(p.hint)}">${esc(p.label)}</span>${p.text ? `<div class="pctext">${esc(p.text)}</div>` : ` <span class="hint">– ${esc(p.hint)}</span>`}${where(p)}<div class="pctodo">${esc(p.todo || p.hint)}</div>${p.detail ? `<details class="pctech"><summary>Technische Meldung</summary><code>${esc(p.detail)}</code></details>` : ""}</div>`).join("")}
+          ${reState(r)}<div class="pcacts">${acts(r)}</div></td></tr>`).join("")}</table></div>` : ""}
         <p class="hint">„Neu laden“ löscht die Datei über Radarr/Sonarr (landet in deren Papierkorb, falls dort eingerichtet) und lässt sofort nach einem Ersatz suchen – nur wenn Radarr/Sonarr genau diese Datei führen. Ersetzte oder geänderte Dateien prüft Laterna von selbst neu.</p>`
         : `<div class="empty"><b>✓</b>Keine Probleme gefunden${d.deep_checked < d.total ? " – für beschädigte Dateien mitten im Film „Gründlich prüfen“ starten." : "."}</div>`}`;
       clearTimeout(timer);
-      if (dp.running) timer = setTimeout(() => render().catch(() => {}), 4000);
+      if (dp.running || busy) timer = setTimeout(() => render().catch(() => {}), busy ? 2000 : 4000);
     };
     el.addEventListener("click", async e => {
-      const t = e.target.closest("[data-pcf],[data-pcdeep],[data-pcstop],[data-pccopy],[data-pcact]"); if (!t) return;
+      const t = e.target.closest("[data-pcf],[data-pctails],[data-pcdeep],[data-pcstop],[data-pccopy],[data-pcact]"); if (!t) return;
       if (t.dataset.pcf) { filter = t.dataset.pcf; render(); return; }
+      if (t.dataset.pctails) {
+        const d = await api("/playcheck"), ids = d.items.filter(r => !r.ignored && r.problems.every(p => p.kind === "tail")).map(r => r.id);
+        if (!ids.length || !await uiConfirm(`${ids.length} Dateien als in Ordnung markieren?\n\nNur ganz am Schluss fehlt das Bild, der Ton läuft weiter. Sie verschwinden aus der Liste und lassen sich unter „Als in Ordnung markiert“ zurückholen.`, {ok: "Markieren"})) return;
+        t.disabled = true;
+        try { for (const id of ids) await api(`/playcheck/${id}`, {method: "POST", body: {action: "ignore"}}); toast(`${ids.length} Dateien als in Ordnung markiert`); } catch (err) { toast(err.message); }
+        return render();
+      }
       if (t.dataset.pcact) {
         const a = t.dataset.pcact;
         if (a === "redownload" && !await uiConfirm(`${t.dataset.arr} löscht diese Datei und sucht sofort einen neuen Download.\n\nBis der Ersatz da ist, ist der Titel nicht abspielbar. Fortfahren?`)) return;
         const label = t.textContent; t.disabled = true; if (a === "recheck") t.textContent = "Prüfe …";
-        try { const r = await api(`/playcheck/${t.dataset.id}`, {method: "POST", body: {action: a}}); toast(r.message); }
+        try { const r = await api(`/playcheck/${t.dataset.id}`, {method: "POST", body: {action: a}}); if (a === "recheck") mine.add(t.dataset.id); else toast(r.message); }
         catch (err) { toast(err.message); t.disabled = false; t.textContent = label; return; }
         render(); return;
       }

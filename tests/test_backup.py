@@ -177,7 +177,8 @@ def test_redownload_deletes_only_the_file_radarr_really_has(monkeypatch):
     assert calls == [("DELETE", "/api/v3/moviefile/70", None), ("POST", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [7]})]
 
 
-def test_deep_check_reports_a_missing_file():
+def test_deep_check_reports_a_missing_file(monkeypatch):
+    monkeypatch.setattr(playcheck, "RETRY_MISSING", ())
     assert playcheck.deep_check(str(Path(tempfile.gettempdir()) / "gibt-es-nicht.mkv"), 100) == "[skip] Datei nicht gefunden"
 
 
